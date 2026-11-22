@@ -531,6 +531,7 @@ class StructuredTransactionExtractorTest {
     }
 
     @Test
+<<<<<<< Updated upstream
     fun test49_ippb_sentPaymentToSubhash_extractsSubhashAsMerchant() {
         val notif = createNotification(
             title = "VK-IPPB",
@@ -605,10 +606,30 @@ class StructuredTransactionExtractorTest {
             title = "VK-IPPB",
             packageName = "VK-IPPB",
             text = "Rs. 500 debited from a/c ...9020 on 17-11-2026. Avl bal Rs 5,000."
+=======
+    fun test49_paymentToMerchant_amountCreditedToMerchant_resolvesToDebit() {
+        val notif = createNotification(
+            title = "Payment Successful",
+            text = "Payment of Rs 450 to Swiggy successful. Amount credited to merchant."
+        )
+        val candidate = StructuredTransactionExtractor.extract(notif)
+        assertNotNull(candidate)
+        assertEquals(450.0, candidate?.amount)
+        assertEquals(TransactionDirection.DEBIT, candidate?.direction)
+        assertEquals("Swiggy", candidate?.merchant)
+    }
+
+    @Test
+    fun test50_accountDebited_creditedToMerchantVpa_resolvesToDebit() {
+        val notif = createNotification(
+            title = "UPI Alert",
+            text = "A/c debited by Rs 500. Credited to merchant VPA swiggy@hdfcbank"
+>>>>>>> Stashed changes
         )
         val candidate = StructuredTransactionExtractor.extract(notif)
         assertNotNull(candidate)
         assertEquals(500.0, candidate?.amount)
+<<<<<<< Updated upstream
         assertNull("Merchant must be null rather than bank sender header VK-IPPB", candidate?.merchant)
         assertNotEquals("VK-IPPB", candidate?.merchant)
         assertNotEquals("IPPB", candidate?.merchant)
@@ -625,5 +646,47 @@ class StructuredTransactionExtractorTest {
         assertEquals(250.0, candidate?.amount)
         assertEquals(TransactionDirection.DEBIT, candidate?.direction)
         assertTrue(candidate?.merchant?.contains("APSRTC", ignoreCase = true) == true)
+=======
+        assertEquals(TransactionDirection.DEBIT, candidate?.direction)
+    }
+
+    @Test
+    fun test51_paymentReceivedFromSender_resolvesToCredit() {
+        val notif = createNotification(
+            title = "Payment Received",
+            text = "Payment of Rs 1,500 received from Ramesh"
+        )
+        val candidate = StructuredTransactionExtractor.extract(notif)
+        assertNotNull(candidate)
+        assertEquals(1500.0, candidate?.amount)
+        assertEquals(TransactionDirection.CREDIT, candidate?.direction)
+        assertEquals("Ramesh", candidate?.counterparty)
+    }
+
+    @Test
+    fun test52_accountCredited_debitedFromSender_resolvesToCredit() {
+        val notif = createNotification(
+            title = "UPI Credit Alert",
+            text = "Rs 500 credited to your A/c ending 1234 debited from sender rahul@okhdfcbank"
+        )
+        val candidate = StructuredTransactionExtractor.extract(notif)
+        assertNotNull(candidate)
+        assertEquals(500.0, candidate?.amount)
+        assertEquals(TransactionDirection.CREDIT, candidate?.direction)
+        assertEquals("1234", candidate?.accountSuffix)
+    }
+
+    @Test
+    fun test53_paidWithSecondaryCashbackCredited_resolvesToDebit() {
+        val notif = createNotification(
+            title = "Recharge Successful",
+            text = "Paid Rs 299 to Jio. Rs 25 cashback credited to wallet"
+        )
+        val candidate = StructuredTransactionExtractor.extract(notif)
+        assertNotNull(candidate)
+        assertEquals(299.0, candidate?.amount)
+        assertEquals(TransactionDirection.DEBIT, candidate?.direction)
+        assertEquals("Jio", candidate?.merchant)
+>>>>>>> Stashed changes
     }
 }

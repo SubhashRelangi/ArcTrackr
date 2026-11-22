@@ -13,6 +13,7 @@ class BootReceiver : BroadcastReceiver() {
         if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             NotificationChannelManager.createAllChannels(context)
             DailyNotificationScheduler.scheduleAll(context)
+            com.subhashrelangi.arctracker.service.NotificationReaderService.ensureListenerConnected(context)
         }
     }
 }

@@ -517,6 +517,9 @@ fun ExpenseScreen() {
                 if (isNotificationAccessGranted != granted) {
                     isNotificationAccessGranted = granted
                 }
+                if (granted) {
+                    com.subhashrelangi.arctracker.service.NotificationReaderService.ensureListenerConnected(context)
+                }
                 if (pendingHomeNotificationGrant) {
                     pendingHomeNotificationGrant = false
                     if (granted) {

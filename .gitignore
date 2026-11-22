@@ -19,6 +19,5 @@ referenceImages/
 *.keystore
 keystore.properties
 AUDIT.md
-Ui-Designs/
 Docs/
-FeedBackUi/
+data/
