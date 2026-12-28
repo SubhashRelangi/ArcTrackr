@@ -66,6 +66,14 @@ object BackupEncryptionManager {
     private val secureRandom = SecureRandom()
     private val gson = Gson()
 
+    // Android 7 devices may not provide this KDF. Never downgrade the backup format.
+    fun isKeyDerivationAvailable(): Boolean = try {
+        SecretKeyFactory.getInstance(KDF_ALGORITHM)
+        true
+    } catch (_: java.security.NoSuchAlgorithmException) {
+        false
+    }
+
     /**
      * Checks if a JSON string represents an encrypted backup envelope.
      */
@@ -91,10 +99,8 @@ object BackupEncryptionManager {
         secureRandom.nextBytes(salt)
         secureRandom.nextBytes(iv)
 
-        // Derive 256-bit AES key via PBKDF2
-        val key = deriveKey(passphrase, salt)
-
         try {
+            val key = deriveKey(passphrase, salt)
             val cipher = Cipher.getInstance(ALGORITHM)
             val gcmSpec = GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv)
             cipher.init(Cipher.ENCRYPT_MODE, key, gcmSpec)
@@ -129,20 +135,13 @@ object BackupEncryptionManager {
             throw IllegalArgumentException("Passphrase cannot be empty")
         }
 
-        val envelope = try {
-            gson.fromJson(encryptedJson, EncryptedBackupEnvelope::class.java)
-                ?: throw IllegalArgumentException("Invalid encrypted backup structure")
-        } catch (e: Exception) {
-            throw IllegalArgumentException("Failed to parse encrypted backup envelope: ${e.message}", e)
-        }
-
-        val salt = Base64.Default.decode(envelope.salt)
-        val iv = Base64.Default.decode(envelope.iv)
-        val ciphertext = Base64.Default.decode(envelope.ciphertext)
-
-        val key = deriveKey(passphrase, salt)
-
         try {
+            val envelope = gson.fromJson(encryptedJson, EncryptedBackupEnvelope::class.java)
+                ?: throw IllegalArgumentException("Invalid encrypted backup structure")
+            val salt = Base64.Default.decode(envelope.salt)
+            val iv = Base64.Default.decode(envelope.iv)
+            val ciphertext = Base64.Default.decode(envelope.ciphertext)
+            val key = deriveKey(passphrase, salt)
             val cipher = Cipher.getInstance(ALGORITHM)
             val gcmSpec = GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv)
             cipher.init(Cipher.DECRYPT_MODE, key, gcmSpec)
@@ -166,7 +165,10 @@ object BackupEncryptionManager {
     private fun deriveKey(passphrase: CharArray, salt: ByteArray): SecretKeySpec {
         val factory = SecretKeyFactory.getInstance(KDF_ALGORITHM)
         val spec = PBEKeySpec(passphrase, salt, ITERATIONS, KEY_LENGTH_BITS)
-        val secretKey = factory.generateSecret(spec)
-        return SecretKeySpec(secretKey.encoded, "AES")
+        return try {
+            SecretKeySpec(factory.generateSecret(spec).encoded, "AES")
+        } finally {
+            spec.clearPassword()
+        }
     }
 }

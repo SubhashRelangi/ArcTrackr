@@ -146,9 +146,9 @@ fun BackupScreen(
     var isLoading by remember { mutableStateOf(false) }
     var loadingMessage by remember { mutableStateOf("") }
 
-    // Hardware Encryption & Master Passphrase
-    var isHardwareEncryptionEnabled by remember { mutableStateOf(true) }
-    var vaultPassphrase by remember { mutableStateOf("ArcVaultMasterKey2026!") }
+    // Backup encryption and passphrase
+    var encryptBackup by remember { mutableStateOf(true) }
+    var vaultPassphrase by remember { mutableStateOf("") }
     var isPassphraseVisible by remember { mutableStateOf(false) }
 
     // Real-time dynamic password strength calculation
@@ -181,28 +181,39 @@ fun BackupScreen(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri: Uri? ->
         if (uri != null) {
+            // The activity may have been recreated while the document picker was open.
+            val encrypted = encryptBackup
+            if (encrypted && vaultPassphrase.isBlank()) {
+                errorDialogMessage = "Enter a passphrase and choose the destination again."
+                return@rememberLauncherForActivityResult
+            }
+            val passphrase = if (encrypted) vaultPassphrase.toCharArray() else null
             scope.launch {
                 isLoading = true
-                loadingMessage = "Generating encrypted vault backup..."
+                loadingMessage = "Generating backup..."
                 val result = withContext(Dispatchers.IO) {
                     try {
                         context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            if (isHardwareEncryptionEnabled && vaultPassphrase.isNotBlank()) {
-                                backupManager.exportEncryptedFullBackup(stream, vaultPassphrase.toCharArray())
+                            if (passphrase != null) {
+                                backupManager.exportEncryptedFullBackup(stream, passphrase)
                             } else {
                                 backupManager.exportFullBackup(stream)
                             }
                         } ?: Result.failure(IllegalStateException("Could not open destination file"))
                     } catch (e: Exception) {
                         Result.failure(e)
+                    } finally {
+                        passphrase?.fill('\u0000')
                     }
                 }
                 isLoading = false
                 if (result.isSuccess) {
                     val metadata = result.getOrNull()
                     val count = metadata?.entityCounts?.transactions ?: totalTxns
-                    val encNote = if (isHardwareEncryptionEnabled) " (AES-256-GCM Encrypted)" else ""
-                    successDialogMessage = "Encrypted vault backup successfully created$encNote!\nPayload verified for $count transactions, accounts, rules, and limits."
+                    vaultPassphrase = ""
+                    isPassphraseVisible = false
+                    val kind = if (encrypted) "Encrypted" else "Unencrypted"
+                    successDialogMessage = "$kind backup created with $count transactions."
                 } else {
                     errorDialogMessage = SensitiveDataSanitizer.sanitizeErrorMessage(result.exceptionOrNull())
                 }
@@ -482,7 +493,7 @@ fun BackupScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Encrypted Full Snapshot",
+                                text = "Full Backup",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = slateTitle
@@ -495,7 +506,7 @@ fun BackupScreen(
                                 .padding(horizontal = 7.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = "Encrypted",
+                                text = if (encryptBackup) "Encrypted" else "Unencrypted",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = ArcColors.Primary
@@ -523,7 +534,7 @@ fun BackupScreen(
                                 lineHeight = 16.sp
                             )
 
-                            // Hardware Encryption Switch Row
+                            // Backup encryption switch
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -534,34 +545,37 @@ fun BackupScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Hardware Encryption",
+                                        text = "Encrypt backup",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = slateTitle
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "AES-256-GCM + PBKDF2 with 100k iterations",
+                                        text = if (encryptBackup) "AES-256-GCM with PBKDF2" else
+                                            "Anyone with the file can read your financial records.",
                                         fontSize = 11.sp,
                                         color = slateSub
                                     )
                                 }
 
                                 ArcTrackrCustomSwitch(
-                                    checked = isHardwareEncryptionEnabled,
-                                    onCheckedChange = { isHardwareEncryptionEnabled = it }
+                                    checked = encryptBackup,
+                                    onCheckedChange = {
+                                        encryptBackup = it
+                                        isPassphraseVisible = false
+                                    }
                                 )
                             }
 
-                            // Passphrase Single-line Input
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                            if (encryptBackup) Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "VAULT PASSPHRASE",
+                                        text = "PASSPHRASE (REQUIRED)",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = slateSub,
@@ -657,9 +671,13 @@ fun BackupScreen(
                                 }
                             }
 
-                            // Stadium Pill Generate Encrypted Backup Button
                             Button(
+                                enabled = !encryptBackup || vaultPassphrase.isNotBlank(),
                                 onClick = {
+                                    if (encryptBackup && !BackupEncryptionManager.isKeyDerivationAvailable()) {
+                                        errorDialogMessage = "Encrypted backups require PBKDF2-HMAC-SHA256 support on this device."
+                                        return@Button
+                                    }
                                     val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                                     backupExportLauncher.launch("ArcTrackr_Backup_$timestamp.arcvault")
                                 },
@@ -680,7 +698,7 @@ fun BackupScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Generate Encrypted Backup",
+                                    text = if (encryptBackup) "Generate Encrypted Backup" else "Export Unencrypted Backup",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1060,7 +1078,10 @@ fun BackupScreen(
     if (showImportPassphraseDialog) {
         val rawContent = selectedSnapshotContent
         ArcModalBottomSheet(
-            onDismissRequest = { showImportPassphraseDialog = false },
+            onDismissRequest = {
+                importPassphraseInput = ""
+                showImportPassphraseDialog = false
+            },
             title = "Decrypt Encrypted Archive",
             icon = Icons.Outlined.Lock,
             iconColor = ArcColors.Primary,
@@ -1101,6 +1122,7 @@ fun BackupScreen(
                     OutlinedButton(
                         onClick = {
                             showImportPassphraseDialog = false
+                            importPassphraseInput = ""
                             selectedSnapshotContent = null
                             selectedSnapshotFileName = null
                         },
@@ -1115,8 +1137,14 @@ fun BackupScreen(
 
                     Button(
                         onClick = {
-                            if (rawContent != null && importPassphraseInput.isNotBlank()) {
+                            if (!BackupEncryptionManager.isKeyDerivationAvailable()) {
+                                errorDialogMessage = "Encrypted backups require PBKDF2-HMAC-SHA256 support on this device."
                                 showImportPassphraseDialog = false
+                                importPassphraseInput = ""
+                            } else if (rawContent != null && importPassphraseInput.isNotBlank()) {
+                                showImportPassphraseDialog = false
+                                val passphrase = importPassphraseInput.toCharArray()
+                                importPassphraseInput = ""
                                 scope.launch {
                                     isLoading = true
                                     loadingMessage = "Decrypting archive payload..."
@@ -1124,7 +1152,7 @@ fun BackupScreen(
                                         try {
                                             val decryptedJson = BackupEncryptionManager.decrypt(
                                                 rawContent,
-                                                importPassphraseInput.toCharArray()
+                                                passphrase
                                             )
                                             val payload = BackupSerializer.fromJsonString(decryptedJson)
                                             backupManager.generateImportPreview(

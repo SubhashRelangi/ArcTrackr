@@ -203,4 +203,13 @@ class SecurityPrivacyTest {
         assertFalse("4 minutes should not expire the session", isWithinRangeExpired)
         assertTrue("5+ minutes must expire the session and require unlock", isOverRangeExpired)
     }
+
+    @Test
+    fun malformedBackupClearsPassphraseEvenBeforeKeyDerivation() {
+        val input = "test-fixture".toCharArray()
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupEncryptionManager.decrypt("""{"salt":"!","iv":"AA==","ciphertext":"AA=="}""", input)
+        }
+        assertTrue(input.all { it == '\u0000' })
+    }
 }
