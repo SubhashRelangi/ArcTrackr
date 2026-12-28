@@ -531,7 +531,6 @@ class StructuredTransactionExtractorTest {
     }
 
     @Test
-<<<<<<< Updated upstream
     fun test49_ippb_sentPaymentToSubhash_extractsSubhashAsMerchant() {
         val notif = createNotification(
             title = "VK-IPPB",
@@ -606,7 +605,29 @@ class StructuredTransactionExtractorTest {
             title = "VK-IPPB",
             packageName = "VK-IPPB",
             text = "Rs. 500 debited from a/c ...9020 on 17-11-2026. Avl bal Rs 5,000."
-=======
+        )
+        val candidate = StructuredTransactionExtractor.extract(notif)
+        assertNotNull(candidate)
+        assertEquals(500.0, candidate?.amount)
+        assertNull("Merchant must be null rather than bank sender header VK-IPPB", candidate?.merchant)
+        assertNotEquals("VK-IPPB", candidate?.merchant)
+        assertNotEquals("IPPB", candidate?.merchant)
+    }
+
+    @Test
+    fun test53_towardsApsrtc_extractsApsrtcTicket() {
+        val notif = createNotification(
+            title = "Bank Alert",
+            text = "Debited for Rs. 250 towards APSRTC ticket on 17-Nov-26 Ref 987654"
+        )
+        val candidate = StructuredTransactionExtractor.extract(notif)
+        assertNotNull(candidate)
+        assertEquals(250.0, candidate?.amount)
+        assertEquals(TransactionDirection.DEBIT, candidate?.direction)
+        assertTrue(candidate?.merchant?.contains("APSRTC", ignoreCase = true) == true)
+    }
+
+    @Test
     fun test49_paymentToMerchant_amountCreditedToMerchant_resolvesToDebit() {
         val notif = createNotification(
             title = "Payment Successful",
@@ -624,29 +645,10 @@ class StructuredTransactionExtractorTest {
         val notif = createNotification(
             title = "UPI Alert",
             text = "A/c debited by Rs 500. Credited to merchant VPA swiggy@hdfcbank"
->>>>>>> Stashed changes
         )
         val candidate = StructuredTransactionExtractor.extract(notif)
         assertNotNull(candidate)
         assertEquals(500.0, candidate?.amount)
-<<<<<<< Updated upstream
-        assertNull("Merchant must be null rather than bank sender header VK-IPPB", candidate?.merchant)
-        assertNotEquals("VK-IPPB", candidate?.merchant)
-        assertNotEquals("IPPB", candidate?.merchant)
-    }
-
-    @Test
-    fun test53_towardsApsrtc_extractsApsrtcTicket() {
-        val notif = createNotification(
-            title = "Bank Alert",
-            text = "Debited for Rs. 250 towards APSRTC ticket on 17-Nov-26 Ref 987654"
-        )
-        val candidate = StructuredTransactionExtractor.extract(notif)
-        assertNotNull(candidate)
-        assertEquals(250.0, candidate?.amount)
-        assertEquals(TransactionDirection.DEBIT, candidate?.direction)
-        assertTrue(candidate?.merchant?.contains("APSRTC", ignoreCase = true) == true)
-=======
         assertEquals(TransactionDirection.DEBIT, candidate?.direction)
     }
 
@@ -687,6 +689,5 @@ class StructuredTransactionExtractorTest {
         assertEquals(299.0, candidate?.amount)
         assertEquals(TransactionDirection.DEBIT, candidate?.direction)
         assertEquals("Jio", candidate?.merchant)
->>>>>>> Stashed changes
     }
 }

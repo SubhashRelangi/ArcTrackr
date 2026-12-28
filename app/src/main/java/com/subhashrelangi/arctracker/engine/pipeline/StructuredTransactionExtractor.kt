@@ -924,20 +924,12 @@ object StructuredTransactionExtractor {
             return TransactionDirection.UNKNOWN
         }
 
-<<<<<<< Updated upstream
         // 1. Check for beneficiary credit in an account debit message:
         // E.g. "Your a/c ... is debited for Rs.100 ... and credited to Subhash" or "credited to VPA 9704147837-3@axl"
         val isAccountDebitedBeneficiaryCredited = Regex(
             """(?i)\b(?:debited|debit)\b.*?\b(?:(?:and\s+)?credited\s+to\s+(?!(?:your\s+|my\s+)?(?:a/c|ac|acct|account|wallet)\b)|beneficiary\b.*?\bcredited\b)"""
-=======
-        // 1. Check for beneficiary/merchant credit in an account debit or payment message:
-        // E.g. "Your a/c ... is debited for Rs.100 ... and credited to VPA 9704147837-3@axl"
-        // E.g. "Payment of Rs 450 to Swiggy successful. Amount credited to merchant."
-        // E.g. "Rs 500 debited from A/c 1234. Credited to merchant Swiggy."
-        // E.g. "Amount credited to merchant"
-        val isAccountDebitedBeneficiaryCredited = Regex(
+        ).containsMatchIn(text) || Regex(
             """(?i)\b(?:debited|debit|paid|transferred|sent|payment\s+(?:of|to|successful))\b.*?\b(?:(?:and\s+)?credited\s+to\s+(?:merchant|beneficiary|payee|vpa\b|[a-zA-Z0-9.\-_]+@)|(?:merchant|beneficiary|payee)\b.*?\bcredited\b)|\bcredited\s+to\s+(?:merchant|beneficiary|payee|vpa\b|[a-zA-Z0-9.\-_]+@)"""
->>>>>>> Stashed changes
         ).containsMatchIn(text)
 
         if (isAccountDebitedBeneficiaryCredited) {
