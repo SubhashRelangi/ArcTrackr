@@ -142,7 +142,7 @@ We believe your financial records belong exclusively to you. ArcTrackr is built 
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/SubhashRelangi/ArcTracker.git ArcTrackr
+git clone https://github.com/SubhashRelangi/ArcTrackr.git ArcTrackr
 cd ArcTrackr
 
 # 2. Run automated unit test suite
@@ -159,17 +159,15 @@ app/build/outputs/apk/debug/app-universal-debug.apk
 
 ---
 
-## Compatibility with existing installations
+## Identity and Backup Migration
 
-ArcTrackr uses the original Android application ID and Kotlin namespace
-`com.subhashrelangi.arctracker`. Keep the package, notification listener component
-and release signing key stable so Android can update existing installations.
-The Room schema directory and package names in tests follow this namespace.
+ArcTrackr uses the unified Android application ID, Kotlin namespace, and
+notification listener component under `com.subhashrelangi.arctrackr`.
 
-- Room still opens `arctracker_database`. The backup exclusions and database tools use the same filename.
-- SharedPreferences still uses `ArcTrackerPrefs`, `ArcTrackerDevPrefs`, `ArcTrackerRegexPrefs`, `arctracker_notification_prefs`, `arctracker_notification_alerts` and `arctracker_privacy_prefs`.
-- New exports use `ArcTrackr_Backup_`. Restore accepts existing `.arcvault` files without renaming them. The serialized fields and backup format are unchanged.
-- The GitHub repository and release links, feedback address (`support@arctracker.local`) and `ARCTRACKER_KEY*` signing variables and secrets retain their existing names. Use the original release keystore for updates. A newly generated key cannot sign an update for existing users.
+- Room opens `arctrackr_database`. The backup exclusions and database tools use the same filename.
+- SharedPreferences uses `ArcTrackrPrefs`, `ArcTrackrDevPrefs`, `ArcTrackrRegexPrefs`, `arctrackr_notification_prefs`, `arctrackr_notification_alerts` and `arctrackr_privacy_prefs`.
+- Existing `.arcvault` backups remain fully supported for restore without renaming or converting them. Export an `.arcvault` backup before switching from an older `com.subhashrelangi.arctracker` install, then restore it in ArcTrackr.
+- Repository and release links point to `SubhashRelangi/ArcTrackr`, and the feedback address is `support@arctrackr.local`. Signing uses `ARCTRACKR_KEY*` environment variables and secrets.
 
 ## 📄 License
 
