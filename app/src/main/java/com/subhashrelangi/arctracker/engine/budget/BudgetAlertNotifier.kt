@@ -3,9 +3,7 @@ package com.subhashrelangi.arctracker.engine.budget
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import com.subhashrelangi.arctracker.MainActivity
 import com.subhashrelangi.arctracker.R
 import com.subhashrelangi.arctracker.data.Budget
@@ -74,7 +72,7 @@ class AndroidBudgetAlertNotifier(
                 context,
                 budget.id.hashCode(),
                 tapIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -88,11 +86,7 @@ class AndroidBudgetAlertNotifier(
                 .setContentIntent(pendingIntent)
                 .build()
 
-            NotificationManagerCompat.from(context).notify(
-                budget.id.hashCode(),
-                notification
-            )
-            return true
+            return NotificationDeliveryHelper.postNotification(context, budget.id.hashCode(), notification)
         } catch (e: Exception) {
             return false
         }
@@ -113,7 +107,7 @@ class AndroidBudgetAlertNotifier(
                 context,
                 budget.id.hashCode() + 1,
                 tapIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -127,11 +121,7 @@ class AndroidBudgetAlertNotifier(
                 .setContentIntent(pendingIntent)
                 .build()
 
-            NotificationManagerCompat.from(context).notify(
-                budget.id.hashCode() + 1,
-                notification
-            )
-            return true
+            return NotificationDeliveryHelper.postNotification(context, budget.id.hashCode() + 1, notification)
         } catch (e: Exception) {
             return false
         }

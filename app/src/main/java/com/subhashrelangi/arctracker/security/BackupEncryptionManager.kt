@@ -1,6 +1,5 @@
 package com.subhashrelangi.arctracker.security
 
-import android.util.Base64
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
 import java.nio.charset.StandardCharsets
@@ -12,6 +11,8 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
  * Custom exception thrown when decryption fails due to an invalid passphrase or tampered ciphertext.
@@ -51,6 +52,7 @@ data class EncryptedBackupEnvelope(
  * - Clears passphrase memory immediately after key derivation.
  * - Safe detection of encrypted vs unencrypted backups.
  */
+@OptIn(ExperimentalEncodingApi::class)
 object BackupEncryptionManager {
 
     private const val ALGORITHM = "AES/GCM/NoPadding"
@@ -106,9 +108,9 @@ object BackupEncryptionManager {
                 algorithm = "AES-256-GCM",
                 kdf = KDF_ALGORITHM,
                 iterations = ITERATIONS,
-                salt = Base64Compat.encodeToString(salt),
-                iv = Base64Compat.encodeToString(iv),
-                ciphertext = Base64Compat.encodeToString(ciphertext)
+                salt = Base64.Default.encode(salt),
+                iv = Base64.Default.encode(iv),
+                ciphertext = Base64.Default.encode(ciphertext)
             )
 
             return gson.toJson(envelope)
@@ -134,9 +136,9 @@ object BackupEncryptionManager {
             throw IllegalArgumentException("Failed to parse encrypted backup envelope: ${e.message}", e)
         }
 
-        val salt = Base64Compat.decode(envelope.salt)
-        val iv = Base64Compat.decode(envelope.iv)
-        val ciphertext = Base64Compat.decode(envelope.ciphertext)
+        val salt = Base64.Default.decode(envelope.salt)
+        val iv = Base64.Default.decode(envelope.iv)
+        val ciphertext = Base64.Default.decode(envelope.ciphertext)
 
         val key = deriveKey(passphrase, salt)
 
@@ -166,28 +168,5 @@ object BackupEncryptionManager {
         val spec = PBEKeySpec(passphrase, salt, ITERATIONS, KEY_LENGTH_BITS)
         val secretKey = factory.generateSecret(spec)
         return SecretKeySpec(secretKey.encoded, "AES")
-    }
-}
-
-/**
- * Cross-platform Base64 helper compatible with Android runtime and JVM unit test runners.
- */
-internal object Base64Compat {
-    fun encodeToString(bytes: ByteArray): String {
-        val androidBase64 = try {
-            android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-        } catch (t: Throwable) {
-            null
-        }
-        return androidBase64 ?: java.util.Base64.getEncoder().encodeToString(bytes)
-    }
-
-    fun decode(base64: String): ByteArray {
-        val androidDecoded = try {
-            android.util.Base64.decode(base64, android.util.Base64.NO_WRAP)
-        } catch (t: Throwable) {
-            null
-        }
-        return androidDecoded ?: java.util.Base64.getDecoder().decode(base64)
     }
 }

@@ -1,6 +1,7 @@
 package com.subhashrelangi.arctracker.engine.notification
 
 import android.Manifest
+import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -31,6 +32,16 @@ object NotificationDeliveryHelper {
         return true
     }
 
+    internal fun postNotification(context: Context, id: Int, notification: Notification): Boolean {
+        return try {
+            NotificationManagerCompat.from(context).notify(id, notification)
+            true
+        } catch (_: SecurityException) {
+            // Access can be revoked between the permission check and notify().
+            false
+        }
+    }
+
     fun deliverNotification(
         context: Context,
         payload: DailyDigestEvaluator.NotificationPayload
@@ -57,7 +68,7 @@ object NotificationDeliveryHelper {
                 context,
                 payload.notificationId,
                 tapIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
             val notification = NotificationCompat.Builder(context, payload.channelId)
@@ -76,8 +87,7 @@ object NotificationDeliveryHelper {
                 .setContentIntent(pendingIntent)
                 .build()
 
-            NotificationManagerCompat.from(context).notify(payload.notificationId, notification)
-            return true
+            return postNotification(context, payload.notificationId, notification)
         } catch (_: Exception) {
             return false
         }
