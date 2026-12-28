@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "com.subhashrelangi.arctracker"
+    namespace = "com.subhashrelangi.arctrackr"
     compileSdk = 35
 
     defaultConfig {
@@ -116,4 +116,4 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     debugImplementation(libs.androidx.ui.tooling)
-}
+}

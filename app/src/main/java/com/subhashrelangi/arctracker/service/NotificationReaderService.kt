@@ -1,6 +1,6 @@
 package com.subhashrelangi.arctracker.service
-import com.subhashrelangi.arctracker.engine.ingestion.*
-import com.subhashrelangi.arctracker.engine.persistence.*
+import com.subhashrelangi.arctrackr.engine.ingestion.*
+import com.subhashrelangi.arctrackr.engine.persistence.*
 
 import android.app.Notification
 import android.content.ComponentName
@@ -10,10 +10,10 @@ import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import com.subhashrelangi.arctracker.security.SecureLogger
-import com.subhashrelangi.arctracker.settings.MonitoringSettingsRepository
-import com.subhashrelangi.arctracker.engine.pipeline.CapturedNotificationInfo
-import com.subhashrelangi.arctracker.engine.pipeline.NotificationContent
+import com.subhashrelangi.arctrackr.security.SecureLogger
+import com.subhashrelangi.arctrackr.settings.MonitoringSettingsRepository
+import com.subhashrelangi.arctrackr.engine.pipeline.CapturedNotificationInfo
+import com.subhashrelangi.arctrackr.engine.pipeline.NotificationContent
 import kotlinx.coroutines.launch
 import java.util.Collections
 
