@@ -1044,7 +1044,7 @@ fun SettingsScreen(
                             try {
                                 val intent = Intent(Intent.ACTION_SEND).apply {
                                     type = "message/rfc822"
-                                    putExtra(Intent.EXTRA_EMAIL, arrayOf("support@arctracker.local"))
+                                    putExtra(Intent.EXTRA_EMAIL, arrayOf("support@arctrackr.local"))
                                     putExtra(Intent.EXTRA_SUBJECT, "ArcTrackr Feedback & Local Report")
                                     putExtra(Intent.EXTRA_TEXT, "Device: Android\nVersion: $rawVersion\nFeedback:\n")
                                 }
@@ -1255,7 +1255,7 @@ fun SettingsScreen(
                 // Primary Button: Install Latest Version from GitHub
                 Button(
                     onClick = {
-                        val releaseUrl = "https://github.com/subhashrelangi/ArcTracker/releases/latest"
+                        val releaseUrl = "https://github.com/SubhashRelangi/ArcTrackr/releases/latest"
                         try {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(releaseUrl))
                             context.startActivity(intent)
@@ -1290,7 +1290,7 @@ fun SettingsScreen(
                 // Secondary Button: View in GitHub
                 OutlinedButton(
                     onClick = {
-                        val githubUrl = "https://github.com/subhashrelangi/ArcTracker"
+                        val githubUrl = "https://github.com/SubhashRelangi/ArcTrackr"
                         try {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(githubUrl))
                             context.startActivity(intent)

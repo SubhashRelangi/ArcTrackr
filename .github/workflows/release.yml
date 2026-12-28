@@ -35,18 +35,18 @@ jobs:
       - name: Prepare Signing Keystore
         id: keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.ARCTRACKER_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ARCTRACKER_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ARCTRACKER_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ARCTRACKER_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.ARCTRACKR_KEYSTORE_BASE64 || secrets.ARCTRACKER_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ARCTRACKR_KEYSTORE_PASSWORD || secrets.ARCTRACKER_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ARCTRACKR_KEY_ALIAS || secrets.ARCTRACKER_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ARCTRACKR_KEY_PASSWORD || secrets.ARCTRACKER_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "Reconstructing release keystore from GitHub secrets..."
             echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/arctrackr-release.jks"
-            echo "ARCTRACKER_KEYSTORE_PATH=$RUNNER_TEMP/arctrackr-release.jks" >> "$GITHUB_ENV"
-            echo "ARCTRACKER_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "ARCTRACKER_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "ARCTRACKER_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "ARCTRACKR_KEYSTORE_PATH=$RUNNER_TEMP/arctrackr-release.jks" >> "$GITHUB_ENV"
+            echo "ARCTRACKR_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ARCTRACKR_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ARCTRACKR_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
           else
             echo "No secret keystore found. Generating standalone release keystore..."
             temporary_password="$(openssl rand -hex 24)"
@@ -60,10 +60,10 @@ jobs:
               -storepass "$temporary_password" \
               -keypass "$temporary_password" \
               -dname "CN=ArcTrackr, OU=Mobile, O=SubhashRelangi, L=City, S=State, C=IN"
-            echo "ARCTRACKER_KEYSTORE_PATH=$RUNNER_TEMP/arctrackr-release.jks" >> "$GITHUB_ENV"
-            echo "ARCTRACKER_KEYSTORE_PASSWORD=$temporary_password" >> "$GITHUB_ENV"
-            echo "ARCTRACKER_KEY_ALIAS=arctrackr" >> "$GITHUB_ENV"
-            echo "ARCTRACKER_KEY_PASSWORD=$temporary_password" >> "$GITHUB_ENV"
+            echo "ARCTRACKR_KEYSTORE_PATH=$RUNNER_TEMP/arctrackr-release.jks" >> "$GITHUB_ENV"
+            echo "ARCTRACKR_KEYSTORE_PASSWORD=$temporary_password" >> "$GITHUB_ENV"
+            echo "ARCTRACKR_KEY_ALIAS=arctrackr" >> "$GITHUB_ENV"
+            echo "ARCTRACKR_KEY_PASSWORD=$temporary_password" >> "$GITHUB_ENV"
           fi
 
       - name: Build and Test Release Artifacts

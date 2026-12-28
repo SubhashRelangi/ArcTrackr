@@ -142,7 +142,7 @@ We believe your financial records belong exclusively to you. ArcTrackr is built 
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/SubhashRelangi/ArcTracker.git ArcTrackr
+git clone https://github.com/SubhashRelangi/ArcTrackr.git ArcTrackr
 cd ArcTrackr
 
 # 2. Run automated unit test suite
@@ -161,15 +161,17 @@ app/build/outputs/apk/debug/app-universal-debug.apk
 
 ## Compatibility with existing installations
 
-ArcTrackr uses the original Android application ID and Kotlin namespace
-`com.subhashrelangi.arctracker`. Keep the package, notification listener component
-and release signing key stable so Android can update existing installations.
-The Room schema directory and package names in tests follow this namespace.
+ArcTrackr uses the Kotlin namespace `com.subhashrelangi.arctrackr` while keeping
+the original Android application ID `com.subhashrelangi.arctracker` and the
+notification listener component `com.subhashrelangi.arctracker.service.NotificationReaderService`
+(plus a `com.subhashrelangi.arctracker.MainActivity` alias). Keep the application ID,
+notification listener component and release signing key stable so Android can update
+existing installations without losing notification access or app data.
 
 - Room still opens `arctracker_database`. The backup exclusions and database tools use the same filename.
 - SharedPreferences still uses `ArcTrackerPrefs`, `ArcTrackerDevPrefs`, `ArcTrackerRegexPrefs`, `arctracker_notification_prefs`, `arctracker_notification_alerts` and `arctracker_privacy_prefs`.
 - New exports use `ArcTrackr_Backup_`. Restore accepts existing `.arcvault` files without renaming them. The serialized fields and backup format are unchanged.
-- The GitHub repository and release links, feedback address (`support@arctracker.local`) and `ARCTRACKER_KEY*` signing variables and secrets retain their existing names. Use the original release keystore for updates. A newly generated key cannot sign an update for existing users.
+- Repository and release links point to `SubhashRelangi/ArcTrackr`, and the feedback address is `support@arctrackr.local`. Signing uses `ARCTRACKR_KEY*` environment variables and secrets (with fallback to legacy `ARCTRACKER_KEY*`). Use the original release keystore for updates; a newly generated key cannot sign an update for existing users.
 
 ## 📄 License
 
