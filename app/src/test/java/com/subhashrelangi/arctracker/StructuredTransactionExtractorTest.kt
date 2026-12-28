@@ -690,4 +690,18 @@ class StructuredTransactionExtractorTest {
         assertEquals(TransactionDirection.DEBIT, candidate?.direction)
         assertEquals("Jio", candidate?.merchant)
     }
+
+    @Test
+    fun transactionTimesStayMachineReadableAcrossLocales() {
+        val original = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"))
+            for (text in listOf("12-Nov-26 at 1:05:09 pm", "13:05:09 on 12-Nov-26")) {
+                assertEquals("13:05:09", StructuredTransactionExtractor.extractTemporalDetails(text, 1L).timeString)
+            }
+            assertEquals("13:05", StructuredTransactionExtractor.extractTemporalDetails("13:05 on 12-Nov-26", 1L).timeString)
+        } finally {
+            java.util.Locale.setDefault(original)
+        }
+    }
 }

@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import com.subhashrelangi.arctracker.service.NotificationReaderService
@@ -13,6 +14,15 @@ import com.subhashrelangi.arctracker.service.NotificationReaderService
  * and directing the user to the system Notification Access settings screen.
  */
 object NotificationPermissionHelper {
+
+    fun createAppNotificationSettingsIntent(context: Context): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+        }
+    }
 
     /**
      * Optional override flag for unit testing permission state transitions.

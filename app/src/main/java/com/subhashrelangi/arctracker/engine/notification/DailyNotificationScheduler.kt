@@ -4,7 +4,6 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import java.util.Calendar
 
 /**
@@ -103,16 +102,12 @@ object DailyNotificationScheduler {
         val intent = Intent(context, DailyNotificationReceiver::class.java).apply {
             action = ACTION_DAILY_DIGEST
         }
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pendingIntent = PendingIntent.getBroadcast(context, REQUEST_CODE_DAILY_DIGEST, intent, flags)
 
         val triggerAtMillis = calculateNextTriggerMillis(hour, minute)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-        } else {
-            alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-        }
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
     }
 
     fun cancelDailyDigest(context: Context) {
@@ -120,7 +115,7 @@ object DailyNotificationScheduler {
         val intent = Intent(context, DailyNotificationReceiver::class.java).apply {
             action = ACTION_DAILY_DIGEST
         }
-        val flags = PendingIntent.FLAG_NO_CREATE or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+        val flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         val pendingIntent = PendingIntent.getBroadcast(context, REQUEST_CODE_DAILY_DIGEST, intent, flags)
         if (pendingIntent != null) {
             alarmManager.cancel(pendingIntent)
@@ -133,16 +128,12 @@ object DailyNotificationScheduler {
         val intent = Intent(context, DailyNotificationReceiver::class.java).apply {
             action = ACTION_CASH_REMINDER
         }
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pendingIntent = PendingIntent.getBroadcast(context, REQUEST_CODE_CASH_REMINDER, intent, flags)
 
         val triggerAtMillis = calculateNextTriggerMillis(hour, minute)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-        } else {
-            alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-        }
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
     }
 
     fun cancelCashReminder(context: Context) {
@@ -150,7 +141,7 @@ object DailyNotificationScheduler {
         val intent = Intent(context, DailyNotificationReceiver::class.java).apply {
             action = ACTION_CASH_REMINDER
         }
-        val flags = PendingIntent.FLAG_NO_CREATE or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+        val flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         val pendingIntent = PendingIntent.getBroadcast(context, REQUEST_CODE_CASH_REMINDER, intent, flags)
         if (pendingIntent != null) {
             alarmManager.cancel(pendingIntent)
@@ -168,16 +159,12 @@ object DailyNotificationScheduler {
         val intent = Intent(context, DailyNotificationReceiver::class.java).apply {
             action = ACTION_WEEKLY_SUMMARY
         }
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pendingIntent = PendingIntent.getBroadcast(context, REQUEST_CODE_WEEKLY_SUMMARY, intent, flags)
 
         val triggerAtMillis = calculateNextWeeklyTriggerMillis(dayOfWeek, hour, minute)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-        } else {
-            alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-        }
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
     }
 
     fun cancelWeeklySummary(context: Context) {
@@ -185,7 +172,7 @@ object DailyNotificationScheduler {
         val intent = Intent(context, DailyNotificationReceiver::class.java).apply {
             action = ACTION_WEEKLY_SUMMARY
         }
-        val flags = PendingIntent.FLAG_NO_CREATE or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+        val flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         val pendingIntent = PendingIntent.getBroadcast(context, REQUEST_CODE_WEEKLY_SUMMARY, intent, flags)
         if (pendingIntent != null) {
             alarmManager.cancel(pendingIntent)

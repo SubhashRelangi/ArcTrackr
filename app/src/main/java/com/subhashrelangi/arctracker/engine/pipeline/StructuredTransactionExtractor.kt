@@ -6,6 +6,7 @@ import com.subhashrelangi.arctracker.engine.account.FinancialAccountIdentity
 import com.subhashrelangi.arctracker.engine.account.InstrumentType
 import com.subhashrelangi.arctracker.engine.account.UserAccountContext
 import com.subhashrelangi.arctracker.utils.IgnoreRule
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
@@ -1516,6 +1517,10 @@ object StructuredTransactionExtractor {
         val temporalEvidence: TemporalTransactionEvidence
     )
 
+    private fun formatTime(hour: Int, minute: Int, seconds: String): String =
+        if (seconds.isEmpty()) String.format(Locale.ROOT, "%02d:%02d", hour, minute)
+        else String.format(Locale.ROOT, "%02d:%02d:%02d", hour, minute, seconds.toInt())
+
     fun extractTemporalDetails(
         text: String,
         anchorTime: Long,
@@ -1558,7 +1563,7 @@ object StructuredTransactionExtractor {
             val ts = cal.timeInMillis
             val dateTs = dateCal.timeInMillis
             val rawDateStr = matchDateTime.groupValues[0].substringBefore(" at ").substringBefore(",").substringBefore(" ").trim()
-            val rawTimeStr = String.format("%02d:%02d%s", hour, minute, if (secondStr.isNotBlank()) String.format(":%02d", second) else "")
+            val rawTimeStr = formatTime(hour, minute, secondStr)
 
             evidenceMap?.put("transactionTimestamp", FieldEvidence(
                 fieldName = "transactionTimestamp",
@@ -1615,7 +1620,7 @@ object StructuredTransactionExtractor {
             }
             val ts = cal.timeInMillis
             val dateTs = dateCal.timeInMillis
-            val rawTimeStr = String.format("%02d:%02d%s", hour, minute, if (secondStr.isNotBlank()) String.format(":%02d", second) else "")
+            val rawTimeStr = formatTime(hour, minute, secondStr)
             val rawDateStr = matchTimeDate.value.substringAfter("on ").substringAfter("dated ").trim()
 
             evidenceMap?.put("transactionTimestamp", FieldEvidence(

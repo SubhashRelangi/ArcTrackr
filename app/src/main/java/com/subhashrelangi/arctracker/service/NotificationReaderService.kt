@@ -51,11 +51,9 @@ class NotificationReaderService : NotificationListenerService() {
 
             try {
                 val component = ComponentName(context, NotificationReaderService::class.java)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    try {
-                        requestRebind(component)
-                    } catch (_: Throwable) {}
-                }
+                try {
+                    requestRebind(component)
+                } catch (_: Throwable) {}
                 // OEM recovery: cycle component enabled state to nudge NotificationManagerService
                 val pm = context.packageManager
                 pm.setComponentEnabledSetting(
@@ -68,11 +66,9 @@ class NotificationReaderService : NotificationListenerService() {
                     PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                     PackageManager.DONT_KILL_APP
                 )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    try {
-                        requestRebind(component)
-                    } catch (_: Throwable) {}
-                }
+                try {
+                    requestRebind(component)
+                } catch (_: Throwable) {}
                 SecureLogger.d(TAG, "Triggered ensureListenerConnected recovery")
             } catch (e: Throwable) {
                 SecureLogger.e(TAG, "Failed ensureListenerConnected recovery", e)
@@ -270,9 +266,7 @@ class NotificationReaderService : NotificationListenerService() {
         DiagnosticEventManager.logEvent(DiagnosticCategory.LISTENER_DISCONNECTED)
         SecureLogger.d(TAG, "NotificationReaderService disconnected. Attempting auto-rebind...")
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                requestRebind(ComponentName(this, NotificationReaderService::class.java))
-            }
+            requestRebind(ComponentName(this, NotificationReaderService::class.java))
         } catch (e: Throwable) {
             SecureLogger.e(TAG, "Failed to requestRebind on disconnection", e)
         }

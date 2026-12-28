@@ -2,6 +2,7 @@ package com.subhashrelangi.arctracker.settings
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import com.subhashrelangi.arctracker.security.SecureLogger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -276,12 +277,12 @@ interface MonitoringSettingsRepository {
                     val currentInstallTime = packageInfo.firstInstallTime
                     val recordedInstallTime = prefs.getLong("last_recorded_install_time", 0L)
                     if (recordedInstallTime != currentInstallTime) {
-                        prefs.edit()
-                            .putLong("last_recorded_install_time", currentInstallTime)
-                            .putBoolean(KEY_INITIAL_ONBOARDING_COMPLETED, false)
-                            .putBoolean(KEY_IS_DEMO_MODE, false)
-                            .putBoolean(KEY_SETUP_IN_PROGRESS, false)
-                            .commit()
+                        prefs.edit {
+                            putLong("last_recorded_install_time", currentInstallTime)
+                            putBoolean(KEY_INITIAL_ONBOARDING_COMPLETED, false)
+                            putBoolean(KEY_IS_DEMO_MODE, false)
+                            putBoolean(KEY_SETUP_IN_PROGRESS, false)
+                        }
                     }
                 } catch (_: Exception) {}
 
@@ -631,7 +632,7 @@ class SharedPreferencesMonitoringSettingsRepository(
 
     override fun setProfileName(name: String): Unit = synchronized(lock) {
         val trimmed = name.trim().ifBlank { "Personal Wallet" }
-        prefs.edit().putString(MonitoringSettingsRepository.KEY_PROFILE_NAME, trimmed).commit()
+        prefs.edit { putString(MonitoringSettingsRepository.KEY_PROFILE_NAME, trimmed) }
         _profileNameFlow.value = trimmed
     }
 
@@ -642,7 +643,7 @@ class SharedPreferencesMonitoringSettingsRepository(
 
     override fun setProfileLabel(label: String): Unit = synchronized(lock) {
         val trimmed = label.trim().ifBlank { "Primary Offline Vault" }
-        prefs.edit().putString(MonitoringSettingsRepository.KEY_PROFILE_LABEL, trimmed).commit()
+        prefs.edit { putString(MonitoringSettingsRepository.KEY_PROFILE_LABEL, trimmed) }
         _profileLabelFlow.value = trimmed
     }
 
@@ -662,7 +663,7 @@ class SharedPreferencesMonitoringSettingsRepository(
     }
 
     override fun setThemeMode(mode: AppThemeMode): Unit = synchronized(lock) {
-        prefs.edit().putString(MonitoringSettingsRepository.KEY_APP_THEME_MODE, mode.name).commit()
+        prefs.edit { putString(MonitoringSettingsRepository.KEY_APP_THEME_MODE, mode.name) }
         _themeModeFlow.value = mode
     }
 

@@ -2,6 +2,7 @@ package com.subhashrelangi.arctracker.security
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,7 +35,7 @@ class PrivacySettingsManager private constructor(context: Context) {
     }
 
     fun setScreenSecurityEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_SCREEN_SECURITY, enabled).commit()
+        prefs.edit { putBoolean(KEY_SCREEN_SECURITY, enabled) }
         _screenSecurityFlow.value = enabled
     }
 

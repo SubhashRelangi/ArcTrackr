@@ -371,9 +371,7 @@ fun LocalFirstSetupScreen(
                                         postNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     } else {
                                         try {
-                                            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                            }
+                                            val intent = NotificationPermissionHelper.createAppNotificationSettingsIntent(context)
                                             settingsLauncher.launch(intent)
                                         } catch (_: Exception) {
                                             val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -687,9 +685,7 @@ fun LocalFirstSetupScreen(
                                         }
                                     } else {
                                         try {
-                                            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                            }
+                                            val intent = NotificationPermissionHelper.createAppNotificationSettingsIntent(context)
                                             settingsLauncher.launch(intent)
                                         } catch (_: Exception) {
                                             val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {

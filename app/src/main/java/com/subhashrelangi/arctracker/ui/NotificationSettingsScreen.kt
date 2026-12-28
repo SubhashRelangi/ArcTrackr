@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.subhashrelangi.arctracker.engine.notification.DailyNotificationScheduler
+import com.subhashrelangi.arctracker.engine.ingestion.NotificationPermissionHelper
 import com.subhashrelangi.arctracker.engine.notification.NotificationDeliveryHelper
 import com.subhashrelangi.arctracker.engine.notification.NotificationSettingsRepository
 import com.subhashrelangi.arctracker.ui.core.ArcModalBottomSheet
@@ -173,9 +174,7 @@ fun NotificationSettingsScreen(
                         Button(
                             onClick = {
                                 try {
-                                    val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                        putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                    }
+                                    val intent = NotificationPermissionHelper.createAppNotificationSettingsIntent(context)
                                     context.startActivity(intent)
                                 } catch (_: Exception) {
                                     val fallback = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
