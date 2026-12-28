@@ -77,7 +77,9 @@ private val highlightSurface: Color @Composable @ReadOnlyComposable get() = ArcC
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackupScreen(
-    onNavigateBack: () -> Unit = {}
+    onNavigateBack: () -> Unit = {},
+    initialImportUri: Uri? = null,
+    onInitialImportUriConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -180,9 +182,70 @@ fun BackupScreen(
         importPassphraseInput = ""
     }
 
+    fun resolveDisplayName(uri: Uri): String {
+        return try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else null
+            }
+        } catch (_: Exception) {
+            null
+        } ?: uri.lastPathSegment ?: "backup.arcvault"
+    }
+
+    fun handleIncomingBackupUri(uri: Uri) {
+        scope.launch {
+            isLoading = true
+            loadingMessage = "Reading backup archive..."
+            val fileName = withContext(Dispatchers.IO) { resolveDisplayName(uri) }
+            val readResult = withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        stream.bufferedReader().use { it.readText() }
+                    } ?: ""
+                } catch (_: Exception) {
+                    ""
+                }
+            }
+            isLoading = false
+
+            if (readResult.isBlank()) {
+                clearPendingImport()
+                errorDialogMessage = "Unable to read selected file or file is empty."
+                return@launch
+            }
+
+            if (!BackupEncryptionManager.isEncryptedBackup(readResult)) {
+                clearPendingImport()
+                errorDialogMessage = "Only encrypted .arcvault backups are supported. Unencrypted CSV and JSON files cannot be imported."
+                return@launch
+            }
+
+            clearPendingImport()
+            selectedSnapshotFileName = fileName
+            selectedSnapshotContent = readResult
+            showImportPassphraseDialog = true
+        }
+    }
+
+    LaunchedEffect(initialImportUri) {
+        if (initialImportUri != null) {
+            handleIncomingBackupUri(initialImportUri)
+            onInitialImportUriConsumed()
+        }
+    }
+
     // SAF File Pickers / Creators
     val backupExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+        contract = ActivityResultContracts.CreateDocument("application/vnd.arctrackr.vault")
     ) { uri: Uri? ->
         if (uri != null) {
             // The activity may have been recreated while the document picker was open.
@@ -223,38 +286,7 @@ fun BackupScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            scope.launch {
-                isLoading = true
-                loadingMessage = "Reading backup archive..."
-                val fileName = uri.lastPathSegment ?: "backup.arcvault"
-                val readResult = withContext(Dispatchers.IO) {
-                    try {
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
-                            stream.bufferedReader().use { it.readText() }
-                        } ?: ""
-                    } catch (_: Exception) {
-                        ""
-                    }
-                }
-                isLoading = false
-
-                if (readResult.isBlank()) {
-                    clearPendingImport()
-                    errorDialogMessage = "Unable to read selected file or file is empty."
-                    return@launch
-                }
-
-                if (!BackupEncryptionManager.isEncryptedBackup(readResult)) {
-                    clearPendingImport()
-                    errorDialogMessage = "Only encrypted .arcvault backups are supported. Unencrypted CSV and JSON files cannot be imported."
-                    return@launch
-                }
-
-                clearPendingImport()
-                selectedSnapshotFileName = fileName
-                selectedSnapshotContent = readResult
-                showImportPassphraseDialog = true
-            }
+            handleIncomingBackupUri(uri)
         }
     }
 
