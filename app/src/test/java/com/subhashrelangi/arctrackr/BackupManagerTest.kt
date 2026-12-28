@@ -541,4 +541,84 @@ class BackupManagerTest {
         assertNotNull(restoredTx4)
         assertEquals("Credit", restoredTx4!!.type)
     }
+
+    @Test
+    fun testMergeImport_overlappingAutoIncrementIds_preservesDistinctAccountsAndMetadata() = runBlocking {
+        // Existing DB already has rows id=1..3 all belonging to ONE bank account (hdfc_bank_1111)
+        fakeAccountDao.insert(
+            KnownFinancialAccount(id = "hdfc_bank_1111", institutionId = "hdfc", institutionName = "HDFC", accountSuffix = "1111", instrumentType = InstrumentType.BANK_ACCOUNT)
+        )
+        fakeExpenseDao.insert(Expense(id = 1, merchant = "Existing A", amount = 100.0, dateMillis = 1000L, type = "Debit", accountId = "hdfc_bank_1111", accountSuffix = "1111"))
+        fakeExpenseDao.insert(Expense(id = 2, merchant = "Existing B", amount = 200.0, dateMillis = 2000L, type = "Debit", accountId = "hdfc_bank_1111", accountSuffix = "1111"))
+        fakeExpenseDao.insert(Expense(id = 3, merchant = "Existing C", amount = 300.0, dateMillis = 3000L, type = "Debit", accountId = "hdfc_bank_1111", accountSuffix = "1111"))
+
+        // Incoming backup ALSO uses ids 1..3, spread across 3 completely different accounts!
+        val payload = ArcTrackrBackupPayload(
+            metadata = BackupMetadata(),
+            accounts = listOf(
+                AccountBackupDto(id = "sbi_bank_2222", institutionId = "sbi", institutionName = "SBI", accountSuffix = "2222", instrumentType = "BANK_ACCOUNT", confidence = "HIGH", source = "HISTORICAL_SMS"),
+                AccountBackupDto(id = "icici_card_2222", institutionId = "icici", institutionName = "ICICI", accountSuffix = "2222", instrumentType = "CARD", confidence = "HIGH", source = "HISTORICAL_SMS"),
+                AccountBackupDto(id = "phonepe_wallet", institutionId = "phonepe", institutionName = "PhonePe", accountSuffix = "", instrumentType = "WALLET", confidence = "HIGH", source = "LIVE_NOTIFICATION")
+            ),
+            transactions = listOf(
+                ExpenseBackupDto(id = 1, merchant = "SBI Grocery", amount = 450.0, dateMillis = 5000L, type = "Debit", accountId = "sbi_bank_2222", accountSuffix = "2222", categoryId = "shopping", tag = "Shopping", note = "SBI note"),
+                ExpenseBackupDto(id = 2, merchant = "ICICI Flight", amount = 8500.0, dateMillis = 6000L, type = "Debit", accountId = "icici_card_2222", accountSuffix = "2222", categoryId = "transport", tag = "Travel & Transport", note = "ICICI note"),
+                ExpenseBackupDto(id = 3, merchant = "PhonePe Tea", amount = 25.0, dateMillis = 7000L, type = "Debit", accountId = "phonepe_wallet", accountSuffix = "", categoryId = "food_dining", tag = "Food & Dining", note = "Wallet note")
+            )
+        )
+
+        val preview = backupManager.generateImportPreview(
+            ByteArrayInputStream(BackupSerializer.toJsonString(payload).toByteArray()),
+            ImportMode.MERGE
+        ).getOrThrow()
+        assertEquals(3, preview.newTransactions)
+        assertEquals(0, preview.existingTransactions)
+        assertEquals(3, preview.newAccounts)
+
+        val summary = backupManager.performImport(payload, ImportMode.MERGE).getOrThrow()
+        assertEquals(3, summary.importedTransactions)
+        assertEquals(0, summary.preservedTransactions)
+        assertEquals(3, summary.importedAccounts)
+        assertEquals(6, fakeExpenseDao.getCount())
+
+        val all = fakeExpenseDao.getAllExpensesList()
+        val sbiTx = all.single { it.merchant == "SBI Grocery" }
+        assertEquals("sbi_bank_2222", sbiTx.accountId)
+        assertEquals("2222", sbiTx.accountSuffix)
+        assertEquals("shopping", sbiTx.categoryId)
+        assertEquals("Shopping", sbiTx.tag)
+        assertEquals("SBI note", sbiTx.note)
+
+        val iciciTx = all.single { it.merchant == "ICICI Flight" }
+        assertEquals("icici_card_2222", iciciTx.accountId)
+        assertEquals("Travel & Transport", iciciTx.tag)
+
+        val walletTx = all.single { it.merchant == "PhonePe Tea" }
+        assertEquals("phonepe_wallet", walletTx.accountId)
+        assertEquals("Wallet note", walletTx.note)
+    }
+
+    @Test
+    fun testMergeImport_canonicalAccountDedup_remapsTransactionAccountId() = runBlocking {
+        // Existing account uses a different id string for the same canonical identity
+        fakeAccountDao.insert(
+            KnownFinancialAccount(id = "sbi_legacy_id", institutionId = "sbi", institutionName = null, accountSuffix = "4821", instrumentType = InstrumentType.BANK_ACCOUNT)
+        )
+
+        val payload = ArcTrackrBackupPayload(
+            metadata = BackupMetadata(),
+            accounts = listOf(
+                AccountBackupDto(id = "sbi_bank_account_4821", institutionId = "sbi", institutionName = "SBI", accountSuffix = "4821", instrumentType = "BANK_ACCOUNT", confidence = "HIGH", source = "HISTORICAL_SMS")
+            ),
+            transactions = listOf(
+                ExpenseBackupDto(id = 10, merchant = "Rent", amount = 12000.0, dateMillis = 9000L, type = "Debit", accountId = "sbi_bank_account_4821", accountSuffix = "4821")
+            )
+        )
+
+        val summary = backupManager.performImport(payload, ImportMode.MERGE).getOrThrow()
+        assertEquals(0, summary.importedAccounts)
+        assertEquals(1, fakeAccountDao.getCount())
+        assertEquals("SBI", fakeAccountDao.getById("sbi_legacy_id")!!.institutionName)
+        assertEquals("sbi_legacy_id", fakeExpenseDao.getExpenseById(10)!!.accountId)
+    }
 }

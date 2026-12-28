@@ -118,7 +118,9 @@ fun BackupScreen(
     var totalCategories by remember { mutableIntStateOf(if (isDemoMode) 18 else 0) }
     var databaseFileSizeKb by remember { mutableStateOf(if (isDemoMode) "128.0 KB" else "0.0 KB") }
 
-    LaunchedEffect(isDemoMode) {
+    var statsRefreshTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(isDemoMode, statsRefreshTick) {
         if (!isDemoMode) {
             withContext(Dispatchers.IO) {
                 try {
@@ -883,6 +885,37 @@ fun BackupScreen(
                                 }
                             }
 
+                            // Decrypted Preview Summary
+                            pendingImportPreview?.let { preview ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(highlightSurface, RoundedCornerShape(12.dp))
+                                        .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "ARCHIVE PREVIEW",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ArcColors.Primary,
+                                        letterSpacing = 0.5.sp
+                                    )
+                                    Text(
+                                        text = "${preview.totalTransactions} transactions (${preview.newTransactions} new, ${preview.existingTransactions} existing)",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = slateTitle
+                                    )
+                                    Text(
+                                        text = "${preview.totalAccounts} accounts (${preview.newAccounts} new) • ${preview.totalCategories} categories • ${preview.totalRules} rules • ${preview.totalBudgets} budgets",
+                                        fontSize = 11.sp,
+                                        color = slateSub
+                                    )
+                                }
+                            }
+
                             // Stadium Pill Restore Button
                             Button(
                                 onClick = {
@@ -895,10 +928,12 @@ fun BackupScreen(
                                             isLoading = false
                                             if (result.isSuccess) {
                                                 val summary = result.getOrThrow()
+                                                clearPendingImport()
+                                                statsRefreshTick++
                                                 successDialogMessage = if (selectedImportMode == ImportMode.FULL_RESTORE) {
-                                                    "Restore completed successfully!\nRestored ${summary.importedTransactions} transactions, ${summary.importedCategories} categories, and ${summary.importedBudgets} budgets."
+                                                    "Restore completed successfully!\nRestored ${summary.importedTransactions} transactions across ${summary.importedAccounts} accounts, ${summary.importedCategories} categories, and ${summary.importedBudgets} budgets."
                                                 } else {
-                                                    "Merge completed successfully!\nImported ${summary.importedTransactions} new transactions (${summary.preservedTransactions} existing protected)."
+                                                    "Merge completed successfully!\nImported ${summary.importedTransactions} new transactions and ${summary.importedAccounts} new accounts (${summary.preservedTransactions} existing transactions kept)."
                                                 }
                                             } else {
                                                 errorDialogMessage = SensitiveDataSanitizer.sanitizeErrorMessage(result.exceptionOrNull())
