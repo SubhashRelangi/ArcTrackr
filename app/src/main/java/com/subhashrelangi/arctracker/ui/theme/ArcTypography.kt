@@ -6,7 +6,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * Universal ArcTracker typography hierarchy.
+ * Universal ArcTrackr typography hierarchy.
  * Combines high-density financial typography with tabular monospace numerals.
  */
 object ArcTypography {

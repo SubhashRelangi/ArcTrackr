@@ -182,20 +182,20 @@ class NavigationAndClearDataDeviceTest {
 
     @Test
     fun testRealDevice_toolbarOwnership_smsImportExclusion() {
-        fun shouldParentRenderArcTrackerHeader(route: String): Boolean {
+        fun shouldParentRenderArcTrackrHeader(route: String): Boolean {
             return route != "SmsImport"
         }
 
-        // Parent scaffold renders ArcTrackerHeader for standard screens
-        assertTrue(shouldParentRenderArcTrackerHeader("Home"))
-        assertTrue(shouldParentRenderArcTrackerHeader("Transactions"))
-        assertTrue(shouldParentRenderArcTrackerHeader("Settings"))
-        assertTrue(shouldParentRenderArcTrackerHeader("ClearAllData"))
-        assertTrue(shouldParentRenderArcTrackerHeader("Database"))
-        assertTrue(shouldParentRenderArcTrackerHeader("BackupRestore"))
+        // Parent scaffold renders ArcTrackrHeader for standard screens
+        assertTrue(shouldParentRenderArcTrackrHeader("Home"))
+        assertTrue(shouldParentRenderArcTrackrHeader("Transactions"))
+        assertTrue(shouldParentRenderArcTrackrHeader("Settings"))
+        assertTrue(shouldParentRenderArcTrackrHeader("ClearAllData"))
+        assertTrue(shouldParentRenderArcTrackrHeader("Database"))
+        assertTrue(shouldParentRenderArcTrackrHeader("BackupRestore"))
 
         // For SmsImport, parent header must NOT render (SmsImportScreen owns its TopAppBar)
-        assertFalse(shouldParentRenderArcTrackerHeader("SmsImport"))
+        assertFalse(shouldParentRenderArcTrackrHeader("SmsImport"))
     }
 
     @Test

@@ -57,7 +57,7 @@ import com.subhashrelangi.arctracker.security.BackupEncryptionManager
 import com.subhashrelangi.arctracker.security.PrivacySettingsManager
 import com.subhashrelangi.arctracker.security.SensitiveDataSanitizer
 import com.subhashrelangi.arctracker.settings.MonitoringSettingsRepository
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -169,7 +169,7 @@ fun BackupScreen(
 
     var selectedSnapshotFileName by remember { mutableStateOf<String?>(null) }
     var selectedSnapshotContent by remember { mutableStateOf<String?>(null) }
-    var pendingImportPayload by remember { mutableStateOf<ArcTrackerBackupPayload?>(null) }
+    var pendingImportPayload by remember { mutableStateOf<ArcTrackrBackupPayload?>(null) }
     var pendingImportPreview by remember { mutableStateOf<ImportPreview?>(null) }
     var errorDialogMessage by remember { mutableStateOf<String?>(null) }
     var successDialogMessage by remember { mutableStateOf<String?>(null) }
@@ -275,7 +275,7 @@ fun BackupScreen(
                     .background(Color.White)
             ) {
                 // Universal Settings Sub-Page Header
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = "Backup & Export",
                     subtitle = "Air-Gapped Vault Archival",
                     onBackClick = onNavigateBack,
@@ -320,7 +320,7 @@ fun BackupScreen(
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // 1. AIR-GAPPED VAULT SECURITY SUMMARY CARD (ArcTracker styled)
+                // 1. AIR-GAPPED VAULT SECURITY SUMMARY CARD (ArcTrackr styled)
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
@@ -547,7 +547,7 @@ fun BackupScreen(
                                     )
                                 }
 
-                                ArcTrackerCustomSwitch(
+                                ArcTrackrCustomSwitch(
                                     checked = isHardwareEncryptionEnabled,
                                     onCheckedChange = { isHardwareEncryptionEnabled = it }
                                 )
@@ -661,7 +661,7 @@ fun BackupScreen(
                             Button(
                                 onClick = {
                                     val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                                    backupExportLauncher.launch("ArcTracker_Backup_$timestamp.arcvault")
+                                    backupExportLauncher.launch("ArcTrackr_Backup_$timestamp.arcvault")
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1004,7 +1004,7 @@ fun BackupScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = buildAnnotatedString {
-                                append("ArcTracker never transmits or caches your master passphrase. Encrypted ")
+                                append("ArcTrackr never transmits or caches your master passphrase. Encrypted ")
                                 withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = noticeTitle)) {
                                     append(".arcvault")
                                 }
@@ -1266,11 +1266,11 @@ private fun calculatePasswordStrength(passphrase: String): Triple<Int, String, C
 }
 
 /**
- * Custom ArcTracker Switch matching the app's clean UI:
+ * Custom ArcTrackr Switch matching the app's clean UI:
  * Forest green background when checked, white thumb containing dark green checkmark.
  */
 @Composable
-fun ArcTrackerCustomSwitch(
+fun ArcTrackrCustomSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier

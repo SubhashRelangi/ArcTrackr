@@ -46,6 +46,6 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: arc-tracker-debug-apk
+          name: arctrackr-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 7

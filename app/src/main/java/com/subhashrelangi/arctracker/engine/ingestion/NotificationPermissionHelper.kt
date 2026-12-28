@@ -22,7 +22,7 @@ object NotificationPermissionHelper {
     var permissionOverrideForTesting: Boolean? = null
 
     /**
-     * Checks whether Android Notification Access permission is currently granted for ArcTracker.
+     * Checks whether Android Notification Access permission is currently granted for ArcTrackr.
      */
     fun isNotificationAccessGranted(context: Context): Boolean {
         permissionOverrideForTesting?.let { return it }
@@ -86,6 +86,49 @@ object NotificationPermissionHelper {
                 } catch (e3: Exception) {
                     false
                 }
+            }
+        }
+    }
+
+    /**
+     * Checks if ArcTrackr is exempted from system and OEM battery optimizations (Doze mode).
+     */
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        return try {
+            val powerManager = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            powerManager?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+        } catch (e: Exception) {
+            true
+        }
+    }
+
+    /**
+     * Creates an Intent to prompt the user to ignore battery optimizations for ArcTrackr.
+     */
+    fun createIgnoreBatteryOptimizationIntent(context: Context): Intent {
+        return Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:${context.packageName}")
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+    }
+
+    /**
+     * Safely opens battery optimization exemption settings or general settings.
+     */
+    fun openIgnoreBatteryOptimizationSettings(context: Context): Boolean {
+        return try {
+            val intent = createIgnoreBatteryOptimizationIntent(context)
+            context.startActivity(intent)
+            true
+        } catch (e: Exception) {
+            try {
+                val fallbackIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(fallbackIntent)
+                true
+            } catch (e2: Exception) {
+                false
             }
         }
     }

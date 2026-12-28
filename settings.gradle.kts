@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ArcTracker"
+rootProject.name = "ArcTrackr"
 include(":app")

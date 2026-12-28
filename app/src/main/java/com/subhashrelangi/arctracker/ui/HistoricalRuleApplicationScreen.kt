@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.subhashrelangi.arctracker.data.AppDatabase
 import com.subhashrelangi.arctracker.service.*
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.core.ArcModalBottomSheet
 import com.subhashrelangi.arctracker.ui.core.ArcConfirmationBottomSheet
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
@@ -68,7 +68,7 @@ private val cardBg: Color
  * Historical Rule Application & Bulk Re-Categorization Screen (Milestone 12).
  *
  * Provides a user-driven, non-destructive workflow to preview and selectively apply
- * category rules and merchant aliases to pre-existing transactions in ArcTracker Emerald Light style.
+ * category rules and merchant aliases to pre-existing transactions in ArcTrackr Emerald Light style.
  *
  * Invariants:
  * - USER_ASSIGNED transactions are strictly protected and cannot be selected/modified.
@@ -136,7 +136,7 @@ fun HistoricalRuleApplicationScreen(
                     .fillMaxWidth()
                     .background(lightBg)
             ) {
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = "Apply Category Rules",
                     subtitle = if (initialRuleId != null) "Re-categorize by selected rule" else "Historical re-categorization",
                     onBackClick = onNavigateBack,

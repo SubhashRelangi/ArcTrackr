@@ -212,11 +212,11 @@ object VisualRegexSynthesizer {
 
     /**
      * Formats an optimal prompt for external AI (ChatGPT, Claude, Gemini)
-     * adhering strictly to ArcTracker's deterministic regex engine standards.
+     * adhering strictly to ArcTrackr's deterministic regex engine standards.
      */
     fun buildAiPrompt(sampleMessage: String, targetCategory: String = "Merchant / Payee"): String {
         return """
-I need an Android Java-compatible Regular Expression (java.util.regex) to extract transaction details for my ArcTracker local budget app.
+I need an Android Java-compatible Regular Expression (java.util.regex) to extract transaction details for my ArcTrackr local budget app.
 
 Sample Banking SMS:
 "${sampleMessage.trim()}"

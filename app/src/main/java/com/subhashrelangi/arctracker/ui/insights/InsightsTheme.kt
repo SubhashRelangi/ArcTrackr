@@ -7,7 +7,7 @@ import com.subhashrelangi.arctracker.data.CategoryVisuals
 import com.subhashrelangi.arctracker.ui.theme.LocalArcColors
 
 /**
- * Design tokens and semantic color mappings for the ArcTracker Insights dashboard.
+ * Design tokens and semantic color mappings for the ArcTrackr Insights dashboard.
  * Unified dynamically with universal theme tokens in com.subhashrelangi.arctracker.ui.theme.
  */
 object InsightsTheme {

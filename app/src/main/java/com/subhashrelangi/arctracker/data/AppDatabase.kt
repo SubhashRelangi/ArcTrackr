@@ -9,7 +9,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * Main Room Database for ArcTracker.
+ * Main Room Database for ArcTrackr.
  */
 @Database(
     entities = [

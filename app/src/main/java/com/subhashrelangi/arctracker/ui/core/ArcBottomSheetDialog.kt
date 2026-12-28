@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.sp
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
 
 /**
- * Standard ArcTracker Bottom-to-Center Modal Bottom Sheet.
+ * Standard ArcTrackr Bottom-to-Center Modal Bottom Sheet.
  * Anchors firmly to the bottom of the screen and animates smoothly upward,
  * replacing center pop-up dialogs with a modern, ergonomic bottom-sheet experience.
  */
@@ -138,7 +138,7 @@ fun ArcModalBottomSheet(
 }
 
 /**
- * Standard ArcTracker Bottom-to-Center Confirmation Sheet.
+ * Standard ArcTrackr Bottom-to-Center Confirmation Sheet.
  * Replaces center confirmation AlertDialogs.
  */
 @OptIn(ExperimentalMaterial3Api::class)

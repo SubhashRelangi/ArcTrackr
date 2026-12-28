@@ -17,15 +17,15 @@ import com.subhashrelangi.arctracker.ui.theme.ArcDimensions
 import com.subhashrelangi.arctracker.ui.theme.ArcTypography
 
 /**
- * Universal ArcTracker Brand identity row matching LedgerPage.
+ * Universal ArcTrackr Brand identity row matching LedgerPage.
  * Displays:
- * [Logo with green indicator dot] ArcTracker [UPI badge]
+ * [Logo with green indicator dot] ArcTrackr [UPI badge]
  *                                 ● Automated • Local-first
  */
 @Composable
-fun ArcTrackerBrand(
+fun ArcTrackrBrand(
     modifier: Modifier = Modifier,
-    title: String = "ArcTracker",
+    title: String = "ArcTrackr",
     showBadge: Boolean = true,
     badgeText: String = "UPI",
     statusText: String = "Automated  •  Local-first"

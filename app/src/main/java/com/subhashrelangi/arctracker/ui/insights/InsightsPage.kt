@@ -1,6 +1,6 @@
 package com.subhashrelangi.arctracker.ui.insights
 
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
 
 import androidx.compose.foundation.BorderStroke
@@ -487,7 +487,7 @@ fun InsightsPage(
                         .fillMaxWidth()
                         .background(ArcColors.Background)
                 ) {
-                    ArcTrackerHeader(
+                    ArcTrackrHeader(
                         title = "Analytics & Insights",
                         subtitle = "Financial Statistics & Velocity",
                         onBackClick = onNavigateBack,

@@ -9,7 +9,7 @@ import com.subhashrelangi.arctracker.ui.theme.ArcSpacing
 import com.subhashrelangi.arctracker.ui.theme.LocalArcColors
 
 /**
- * Design tokens and centralized color palette for ArcTracker LedgerPage.
+ * Design tokens and centralized color palette for ArcTrackr LedgerPage.
  * Dynamically resolves to Light or Dark theme via Universal ArcColors.
  */
 object LedgerColors {

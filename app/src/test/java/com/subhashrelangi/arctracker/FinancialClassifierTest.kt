@@ -389,4 +389,36 @@ class FinancialClassifierTest {
         assertFalse(result.isNoise)
         assertEquals(DirectionHint.DEBIT_HINT, result.directionHint)
     }
+
+    @Test
+    fun testDirection_paymentReceivedFromRamesh_isCreditHint() {
+        val norm = normalize("Payment of Rs 1,500 received from Ramesh")
+        val result = FinancialClassifier.classify(norm)
+        assertEquals(FinancialRelevance.FINANCIAL, result.financialRelevance)
+        assertEquals(DirectionHint.CREDIT_HINT, result.directionHint)
+    }
+
+    @Test
+    fun testDirection_paymentToSwiggy_creditedToMerchant_isDebitHint() {
+        val norm = normalize("Payment of Rs 450 to Swiggy successful. Amount credited to merchant.")
+        val result = FinancialClassifier.classify(norm)
+        assertEquals(FinancialRelevance.FINANCIAL, result.financialRelevance)
+        assertEquals(DirectionHint.DEBIT_HINT, result.directionHint)
+    }
+
+    @Test
+    fun testDirection_dualVerb_accountDebitedMerchantCredited_isDebitHint() {
+        val norm = normalize("A/c debited by Rs 500. Credited to merchant VPA swiggy@hdfcbank")
+        val result = FinancialClassifier.classify(norm)
+        assertEquals(FinancialRelevance.FINANCIAL, result.financialRelevance)
+        assertEquals(DirectionHint.DEBIT_HINT, result.directionHint)
+    }
+
+    @Test
+    fun testDirection_dualVerb_accountCreditedSenderDebited_isCreditHint() {
+        val norm = normalize("Rs 500 credited to your A/c ending 1234 debited from sender rahul@okhdfcbank")
+        val result = FinancialClassifier.classify(norm)
+        assertEquals(FinancialRelevance.FINANCIAL, result.financialRelevance)
+        assertEquals(DirectionHint.CREDIT_HINT, result.directionHint)
+    }
 }

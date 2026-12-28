@@ -142,7 +142,7 @@ class BackupManagerTest {
 
     @Test
     fun testBackup_serializationRoundTrip_matchesOriginal() {
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(
                 formatVersion = 1,
                 appVersion = "1.0.0",
@@ -173,7 +173,7 @@ class BackupManagerTest {
 
     @Test
     fun testBackup_futureUnsupportedVersion_rejected() {
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(
                 formatVersion = 999, // Future unsupported version
                 appVersion = "99.0"
@@ -187,7 +187,7 @@ class BackupManagerTest {
 
     @Test
     fun testBackup_invalidNegativeVersion_rejected() {
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(
                 formatVersion = 0
             )
@@ -202,7 +202,7 @@ class BackupManagerTest {
 
     @Test
     fun testValidation_missingMerchantOrNegativeAmount_rejected() {
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(),
             transactions = listOf(
                 ExpenseBackupDto(id = 1, amount = -50.0, merchant = "Store", dateMillis = 1700000000000L),
@@ -218,7 +218,7 @@ class BackupManagerTest {
 
     @Test
     fun testValidation_duplicateIdsWithinBackup_rejected() {
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(),
             categories = listOf(
                 CategoryBackupDto(id = "cat_dup", name = "Category 1"),
@@ -238,7 +238,7 @@ class BackupManagerTest {
 
     @Test
     fun testValidation_brokenCategoryReference_rejected() {
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(),
             transactions = listOf(
                 ExpenseBackupDto(id = 1, amount = 50.0, merchant = "Store", dateMillis = 1000L, categoryId = "cat_ghost_non_existent")
@@ -252,7 +252,7 @@ class BackupManagerTest {
 
     @Test
     fun testValidation_brokenBudgetCategoryReference_rejected() {
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(),
             budgets = listOf(
                 BudgetBackupDto(id = "b1", name = "Budget 1", amountLimit = 5000.0, categoryId = "cat_unknown_missing")
@@ -273,7 +273,7 @@ class BackupManagerTest {
         // Pre-populate database with 1 transaction
         fakeExpenseDao.insert(Expense(id = 1, merchant = "Existing Expense", amount = 100.0, dateMillis = 1000L))
 
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(),
             transactions = listOf(
                 ExpenseBackupDto(id = 1, amount = 100.0, merchant = "Existing Expense", dateMillis = 1000L),
@@ -319,7 +319,7 @@ class BackupManagerTest {
         )
 
         // Step 2: An imported backup has transaction 1 categorized as "other" with categorySource = "INFERRED"
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(),
             transactions = listOf(
                 ExpenseBackupDto(
@@ -378,7 +378,7 @@ class BackupManagerTest {
             source = "HISTORICAL_SMS"
         )
 
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(),
             accounts = listOf(hdfc, apgb, card)
         )
@@ -406,7 +406,7 @@ class BackupManagerTest {
         fakeExpenseDao.insert(Expense(id = 99, merchant = "Old Expense", amount = 10.0, dateMillis = 1000L))
 
         // Backup has new data
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(),
             categories = listOf(
                 CategoryBackupDto(id = "new_custom", name = "New Custom", isSystem = false)

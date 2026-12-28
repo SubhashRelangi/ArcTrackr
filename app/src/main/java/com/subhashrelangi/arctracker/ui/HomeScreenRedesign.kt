@@ -450,7 +450,7 @@ fun HomeScreenRedesign(
         ) {
             if (showHeader) {
                 // ----------------------------------------------------
-                // 1. Top App Header: Clean "ArcTracker" + Actions
+                // 1. Top App Header: Clean "ArcTrackr" + Actions
                 // ----------------------------------------------------
                 HomeTopHeader(
                     onSearchClick = onSearchClick,
@@ -561,7 +561,7 @@ fun HomeScreenRedesign(
 }
 
 // ==========================================
-// 1. Top Header: Clean "ArcTracker" + Actions
+// 1. Top Header: Clean "ArcTrackr" + Actions
 // ==========================================
 @Composable
 private fun HomeTopHeader(
@@ -580,8 +580,8 @@ private fun HomeTopHeader(
         }
     }
 
-    com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader(
-        title = "ArcTracker",
+    com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader(
+        title = "ArcTrackr",
         showSearch = true,
         showProfile = true,
         profileInitials = profileInitials,
@@ -2275,7 +2275,7 @@ private fun HomeRecentActivitySection(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = "ArcTracker will automatically capture banking alerts and SMS notifications locally, or tap Scan SMS to import history.",
+                        text = "ArcTrackr will automatically capture banking alerts and SMS notifications locally, or tap Scan SMS to import history.",
                         fontSize = 12.sp,
                         color = TextDarkMuted,
                         textAlign = TextAlign.Center,

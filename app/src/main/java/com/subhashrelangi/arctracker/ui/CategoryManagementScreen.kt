@@ -231,7 +231,7 @@ fun CategoryManagementScreen(
                 shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth().background(lightBg)
             ) {
-                com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader(
+                com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader(
                     title = "Categories",
                     subtitle = "Taxonomy & Custom Tags",
                     onBackClick = onNavigateBack,

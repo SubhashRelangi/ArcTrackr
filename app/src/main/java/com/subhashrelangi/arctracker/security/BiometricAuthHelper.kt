@@ -23,7 +23,7 @@ object BiometricAuthHelper {
      */
     fun authenticate(
         activity: FragmentActivity,
-        title: String = "Unlock ArcTracker",
+        title: String = "Unlock ArcTrackr",
         subtitle: String = "Use Fingerprint, Face ID, or Device PIN",
         onSuccess: () -> Unit,
         onError: (String) -> Unit = {}

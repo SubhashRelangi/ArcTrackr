@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Authoritative repository interface for managing ArcTracker's monitoring settings.
+ * Authoritative repository interface for managing ArcTrackr's monitoring settings.
  * Single source of truth for global monitoring status, enabled package sets, and user-added apps.
  */
 interface MonitoringSettingsRepository {
@@ -80,7 +80,7 @@ interface MonitoringSettingsRepository {
     fun updateUserApp(app: SupportedApp): Boolean = false
 
     /**
-     * Removes an existing user-added application from ArcTracker's configuration.
+     * Removes an existing user-added application from ArcTrackr's configuration.
      * Built-in AppCatalog applications cannot be removed.
      * Removes all user-added definitions matching [packageName] (case-insensitive).
      * Removes [packageName] from enabledPackages set.

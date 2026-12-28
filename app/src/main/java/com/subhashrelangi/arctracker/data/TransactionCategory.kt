@@ -5,7 +5,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
- * Persistent Category Entity for ArcTracker (Milestone 9).
+ * Persistent Category Entity for ArcTrackr (Milestone 9).
  *
  * Guarantees:
  * - Stable, deterministic string IDs (not display names, not resource IDs).

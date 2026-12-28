@@ -45,7 +45,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import com.subhashrelangi.arctracker.data.*
 import com.subhashrelangi.arctracker.engine.account.AccountReconciliationManager
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -60,9 +60,9 @@ private val cardBg: Color @Composable @ReadOnlyComposable get() = ArcColors.Card
 private val highlightSurface: Color @Composable @ReadOnlyComposable get() = ArcColors.SurfaceHighlight
 
 /**
- * Transaction Details & Evidence Screen for ArcTracker.
+ * Transaction Details & Evidence Screen for ArcTrackr.
  *
- * ArcTracker Emerald Light Theme:
+ * ArcTrackr Emerald Light Theme:
  * - Header matches AddExpenseDialog layout with circular back button, bold title, and circular security vault icon.
  * - Simple, clean inline status indicators ("• Verified & Reconciled" and "🔒 On-Device Encrypted") without bulky badges.
  * - Hero Card displays authentic transaction values with zero hardcoded dummy data.
@@ -288,7 +288,7 @@ fun TransactionDetailDialog(
                             .fillMaxWidth()
                             .background(cardBg)
                     ) {
-                        ArcTrackerHeader(
+                        ArcTrackrHeader(
                             title = "Transaction Details",
                             subtitle = "Immutable Local Vault",
                             onBackClick = onDismiss,

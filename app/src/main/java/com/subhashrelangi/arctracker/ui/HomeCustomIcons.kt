@@ -48,7 +48,7 @@ fun AppHeaderBrandLogo(
         ) {
             Image(
                 painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                contentDescription = "ArcTracker App Icon",
+                contentDescription = "ArcTrackr App Icon",
                 modifier = Modifier.fillMaxSize()
             )
         }

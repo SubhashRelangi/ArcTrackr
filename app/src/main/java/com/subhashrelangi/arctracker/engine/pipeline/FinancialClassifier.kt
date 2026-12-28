@@ -31,14 +31,15 @@ object FinancialClassifier {
     private val DEBIT_ACTION_PATTERNS = listOf(
         Regex("""\b(paid|debited|deducted|spent|sent(?!\s+you)|transferred(?!\s+to\s+(?:your|my))|withdrawn|purchased|charged)\b""", RegexOption.IGNORE_CASE),
         Regex("""\bdebit\b(?!\s*(?:card|limit|offer|option))""", RegexOption.IGNORE_CASE),
-        Regex("""\b(paid to|sent to(?!\s+(?:your|my))|transferred to(?!\s+(?:your|my))|payment to(?!\s+(?:your|my))|payment of|transfer to(?!\s+(?:your|my))|debited from|debited by|debited for|debited in|spent at|purchase at|purchase on|recharge of|recharged with|recharged for)\b""", RegexOption.IGNORE_CASE)
+        Regex("""\b(paid to|sent to(?!\s+(?:your|my))|transferred to(?!\s+(?:your|my))|payment to(?!\s+(?:your|my))|transfer to(?!\s+(?:your|my))|debited from|debited by|debited for|debited in|spent at|purchase at|purchase on|recharge of|recharged with|recharged for|credited to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))\b""", RegexOption.IGNORE_CASE),
+        Regex("""\bpayment\s+of\b(?!\s*(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?(?:/-)?\s+received)""", RegexOption.IGNORE_CASE)
     )
 
     // Credit / Incoming action indicators
     private val CREDIT_ACTION_PATTERNS = listOf(
-        Regex("""\b(credited|deposited|received|refunded|refund|cashback received|money received|money added|payment received|sent you)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(credited(?!\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))|deposited|received|refunded|refund|cashback received|money received|money added|payment received|sent you)\b""", RegexOption.IGNORE_CASE),
         Regex("""\bcredit\b(?!\s*(?:card|score|limit|bill|line|facility|offer|option))""", RegexOption.IGNORE_CASE),
-        Regex("""\b(received from|credited to|credited with|credited by|credited for|credited in|credited into|added to wallet|added to your|sent you|transferred to your|payment received from)\b""", RegexOption.IGNORE_CASE)
+        Regex("""\b(received from|credited to(?!\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))|credited with|credited by|credited for|credited in|credited into|added to wallet|added to your|sent you|transferred to your|payment received from)\b""", RegexOption.IGNORE_CASE)
     )
 
     // Explicit transaction confirmation phrases
@@ -177,7 +178,23 @@ object FinancialClassifier {
         }
 
         // 3. Determine Direction Hint
+        val isAccountDebitedBeneficiaryCredited = Regex(
+            """(?i)\b(?:debited|debit|paid|transferred|sent|payment\s+(?:of|to|successful))\b.*?\b(?:(?:and\s+)?credited\s+to\s+(?:merchant|beneficiary|payee|vpa\b|[a-zA-Z0-9.\-_]+@)|(?:merchant|beneficiary|payee)\b.*?\bcredited\b)|\bcredited\s+to\s+(?:merchant|beneficiary|payee|vpa\b|[a-zA-Z0-9.\-_]+@)"""
+        ).containsMatchIn(text)
+        val isAccountCreditedSenderDebited = Regex(
+            """(?i)\b(?:credited|credit|received)\b.*?\b(?:(?:and\s+)?debited\s+from\b|from\s+(?:a/c|account|sender)?\s*.*?\bdebited\b)|\bdebited\s+from\s+(?:sender|remitter|[a-zA-Z0-9.\-_]+@)\b"""
+        ).containsMatchIn(text)
+
+        val hasMerchantPayeeCredit = Regex("""\bcredited\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@)""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        val hasSenderDebit = Regex("""\bdebited\s+from\s+(?:sender|remitter|[a-zA-Z0-9.\-_]+@)""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        val isUserAccountCredited = (Regex("""(?i)\b(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b.*?\b(?:is\s+|was\s+|has been\s+)?credited\b|\b(?:is\s+|was\s+|has been\s+)?credited\s+(?:in|into|to|with|by|for|on)\s+(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b|\bcredited\s+to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet)\b""").containsMatchIn(text)) && !hasMerchantPayeeCredit
+        val isUserAccountDebited = (Regex("""(?i)\b(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b.*?\b(?:is\s+|was\s+|has been\s+)?debited\b|\b(?:is\s+|was\s+|has been\s+)?debited\s+(?:from|in|by|for)\s+(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b""").containsMatchIn(text)) && !hasSenderDebit
+
         val directionHint = when {
+            isAccountDebitedBeneficiaryCredited && !isAccountCreditedSenderDebited -> DirectionHint.DEBIT_HINT
+            isAccountCreditedSenderDebited && !isAccountDebitedBeneficiaryCredited -> DirectionHint.CREDIT_HINT
+            (isUserAccountDebited || hasMerchantPayeeCredit) && !isUserAccountCredited && !hasSenderDebit -> DirectionHint.DEBIT_HINT
+            (isUserAccountCredited || hasSenderDebit) && !isUserAccountDebited && !hasMerchantPayeeCredit -> DirectionHint.CREDIT_HINT
             hasDebitAction && !hasCreditAction -> DirectionHint.DEBIT_HINT
             hasCreditAction && !hasDebitAction -> DirectionHint.CREDIT_HINT
             else -> DirectionHint.UNKNOWN

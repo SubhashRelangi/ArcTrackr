@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.subhashrelangi.arctracker.data.AppDatabase
 import com.subhashrelangi.arctracker.ui.core.ArcModalBottomSheet
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.review.ArcColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -173,7 +173,7 @@ fun DatabaseScreen(
                     .fillMaxWidth()
                     .background(lightBg)
             ) {
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = "Database Diagnostics",
                     subtitle = "Local SQLite telemetry & maintenance",
                     onBackClick = onNavigateBack,
@@ -383,7 +383,7 @@ fun DatabaseScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = "ArcTracker is executing sequential SQLite engine maintenance to ensure peak query throughput and minimal storage footprint.",
+                    text = "ArcTrackr is executing sequential SQLite engine maintenance to ensure peak query throughput and minimal storage footprint.",
                     fontSize = 12.5.sp,
                     color = slateSub,
                     lineHeight = 17.sp
@@ -508,7 +508,7 @@ fun DatabaseScreen(
                         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
                         val totalRecords = tableTelemetryList.sumOf { it.count }
                         val report = buildString {
-                            appendLine("=== ArcTracker Database Diagnostics Report ===")
+                            appendLine("=== ArcTrackr Database Diagnostics Report ===")
                             appendLine("Generated: $timestamp")
                             appendLine("Database Size: $dbSizeFormatted")
                             appendLine("Engine: SQLite Internal WAL / Room v9")

@@ -41,7 +41,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
 import com.subhashrelangi.arctracker.utils.RegexPatternsManager
 import com.subhashrelangi.arctracker.utils.RegexRule
@@ -173,7 +173,7 @@ fun EditRegexPatternScreen(
                     .fillMaxWidth()
                     .background(cardBg)
             ) {
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = if (ruleId.isNullOrEmpty()) "Add Regex Pattern" else "Edit Regex Pattern",
                     subtitle = if (ruleId.isNullOrEmpty()) "Deterministic Parser Rule" else if (initialRule.isSystem) "System Parser Signature" else "Custom User Signature",
                     onBackClick = onBack,

@@ -928,21 +928,24 @@ object StructuredTransactionExtractor {
         // E.g. "Your a/c ... is debited for Rs.100 ... and credited to Subhash" or "credited to VPA 9704147837-3@axl"
         val isAccountDebitedBeneficiaryCredited = Regex(
             """(?i)\b(?:debited|debit)\b.*?\b(?:(?:and\s+)?credited\s+to\s+(?!(?:your\s+|my\s+)?(?:a/c|ac|acct|account|wallet)\b)|beneficiary\b.*?\bcredited\b)"""
+        ).containsMatchIn(text) || Regex(
+            """(?i)\b(?:debited|debit|paid|transferred|sent|payment\s+(?:of|to|successful))\b.*?\b(?:(?:and\s+)?credited\s+to\s+(?:merchant|beneficiary|payee|vpa\b|[a-zA-Z0-9.\-_]+@)|(?:merchant|beneficiary|payee)\b.*?\bcredited\b)|\bcredited\s+to\s+(?:merchant|beneficiary|payee|vpa\b|[a-zA-Z0-9.\-_]+@)"""
         ).containsMatchIn(text)
 
         if (isAccountDebitedBeneficiaryCredited) {
             evidenceMap["direction"] = FieldEvidence(
                 fieldName = "direction",
                 extractedValue = TransactionDirection.DEBIT.name,
-                sourceSnippet = "User account debited with beneficiary credit clause",
+                sourceSnippet = "User payment/account debit with merchant/beneficiary credit clause",
                 ruleOrPattern = "ACCOUNT_DEBIT_BENEFICIARY_CREDIT"
             )
             return TransactionDirection.DEBIT
         }
 
         // 2. Check for account credited with sender debited:
+        // E.g. "Rs 500 credited to your A/c ending 1234 debited from sender rahul@okhdfcbank"
         val isAccountCreditedSenderDebited = Regex(
-            """(?i)\b(?:credited|credit)\b.*?\b(?:(?:and\s+)?debited\s+from\b|from\s+(?:a/c|account)?\s*.*?\bdebited\b)"""
+            """(?i)\b(?:credited|credit|received)\b.*?\b(?:(?:and\s+)?debited\s+from\b|from\s+(?:a/c|account|sender)?\s*.*?\bdebited\b)|\bdebited\s+from\s+(?:sender|remitter|[a-zA-Z0-9.\-_]+@)\b"""
         ).containsMatchIn(text)
 
         if (isAccountCreditedSenderDebited) {
@@ -955,13 +958,28 @@ object StructuredTransactionExtractor {
             return TransactionDirection.CREDIT
         }
 
-        // 2b. Explicit user account credited vs debited dominance
-        val isUserAccountCredited = Regex(
-            """(?i)\b(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b.*?\b(?:is\s+|was\s+|has been\s+)?credited\b|\b(?:is\s+|was\s+|has been\s+)?credited\s+(?:in|into|to|with|by|for|on)\s+(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b|\bpayment\s+(?:of\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?(?:/-)?\s+)?to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet)\b"""
-        ).containsMatchIn(text)
-        val isUserAccountDebited = Regex(
-            """(?i)\b(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b.*?\b(?:is\s+|was\s+|has been\s+)?debited\b|\b(?:is\s+|was\s+|has been\s+)?debited\s+(?:from|in|by|for)\s+(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b"""
-        ).containsMatchIn(text)
+        // 2b. Secondary cashback/reward clause handling (e.g. "Paid Rs 299 to Jio. Rs 25 cashback credited to wallet")
+        val hasPrimarySpendWithCashback = Regex("""(?i)\b(?:paid|debited|spent|purchase|recharge|payment)\b.*?\b(?:cashback|reward)\s+(?:of\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?\s+)?(?:credited|received|added)""").containsMatchIn(text)
+        if (hasPrimarySpendWithCashback) {
+            evidenceMap["direction"] = FieldEvidence(
+                fieldName = "direction",
+                extractedValue = TransactionDirection.DEBIT.name,
+                sourceSnippet = "Primary spend with secondary cashback reward clause",
+                ruleOrPattern = "PRIMARY_SPEND_WITH_CASHBACK"
+            )
+            return TransactionDirection.DEBIT
+        }
+
+        // 2c. Explicit user account credited vs debited dominance
+        val hasSenderDebit = Regex("""\bdebited\s+from\s+(?:sender|remitter|[a-zA-Z0-9.\-_]+@)""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        val hasMerchantPayeeCredit = Regex("""\bcredited\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@)""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+
+        val isUserAccountCredited = (Regex(
+            """(?i)\b(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b.*?\b(?:is\s+|was\s+|has been\s+)?credited\b|\b(?:is\s+|was\s+|has been\s+)?credited\s+(?:in|into|to|with|by|for|on)\s+(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b|\bcredited\s+to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet)\b|\bcredited\s+to\s+[x*]*\d{3,6}\b|\bpayment\s+(?:of\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?(?:/-)?\s+)?to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet)\b"""
+        ).containsMatchIn(text)) && !hasMerchantPayeeCredit && !hasPrimarySpendWithCashback
+        val isUserAccountDebited = (Regex(
+            """(?i)\b(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b.*?\b(?:is\s+|was\s+|has been\s+)?debited\b|\b(?:is\s+|was\s+|has been\s+)?debited\s+(?:from|in|by|for)\s+(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b|\bdebited\s+from\s+[x*]*\d{3,6}\b"""
+        ).containsMatchIn(text)) && !hasSenderDebit
 
         if (isUserAccountCredited && !isUserAccountDebited) {
             evidenceMap["direction"] = FieldEvidence(
@@ -983,20 +1001,20 @@ object StructuredTransactionExtractor {
             return TransactionDirection.DEBIT
         }
 
-        // 2c. P2P Incoming payment (e.g. "Rahul sent you ₹500")
-        val isSentYou = Regex("""(?i)\b(?:sent\s+you)\b""").containsMatchIn(text)
-        if (isSentYou) {
+        // 2d. P2P Incoming payment (e.g. "Rahul sent you ₹500", "Payment of Rs 1,500 received from Ramesh")
+        val isP2PIncoming = Regex("""(?i)\b(?:sent\s+you|received\s+(?:from|via)|payment\s+received\s+from|money\s+received\s+from|payment\s+of\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?(?:/-)?\s+received)\b""").containsMatchIn(text)
+        if (isP2PIncoming && !isUserAccountDebited) {
             evidenceMap["direction"] = FieldEvidence(
                 fieldName = "direction",
                 extractedValue = TransactionDirection.CREDIT.name,
-                sourceSnippet = "P2P incoming payment received (sent you)",
+                sourceSnippet = "P2P incoming payment received",
                 ruleOrPattern = "P2P_INCOMING_SENT_YOU"
             )
             return TransactionDirection.CREDIT
         }
 
-        val hasDebitWord = Regex("""(?i)\b(debited|debit(?!\s*(?:card|ending|limit|offer|option))|paid|spent|withdrawn|made on)\b""").containsMatchIn(text)
-        val hasCreditWord = Regex("""(?i)\b(credited|credit(?!\s*(?:card|score|limit|bill|line|facility|offer|option))|deposited|received|refunded)\b""").containsMatchIn(text)
+        val hasDebitWord = Regex("""(?i)\b(debited|debit(?!\s*(?:card|ending|limit|offer|option))|paid|spent|withdrawn|made on|payment\s+to\s+(?!(?:your|my)\s+(?:a/c|account|wallet))|credited\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))\b""").containsMatchIn(text)
+        val hasCreditWord = Regex("""(?i)\b(credited(?!\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))|credit(?!\s*(?:card|score|limit|bill|line|facility|offer|option))|deposited|received|refunded)\b""").containsMatchIn(text)
 
         // Ambiguous when both debit and credit words are present
         if (hasDebitWord && hasCreditWord) {
@@ -1021,8 +1039,8 @@ object StructuredTransactionExtractor {
             return gateAssessment.directionHint
         }
 
-        val hasDebitExplicit = Regex("""(?i)\b(paid to|sent to(?!\s+(?:your|my))|transferred to(?!\s+(?:your|my))|debited from|spent at|spent on|purchase at|paid at|debited by|debited for|paid using|is debited|was debited|has been debited|debited|debit(?!\s*(?:card|limit|offer|option))|payment\s+made|made on(?:\s+[A-Za-z0-9 &._-]+)?\s+card|payment\s+to\s+(?!(?:your|my)\s+(?:a/c|acct|acc|account|wallet))[A-Za-z0-9 &._-]+)\b""").containsMatchIn(text)
-        val hasCreditExplicit = Regex("""(?i)\b(received from|credited to|credited in|credited into|credited with|credited by|credited for|deposited|refund of .* received|cashback received|cashback credited|is credited|was credited|has been credited|credited|credit(?!\s*(?:card|limit|score|bill|line|facility|offer|option))|added to wallet|added to your (?:account|a/c|wallet)|payment\s+to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet))\b""").containsMatchIn(text)
+        val hasDebitExplicit = Regex("""(?i)\b(paid to|sent to(?!\s+(?:your|my))|transferred to(?!\s+(?:your|my))|debited from|spent at|spent on|purchase at|paid at|debited by|debited for|paid using|is debited|was debited|has been debited|debited|debit(?!\s*(?:card|limit|offer|option))|payment\s+made|made on(?:\s+[A-Za-z0-9 &._-]+)?\s+card|payment\s+to\s+(?!(?:your|my)\s+(?:a/c|acct|acc|account|wallet))[A-Za-z0-9 &._-]+|credited\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))\b""").containsMatchIn(text)
+        val hasCreditExplicit = Regex("""(?i)\b(received from|credited to\s+(?:(?:your|my|our)\s+(?:a/c|account|wallet)|[x*]*\d{3,6})|credited in|credited into|credited with|credited by|credited for|deposited|refund of .* received|cashback received|cashback credited|is credited|was credited|has been credited|credited(?!\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))|credit(?!\s*(?:card|limit|score|bill|line|facility|offer|option))|added to wallet|added to your (?:account|a/c|wallet)|payment\s+to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet))\b""").containsMatchIn(text)
 
         if (hasCreditExplicit && !hasDebitExplicit) {
             evidenceMap["direction"] = FieldEvidence(

@@ -254,7 +254,7 @@ fun SettingsScreen(
 
         val showDev = isDeveloperModeUnlocked && matchesSearch("Developer Options", "Developer", "Regex", "Onboarding", "Demo mode")
 
-        val showAbout = matchesSearch("About ArcTracker", "About", "Version", "Build", "Architecture")
+        val showAbout = matchesSearch("About ArcTrackr", "About", "Version", "Build", "Architecture")
         val showFeedback = matchesSearch("Feedback & Local Logs", "Feedback", "Diagnostics", "Report", "Review")
         val hasAboutMatches = showAbout || showFeedback
 
@@ -915,7 +915,7 @@ fun SettingsScreen(
                     if (showAbout) {
                         SettingsItemRow(
                             icon = Icons.Outlined.Info,
-                            title = "About ArcTracker",
+                            title = "About ArcTrackr",
                             subtitle = if (isDeveloperModeUnlocked) {
                                 "Version $rawVersion • Developer options unlocked"
                             } else {
@@ -990,7 +990,7 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "ArcTracker Local Vault Encrypted with AES-256",
+                        text = "ArcTrackr Local Vault Encrypted with AES-256",
                         fontSize = 11.5.sp,
                         color = Color(0xFF64748B),
                         fontWeight = FontWeight.Medium
@@ -1022,7 +1022,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = "ArcTracker is completely private and has zero network permissions. You can copy sanitized diagnosis details or open your mail app to send manual feedback to the developers.",
+                    text = "ArcTrackr is completely private and has zero network permissions. You can copy sanitized diagnosis details or open your mail app to send manual feedback to the developers.",
                     fontSize = 13.sp,
                     color = ArcColors.TextSecondary,
                     lineHeight = 18.sp
@@ -1045,7 +1045,7 @@ fun SettingsScreen(
                                 val intent = Intent(Intent.ACTION_SEND).apply {
                                     type = "message/rfc822"
                                     putExtra(Intent.EXTRA_EMAIL, arrayOf("support@arctracker.local"))
-                                    putExtra(Intent.EXTRA_SUBJECT, "ArcTracker Feedback & Local Report")
+                                    putExtra(Intent.EXTRA_SUBJECT, "ArcTrackr Feedback & Local Report")
                                     putExtra(Intent.EXTRA_TEXT, "Device: Android\nVersion: $rawVersion\nFeedback:\n")
                                 }
                                 context.startActivity(Intent.createChooser(intent, "Send Feedback"))
@@ -1064,7 +1064,7 @@ fun SettingsScreen(
         }
     }
 
-    // App Update Bottom Sheet (Triggered by Long-Pressing "About ArcTracker")
+    // App Update Bottom Sheet (Triggered by Long-Pressing "About ArcTrackr")
     if (showUpdateDialog) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var isCheckingUpdate by remember { mutableStateOf(true) }
@@ -1121,14 +1121,14 @@ fun SettingsScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.SystemUpdate,
-                                contentDescription = "ArcTracker Update",
+                                contentDescription = "ArcTrackr Update",
                                 tint = if (ArcColors.isDark) Color(0xFF34D399) else Color(0xFF047857),
                                 modifier = Modifier.size(24.dp)
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "ArcTracker Update",
+                                text = "ArcTrackr Update",
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = ArcColors.TextPrimary

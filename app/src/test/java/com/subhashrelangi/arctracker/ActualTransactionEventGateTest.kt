@@ -374,4 +374,39 @@ class ActualTransactionEventGateTest {
         assertEquals(299.0, candidate?.amount)
         assertEquals(TransactionDirection.DEBIT, candidate?.direction)
     }
+
+    // =========================================================================
+    // Case Z: Direction Disambiguation for Indian FinTech Vectors
+    // =========================================================================
+    @Test
+    fun `Case Z1 - Payment with amount credited to merchant evaluates to DEBIT`() {
+        val text = "Payment of Rs 450 to Swiggy successful. Amount credited to merchant."
+        val assessment = ActualTransactionEventGate.assess(text)
+        assertEquals(ActualEventStatus.TRUE, assessment.actualEvent)
+        assertEquals(TransactionDirection.DEBIT, assessment.directionHint)
+    }
+
+    @Test
+    fun `Case Z2 - Payment received from counterparty evaluates to CREDIT`() {
+        val text = "Payment of Rs 1,500 received from Ramesh"
+        val assessment = ActualTransactionEventGate.assess(text)
+        assertEquals(ActualEventStatus.TRUE, assessment.actualEvent)
+        assertEquals(TransactionDirection.CREDIT, assessment.directionHint)
+    }
+
+    @Test
+    fun `Case Z3 - Account debited with merchant VPA credited evaluates to DEBIT`() {
+        val text = "A/c debited by Rs 500. Credited to merchant VPA swiggy@hdfcbank"
+        val assessment = ActualTransactionEventGate.assess(text)
+        assertEquals(ActualEventStatus.TRUE, assessment.actualEvent)
+        assertEquals(TransactionDirection.DEBIT, assessment.directionHint)
+    }
+
+    @Test
+    fun `Case Z4 - Paid with secondary cashback credited evaluates to DEBIT`() {
+        val text = "Paid Rs 299 to Jio. Rs 25 cashback credited to wallet"
+        val assessment = ActualTransactionEventGate.assess(text)
+        assertEquals(ActualEventStatus.TRUE, assessment.actualEvent)
+        assertEquals(TransactionDirection.DEBIT, assessment.directionHint)
+    }
 }

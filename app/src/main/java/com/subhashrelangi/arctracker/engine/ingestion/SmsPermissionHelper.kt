@@ -25,7 +25,7 @@ object SmsPermissionHelper {
     var permissionOverrideForTesting: Boolean? = null
 
     /**
-     * Checks whether Android READ_SMS permission is currently granted for ArcTracker.
+     * Checks whether Android READ_SMS permission is currently granted for ArcTrackr.
      */
     fun isSmsPermissionGranted(context: Context): Boolean {
         permissionOverrideForTesting?.let { return it }
@@ -41,7 +41,7 @@ object SmsPermissionHelper {
     }
 
     /**
-     * Safely opens the Android application details settings screen for ArcTracker.
+     * Safely opens the Android application details settings screen for ArcTrackr.
      */
     fun openAppSettings(context: Context): Boolean {
         return try {

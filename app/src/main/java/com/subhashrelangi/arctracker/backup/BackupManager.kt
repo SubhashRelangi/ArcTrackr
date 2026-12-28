@@ -80,7 +80,7 @@ class BackupManager(
                 }
             }
 
-            val payload = ArcTrackerBackupPayload(
+            val payload = ArcTrackrBackupPayload(
                 metadata = BackupMetadata(
                     formatVersion = CURRENT_BACKUP_FORMAT_VERSION,
                     appVersion = APP_VERSION_NAME,
@@ -150,12 +150,12 @@ class BackupManager(
     }
 
     /**
-     * Parses an input stream (which may be encrypted or unencrypted) into an [ArcTrackerBackupPayload].
+     * Parses an input stream (which may be encrypted or unencrypted) into an [ArcTrackrBackupPayload].
      */
     suspend fun parsePayload(
         rawContent: String,
         passphrase: CharArray? = null
-    ): Result<ArcTrackerBackupPayload> = withContext(Dispatchers.IO) {
+    ): Result<ArcTrackrBackupPayload> = withContext(Dispatchers.IO) {
         try {
             val json = if (com.subhashrelangi.arctracker.security.BackupEncryptionManager.isEncryptedBackup(rawContent)) {
                 if (passphrase == null || passphrase.isEmpty()) {
@@ -246,7 +246,7 @@ class BackupManager(
      * If any error occurs, the Room transaction rolls back completely, preventing database corruption.
      */
     suspend fun performImport(
-        payload: ArcTrackerBackupPayload,
+        payload: ArcTrackrBackupPayload,
         mode: ImportMode
     ): Result<ImportSummary> = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()

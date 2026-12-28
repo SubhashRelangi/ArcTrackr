@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-   ArcTracker Privacy-Preserving Backup Rules (API < 31)
+   ArcTrackr Privacy-Preserving Backup Rules (API < 31)
    Excludes all unencrypted SQLite databases, sidecars, and internal database paths.
    Users can create password-protected AES-256-GCM encrypted backups via Settings -> Backup.
 -->

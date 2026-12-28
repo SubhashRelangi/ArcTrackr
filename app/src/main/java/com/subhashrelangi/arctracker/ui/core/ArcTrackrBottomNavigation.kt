@@ -51,7 +51,7 @@ import com.subhashrelangi.arctracker.ui.theme.ArcShapes
 import com.subhashrelangi.arctracker.ui.theme.LocalArcColors
 
 /**
- * Universal Floating Glassmorphic Bottom Navigation Bar for ArcTracker.
+ * Universal Floating Glassmorphic Bottom Navigation Bar for ArcTrackr.
  *
  * Glass theme aesthetic:
  * - Translucent frosted dark glass surface with top-lit specular refraction
@@ -63,7 +63,7 @@ import com.subhashrelangi.arctracker.ui.theme.LocalArcColors
  * - Amber review badge on Review icon
  */
 @Composable
-fun ArcTrackerBottomNavigationBar(
+fun ArcTrackrBottomNavigationBar(
     currentDestination: ArcDestination,
     onNavigate: (ArcDestination) -> Unit,
     modifier: Modifier = Modifier,
@@ -200,10 +200,10 @@ fun ArcTrackerBottomNavigationBar(
 }
 
 /**
- * Backward-compatible alias for ArcTrackerBottomNavigationBar.
+ * Backward-compatible alias for ArcTrackrBottomNavigationBar.
  */
 @Composable
-fun ArcTrackerBottomNavigation(
+fun ArcTrackrBottomNavigation(
     currentDestination: ArcDestination,
     onNavigate: (ArcDestination) -> Unit,
     modifier: Modifier = Modifier,
@@ -211,7 +211,7 @@ fun ArcTrackerBottomNavigation(
     isStatic: Boolean = true,
     isLightMode: Boolean = !LocalArcColors.current.isDark
 ) {
-    ArcTrackerBottomNavigationBar(
+    ArcTrackrBottomNavigationBar(
         currentDestination = currentDestination,
         onNavigate = onNavigate,
         modifier = modifier,

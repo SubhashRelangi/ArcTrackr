@@ -20,8 +20,8 @@ import com.subhashrelangi.arctracker.ui.core.ArcModalBottomSheet
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
 
 /**
- * Bottom Sheet prompting the user to grant Android Notification Access permission for ArcTracker.
- * Slides up from bottom to center with standard ArcTracker styling.
+ * Bottom Sheet prompting the user to grant Android Notification Access permission for ArcTrackr.
+ * Slides up from bottom to center with standard ArcTrackr styling.
  */
 @Composable
 fun NotificationPermissionDialog(
@@ -42,7 +42,7 @@ fun NotificationPermissionDialog(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "ArcTracker requires Notification Access to automatically read and record transaction notifications from your UPI and banking apps.\n\nAll notification data stays 100% private and offline on your device.",
+                text = "ArcTrackr requires Notification Access to automatically read and record transaction notifications from your UPI and banking apps.\n\nAll notification data stays 100% private and offline on your device.",
                 fontSize = 13.sp,
                 color = ArcColors.TextSecondary,
                 textAlign = TextAlign.Center,

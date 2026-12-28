@@ -9,7 +9,7 @@ import com.subhashrelangi.arctracker.ui.theme.ArcShapes as ThemeArcShapes
 import com.subhashrelangi.arctracker.ui.theme.ArcSpacing as ThemeArcSpacing
 
 /**
- * Global ArcTracker Fintech Design Tokens.
+ * Global ArcTrackr Fintech Design Tokens.
  * Dynamically unified with universal theme tokens in com.subhashrelangi.arctracker.ui.theme.
  */
 object ArcColors {

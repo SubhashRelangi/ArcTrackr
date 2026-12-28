@@ -11,7 +11,7 @@ package com.subhashrelangi.arctracker.engine.pipeline
  * 1. [transactionDateMillis]: Explicit date extracted from message content (e.g. "02-09-26", "15/09/2026").
  * 2. [transactionTimeMillis]: Explicit time extracted from message content (e.g. "09:59", "14:57:23").
  * 3. [sourceEventTimeMillis]: Timestamp when the message arrived on the device (SMS date or notification postTime).
- * 4. [observedTimeMillis]: Timestamp when ArcTracker observed or imported the message.
+ * 4. [observedTimeMillis]: Timestamp when ArcTrackr observed or imported the message.
  *
  * When the transaction time is not explicitly stated in the message body, it remains UNKNOWN rather
  * than fabricating an arbitrary time from the SMS receipt timestamp.

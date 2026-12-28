@@ -36,7 +36,7 @@ fun AppLockScreen(
         if (activity != null) {
             BiometricAuthHelper.authenticate(
                 activity = activity,
-                title = "Unlock ArcTracker",
+                title = "Unlock ArcTrackr",
                 subtitle = "Confirm Fingerprint, Face ID, or PIN",
                 onSuccess = onUnlockSuccess
             )

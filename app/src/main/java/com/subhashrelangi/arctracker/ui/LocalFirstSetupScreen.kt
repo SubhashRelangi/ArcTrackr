@@ -101,7 +101,7 @@ private val CardSurface: Color @Composable @ReadOnlyComposable get() = ArcColors
 private val CardBorder: Color @Composable @ReadOnlyComposable get() = ArcColors.Border
 private val IconBoxBg: Color @Composable @ReadOnlyComposable get() = ArcColors.SurfaceHighlight
 
-// Status pills - Clean ArcTracker styling (no alarming red)
+// Status pills - Clean ArcTrackr styling (no alarming red)
 private val StatusEnabledBg: Color @Composable @ReadOnlyComposable get() = if (ArcColors.isDark) Color(0xFF064E3B) else Color(0xFFECFDF5)
 private val StatusEnabledBorder: Color @Composable @ReadOnlyComposable get() = if (ArcColors.isDark) Color(0xFF059669) else Color(0xFFA7F3D0)
 private val StatusEnabledText: Color @Composable @ReadOnlyComposable get() = if (ArcColors.isDark) Color(0xFF34D399) else Color(0xFF059669)
@@ -117,8 +117,8 @@ private val BackBtnBg: Color @Composable @ReadOnlyComposable get() = ArcColors.C
 private val BackBtnBorder: Color @Composable @ReadOnlyComposable get() = ArcColors.Border
 
 /**
- * Clean & essential Notification Setup screen matching ArcTracker Design System:
- * 1. Top Bar: "ArcTracker" prominent title + GitHub version pill on left, status dot on right
+ * Clean & essential Notification Setup screen matching ArcTrackr Design System:
+ * 1. Top Bar: "ArcTrackr" prominent title + GitHub version pill on left, status dot on right
  * 2. Status Row: "• STEP 1 OF 2" emerald pill badge
  * 3. Headline: "Capture transactions automatically"
  * 4. Subtitle: Clear on-device privacy explanation
@@ -263,7 +263,7 @@ fun LocalFirstSetupScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "ArcTracker",
+                            text = "ArcTrackr",
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             color = BrandTextPrimary,
@@ -345,7 +345,7 @@ fun LocalFirstSetupScreen(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "ArcTracker listens for supported banking and payment notifications locally, recording logs instantly without cloud routing.",
+                    text = "ArcTrackr listens for supported banking and payment notifications locally, recording logs instantly without cloud routing.",
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Normal,
                     lineHeight = 19.sp,
@@ -435,7 +435,7 @@ fun LocalFirstSetupScreen(
 
                         Spacer(modifier = Modifier.width(8.dp))
 
-                        // Status Pill (Enabled / Not Enabled) - Clean ArcTracker styling
+                        // Status Pill (Enabled / Not Enabled) - Clean ArcTrackr styling
                         val postStatusBg = if (isPostNotificationGranted) StatusEnabledBg else StatusDisabledBg
                         val postStatusBorder = if (isPostNotificationGranted) StatusEnabledBorder else StatusDisabledBorder
                         val postStatusText = if (isPostNotificationGranted) StatusEnabledText else StatusDisabledText
@@ -539,7 +539,7 @@ fun LocalFirstSetupScreen(
 
                         Spacer(modifier = Modifier.width(8.dp))
 
-                        // Status Pill (Enabled / Not Enabled) - Clean ArcTracker styling
+                        // Status Pill (Enabled / Not Enabled) - Clean ArcTrackr styling
                         val listenerStatusBg = if (isListenerGranted) StatusEnabledBg else StatusDisabledBg
                         val listenerStatusBorder = if (isListenerGranted) StatusEnabledBorder else StatusDisabledBorder
                         val listenerStatusText = if (isListenerGranted) StatusEnabledText else StatusDisabledText
@@ -598,7 +598,7 @@ fun LocalFirstSetupScreen(
                         Spacer(modifier = Modifier.width(10.dp))
 
                         Text(
-                            text = "ArcTracker isolates financial alert listeners. Push permissions enable reminders, while the notification listener detects transactions locally in private storage.",
+                            text = "ArcTrackr isolates financial alert listeners. Push permissions enable reminders, while the notification listener detects transactions locally in private storage.",
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
                             color = BrandTextSecondary

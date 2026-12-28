@@ -23,7 +23,7 @@ import com.subhashrelangi.arctracker.ui.theme.ArcTypography
  * Displays shield icon and "Encrypted Local-First SQLite Database".
  */
 @Composable
-fun ArcTrackerSecurityFooter(
+fun ArcTrackrSecurityFooter(
     modifier: Modifier = Modifier,
     text: String = "Encrypted Local-First SQLite Database"
 ) {

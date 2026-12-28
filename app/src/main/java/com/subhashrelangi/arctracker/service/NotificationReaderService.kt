@@ -3,6 +3,9 @@ import com.subhashrelangi.arctracker.engine.ingestion.*
 import com.subhashrelangi.arctracker.engine.persistence.*
 
 import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
@@ -37,6 +40,44 @@ class NotificationReaderService : NotificationListenerService() {
         val connectionState: kotlinx.coroutines.flow.StateFlow<Boolean> = _connectionState
 
         fun isServiceRunningAndConnected(): Boolean = isConnected
+
+        /**
+         * Watchdog recovery method to rebind/re-enable the listener service if Android
+         * or OEM aggressive battery managers unbound it.
+         */
+        fun ensureListenerConnected(context: Context) {
+            if (isConnected) return
+            if (!NotificationPermissionHelper.isNotificationAccessGranted(context)) return
+
+            try {
+                val component = ComponentName(context, NotificationReaderService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    try {
+                        requestRebind(component)
+                    } catch (_: Throwable) {}
+                }
+                // OEM recovery: cycle component enabled state to nudge NotificationManagerService
+                val pm = context.packageManager
+                pm.setComponentEnabledSetting(
+                    component,
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+                pm.setComponentEnabledSetting(
+                    component,
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    try {
+                        requestRebind(component)
+                    } catch (_: Throwable) {}
+                }
+                SecureLogger.d(TAG, "Triggered ensureListenerConnected recovery")
+            } catch (e: Throwable) {
+                SecureLogger.e(TAG, "Failed ensureListenerConnected recovery", e)
+            }
+        }
 
         @Volatile
         var lastCapturedNotification: CapturedNotificationInfo? = null
@@ -227,7 +268,14 @@ class NotificationReaderService : NotificationListenerService() {
         isConnected = false
         _connectionState.value = false
         DiagnosticEventManager.logEvent(DiagnosticCategory.LISTENER_DISCONNECTED)
-        SecureLogger.d(TAG, "NotificationReaderService disconnected.")
+        SecureLogger.d(TAG, "NotificationReaderService disconnected. Attempting auto-rebind...")
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                requestRebind(ComponentName(this, NotificationReaderService::class.java))
+            }
+        } catch (e: Throwable) {
+            SecureLogger.e(TAG, "Failed to requestRebind on disconnection", e)
+        }
     }
 
     override fun onDestroy() {

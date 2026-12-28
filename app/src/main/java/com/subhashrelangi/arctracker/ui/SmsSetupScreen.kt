@@ -632,7 +632,7 @@ fun SmsSetupScreen(
                     }
 
                     Text(
-                        text = "ArcTracker",
+                        text = "ArcTrackr",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = BrandTextPrimary,
@@ -1543,7 +1543,7 @@ private fun SmsLookbackOptionCard(
  * Dedicated Scan Result Screen matching Ui-Designs/InitialSetUp/SmsImportScanResult.png in Light Theme.
  *
  * Stage 2 of 3: Scan Result & Account Categorization Phase.
- * - Header matches InitialPageScreen & LocalFirstSetupScreen (ArcTracker + version badge pill + Green status dot)
+ * - Header matches InitialPageScreen & LocalFirstSetupScreen (ArcTrackr + version badge pill + Green status dot)
  * - Stage Pill: "STAGE 2 OF 3" + "Sync Ready" indicator
  * - Overview Card: Total new transactions found, duplicates skipped, detected financial accounts
  * - Detected Accounts Section: Categorized by bank accounts and cards with selection checkboxes
@@ -2003,7 +2003,7 @@ private fun PaymentSuccessTickAnimation(
 /**
  * Dedicated Import Complete Screen matching Ui-Designs/InitialSetUp/SmsImportComplete.png / uploaded mockup in Light Theme.
  * Stage 3 of 3: Import Complete Phase.
- * - Header matches InitialPageScreen & LocalFirstSetupScreen (ArcTracker + version badge pill + Green status dot)
+ * - Header matches InitialPageScreen & LocalFirstSetupScreen (ArcTrackr + version badge pill + Green status dot)
  * - Stage Pill: "STAGE 3 OF 3" + "Ledger Updated" indicator
  * - Payment-style loading then tick animation with bottom-right lock overlay badge
  * - Title: "Import Complete"

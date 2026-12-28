@@ -364,7 +364,7 @@ class HistoricalSmsImportUiAndOnboardingTest {
 
     @Test
     fun test15_smsImportScreenToolbarOwnership_singleHeader() {
-        // Helper determining if parent Scaffold should render ArcTrackerHeader
+        // Helper determining if parent Scaffold should render ArcTrackrHeader
         fun shouldParentRenderHeader(route: String): Boolean {
             return route != "SmsImport"
         }

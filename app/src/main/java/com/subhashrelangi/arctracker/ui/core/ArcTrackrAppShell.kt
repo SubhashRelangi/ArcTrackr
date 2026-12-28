@@ -16,22 +16,22 @@ import androidx.compose.ui.unit.dp
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
 
 /**
- * Universal ArcTracker Application Root Shell.
+ * Universal ArcTrackr Application Root Shell.
  * Establishes the uniform chrome across Home, Ledger, Review, Insights, and Settings.
  *
  * Structure:
  * ┌──────────────────────────────────────────────┐
- * │ ArcTrackerHeader (Status-safe top area)     │
+ * │ ArcTrackrHeader (Status-safe top area)     │
  * ├──────────────────────────────────────────────┤
  * │ Screen Content (LazyColumn / ScrollView)     │
  * │                                              │
  * ├──────────────────────────────────────────────┤
  * │ Floating Action Bar (e.g., Ledger Summary)  │
- * │ ArcTrackerBottomNavigation (Nav-safe bar)    │
+ * │ ArcTrackrBottomNavigation (Nav-safe bar)    │
  * └──────────────────────────────────────────────┘
  */
 @Composable
-fun ArcTrackerAppShell(
+fun ArcTrackrAppShell(
     currentDestination: ArcDestination,
     onNavigate: (ArcDestination) -> Unit,
     modifier: Modifier = Modifier,
@@ -39,7 +39,7 @@ fun ArcTrackerAppShell(
     showHeader: Boolean = true,
     showBottomBar: Boolean = true,
     header: @Composable () -> Unit = {
-        ArcTrackerHeader()
+        ArcTrackrHeader()
     },
     floatingBottomBar: (@Composable () -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit
@@ -83,7 +83,7 @@ fun ArcTrackerAppShell(
             }
 
             if (showBottomBar) {
-                ArcTrackerBottomNavigation(
+                ArcTrackrBottomNavigation(
                     currentDestination = currentDestination,
                     onNavigate = onNavigate,
                     reviewBadgeCount = reviewBadgeCount

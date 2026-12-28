@@ -7,7 +7,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 /**
- * Universal ArcTracker Design Tokens & Color Palette.
+ * Universal ArcTrackr Design Tokens & Color Palette.
  * Compatible format supporting seamless dynamic switching between Light and Dark themes.
  */
 @Immutable

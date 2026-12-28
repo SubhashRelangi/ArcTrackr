@@ -42,26 +42,28 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "Reconstructing release keystore from GitHub secrets..."
-            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/arctracker-release.jks"
-            echo "ARCTRACKER_KEYSTORE_PATH=$RUNNER_TEMP/arctracker-release.jks" >> "$GITHUB_ENV"
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/arctrackr-release.jks"
+            echo "ARCTRACKER_KEYSTORE_PATH=$RUNNER_TEMP/arctrackr-release.jks" >> "$GITHUB_ENV"
             echo "ARCTRACKER_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
             echo "ARCTRACKER_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
             echo "ARCTRACKER_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
           else
             echo "No secret keystore found. Generating standalone release keystore..."
+            temporary_password="$(openssl rand -hex 24)"
+            echo "::add-mask::$temporary_password"
             keytool -genkeypair -v \
-              -keystore "$RUNNER_TEMP/arctracker-release.jks" \
-              -alias "arctracker" \
+              -keystore "$RUNNER_TEMP/arctrackr-release.jks" \
+              -alias "arctrackr" \
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -storepass "arctracker123" \
-              -keypass "arctracker123" \
-              -dname "CN=ArcTracker, OU=Mobile, O=SubhashRelangi, L=City, S=State, C=IN"
-            echo "ARCTRACKER_KEYSTORE_PATH=$RUNNER_TEMP/arctracker-release.jks" >> "$GITHUB_ENV"
-            echo "ARCTRACKER_KEYSTORE_PASSWORD=arctracker123" >> "$GITHUB_ENV"
-            echo "ARCTRACKER_KEY_ALIAS=arctracker" >> "$GITHUB_ENV"
-            echo "ARCTRACKER_KEY_PASSWORD=arctracker123" >> "$GITHUB_ENV"
+              -storepass "$temporary_password" \
+              -keypass "$temporary_password" \
+              -dname "CN=ArcTrackr, OU=Mobile, O=SubhashRelangi, L=City, S=State, C=IN"
+            echo "ARCTRACKER_KEYSTORE_PATH=$RUNNER_TEMP/arctrackr-release.jks" >> "$GITHUB_ENV"
+            echo "ARCTRACKER_KEYSTORE_PASSWORD=$temporary_password" >> "$GITHUB_ENV"
+            echo "ARCTRACKER_KEY_ALIAS=arctrackr" >> "$GITHUB_ENV"
+            echo "ARCTRACKER_KEY_PASSWORD=$temporary_password" >> "$GITHUB_ENV"
           fi
 
       - name: Build and Test Release Artifacts
@@ -124,7 +126,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ github.ref_name }}
-          name: ArcTracker ${{ github.ref_name }}
+          name: ArcTrackr ${{ github.ref_name }}
           body_path: release_body.md
           generate_release_notes: true
           draft: false
@@ -138,4 +140,4 @@ jobs:
       - name: Clean up Keystore
         if: always()
         run: |
-          rm -f "$RUNNER_TEMP/arctracker-release.jks"
+          rm -f "$RUNNER_TEMP/arctrackr-release.jks"

@@ -61,7 +61,7 @@ fun ReviewEmptyState(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "There are no transactions waiting for review.\n\nArcTracker is monitoring your financial notifications and SMS locally.",
+            text = "There are no transactions waiting for review.\n\nArcTrackr is monitoring your financial notifications and SMS locally.",
             color = ArcColors.TextMuted,
             fontSize = 13.5.sp,
             textAlign = TextAlign.Center,

@@ -214,7 +214,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            com.subhashrelangi.arctracker.ui.theme.ArcTrackerTheme(themeMode = themeMode) {
+            com.subhashrelangi.arctracker.ui.theme.ArcTrackrTheme(themeMode = themeMode) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -517,6 +517,9 @@ fun ExpenseScreen() {
                 if (isNotificationAccessGranted != granted) {
                     isNotificationAccessGranted = granted
                 }
+                if (granted) {
+                    com.subhashrelangi.arctracker.service.NotificationReaderService.ensureListenerConnected(context)
+                }
                 if (pendingHomeNotificationGrant) {
                     pendingHomeNotificationGrant = false
                     if (granted) {
@@ -707,8 +710,8 @@ fun ExpenseScreen() {
                         .background(com.subhashrelangi.arctracker.ui.theme.ArcColors.Background)
                         .statusBarsPadding()
                 ) {
-                    com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader(
-                        title = "ArcTracker",
+                    com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader(
+                        title = "ArcTrackr",
                         showSearch = showSearch,
                         isSearchActive = isSearching,
                         showProfile = showProfile,
@@ -788,7 +791,7 @@ fun ExpenseScreen() {
                     "RegexPatterns" -> "Regex Patterns"
                     "EditRegexPattern" -> if (editingRegexRuleId == null) "Add Pattern" else "Edit Pattern"
                     "SupportedApps" -> "Monitored Apps"
-                    else -> "ArcTracker"
+                    else -> "ArcTrackr"
                 }
 
                 val subtitle = when (currentRoute) {
@@ -806,7 +809,7 @@ fun ExpenseScreen() {
                     null
                 }
 
-                com.subhashrelangi.arctracker.ui.ArcTrackerHeader(
+                com.subhashrelangi.arctracker.ui.ArcTrackrHeader(
                     title = title,
                     subtitle = subtitle,
                     onBackClick = onBackClick,
@@ -1323,7 +1326,7 @@ fun ExpenseScreen() {
         if (showBottomNav) {
             val pendingCount = expenses.count { it.isPending }
             val destination = com.subhashrelangi.arctracker.ui.core.ArcDestination.fromRoute(currentRoute)
-            com.subhashrelangi.arctracker.ui.core.ArcTrackerBottomNavigationBar(
+            com.subhashrelangi.arctracker.ui.core.ArcTrackrBottomNavigationBar(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 currentDestination = destination,
                 reviewBadgeCount = pendingCount,

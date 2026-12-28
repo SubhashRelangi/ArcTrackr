@@ -16,7 +16,7 @@ import com.subhashrelangi.arctracker.ui.theme.ArcColors
 import com.subhashrelangi.arctracker.ui.theme.ArcShapes
 
 /**
- * Universal ArcTracker container card matching LedgerPage card styling.
+ * Universal ArcTrackr container card matching LedgerPage card styling.
  */
 @Composable
 fun ArcCard(

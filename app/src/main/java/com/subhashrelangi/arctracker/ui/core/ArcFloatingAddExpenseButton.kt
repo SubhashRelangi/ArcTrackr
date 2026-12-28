@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.sp
 import com.subhashrelangi.arctracker.ui.review.ArcColors
 
 /**
- * Standardized Floating "+ Add Expense" Pill Button for ArcTracker.
+ * Standardized Floating "+ Add Expense" Pill Button for ArcTrackr.
  * Guarantees exact fixed size, shape, typography, padding, and screen position
  * across all main pages (Home, Ledger, Review, Insights, Settings) to prevent
  * any shifting, jumping, or sizing discrepancies during tab navigation.

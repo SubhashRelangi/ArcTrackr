@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.subhashrelangi.arctracker.data.*
 import com.subhashrelangi.arctracker.service.*
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.review.ArcColors
 import kotlinx.coroutines.launch
 
@@ -100,7 +100,7 @@ fun CategoryRulesScreen(
                     .fillMaxWidth()
                     .background(lightBg)
             ) {
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = "Category Rules",
                     subtitle = "Automated Categorization Engine",
                     onBackClick = onNavigateBack,
@@ -473,7 +473,7 @@ fun CategoryRulesScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Tap + to teach ArcTracker custom merchant rules",
+                            text = "Tap + to teach ArcTrackr custom merchant rules",
                             fontSize = 12.5.sp,
                             color = slateSub
                         )

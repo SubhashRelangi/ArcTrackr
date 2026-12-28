@@ -6,7 +6,7 @@ import android.content.Context
 import android.os.Build
 
 /**
- * Centralized manager for creating and maintaining Android Notification Channels in ArcTracker.
+ * Centralized manager for creating and maintaining Android Notification Channels in ArcTrackr.
  *
  * Guarantees:
  * - 100% on-device local notifications (zero internet telemetry).
@@ -20,7 +20,7 @@ object NotificationChannelManager {
     const val CHANNEL_TRANSACTION_REVIEWS = "transaction_reviews"
 
     /**
-     * Creates all notification channels required by ArcTracker on Android 8.0+ (API 26+).
+     * Creates all notification channels required by ArcTrackr on Android 8.0+ (API 26+).
      */
     fun createAllChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
