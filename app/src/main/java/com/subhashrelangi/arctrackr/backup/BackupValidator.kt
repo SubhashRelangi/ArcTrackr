@@ -1,6 +1,7 @@
 package com.subhashrelangi.arctrackr.backup
 
 import com.subhashrelangi.arctrackr.data.BuiltInCategories
+import com.subhashrelangi.arctrackr.engine.account.InstrumentType
 
 /**
  * Production-quality Pre-Import Validator for ArcTrackr backups (Milestone 15).
@@ -71,7 +72,13 @@ object BackupValidator {
             } else if (!seenAccountIds.add(acc.id)) {
                 errors.add("Duplicate account id in backup: '${acc.id}'")
             }
-            if (acc.accountSuffix.isBlank() || acc.accountSuffix.length > 4 || !acc.accountSuffix.all { it.isDigit() }) {
+            val isSuffixOptional = acc.instrumentType.equals(InstrumentType.WALLET.name, ignoreCase = true) ||
+                acc.instrumentType.equals(InstrumentType.CASH.name, ignoreCase = true)
+            if (acc.accountSuffix.isBlank()) {
+                if (!isSuffixOptional) {
+                    errors.add("Account '${acc.id}' has invalid suffix '${acc.accountSuffix}' (must be 1-4 digits)")
+                }
+            } else if (acc.accountSuffix.length > 4 || !acc.accountSuffix.all { it.isDigit() }) {
                 errors.add("Account '${acc.id}' has invalid suffix '${acc.accountSuffix}' (must be 1-4 digits)")
             }
             allValidAccountIds.add(acc.id)
@@ -87,19 +94,21 @@ object BackupValidator {
             if (tx.merchant.isBlank()) {
                 errors.add("Transaction ${tx.id} has an empty merchant name")
             }
-            if (tx.amount <= 0.0 || tx.amount.isNaN() || tx.amount.isInfinite()) {
+            if (tx.amount < 0.0 || tx.amount.isNaN() || tx.amount.isInfinite()) {
                 errors.add("Transaction ${tx.id} has invalid amount: ${tx.amount}")
             }
             if (tx.dateMillis <= 0) {
                 errors.add("Transaction ${tx.id} has invalid timestamp: ${tx.dateMillis}")
             }
-            if (!tx.type.equals("Debit", ignoreCase = true) && !tx.type.equals("Credit", ignoreCase = true)) {
-                errors.add("Transaction ${tx.id} has invalid type: '${tx.type}' (expected 'Debit' or 'Credit')")
+            if (!tx.type.equals("Debit", ignoreCase = true) &&
+                !tx.type.equals("Credit", ignoreCase = true) &&
+                !tx.type.equals("Transfer", ignoreCase = true)) {
+                errors.add("Transaction ${tx.id} has invalid type: '${tx.type}' (expected 'Debit', 'Credit', or 'Transfer')")
             }
-            // Category reference check
+            // Category reference check (accepts canonical IDs, custom/existing IDs, and legacy names/IDs)
             if (!tx.categoryId.isNullOrBlank() && !allValidCategoryIds.contains(tx.categoryId)) {
-                // Non-fatal if legacy tag resolves, otherwise record warning/error
-                val legacy = BuiltInCategories.findLegacyMapping(tx.tag)
+                val legacy = BuiltInCategories.findLegacyMapping(tx.categoryId)
+                    ?: BuiltInCategories.findLegacyMapping(tx.tag)
                 if (legacy == null) {
                     errors.add("Transaction ${tx.id} references non-existent category '${tx.categoryId}'")
                 }
@@ -121,7 +130,8 @@ object BackupValidator {
             if (rule.pattern.isBlank()) {
                 errors.add("Rule '${rule.id}' has an empty pattern")
             }
-            if (rule.categoryId.isBlank() || !allValidCategoryIds.contains(rule.categoryId)) {
+            if (rule.categoryId.isBlank() ||
+                (!allValidCategoryIds.contains(rule.categoryId) && BuiltInCategories.findLegacyMapping(rule.categoryId) == null)) {
                 errors.add("Rule '${rule.id}' references non-existent category '${rule.categoryId}'")
             }
         }
@@ -163,7 +173,9 @@ object BackupValidator {
             if (b.warningThreshold <= 0.0 || b.warningThreshold > b.exceededThreshold) {
                 errors.add("Budget '${b.id}' has invalid warning threshold: ${b.warningThreshold}")
             }
-            if (!b.categoryId.isNullOrBlank() && !allValidCategoryIds.contains(b.categoryId)) {
+            if (!b.categoryId.isNullOrBlank() &&
+                !allValidCategoryIds.contains(b.categoryId) &&
+                BuiltInCategories.findLegacyMapping(b.categoryId) == null) {
                 errors.add("Budget '${b.id}' references non-existent category '${b.categoryId}'")
             }
             allValidBudgetIds.add(b.id)

@@ -119,31 +119,13 @@ fun EditTransactionPage(
     }
     var merchantError by remember { mutableStateOf<String?>(null) }
 
-    // 4. Categories Setup
+    // 4. Categories Setup (canonical BuiltInCategories IDs only — never write non-existent IDs)
     val defaultDebitCategories = remember {
-        listOf(
-            TransactionCategory("groceries", "Groceries", "shopping_basket", "green", isSystem = true, sortOrder = 0),
-            TransactionCategory("food_dining", "Food & Dining", "restaurant", "orange", isSystem = true, sortOrder = 1),
-            TransactionCategory("shopping", "Shopping", "shopping_bag", "purple", isSystem = true, sortOrder = 2),
-            TransactionCategory("transport", "Transport", "directions_car", "blue", isSystem = true, sortOrder = 3),
-            TransactionCategory("bills_utilities", "Bills & Utilities", "receipt", "teal", isSystem = true, sortOrder = 4),
-            TransactionCategory("household", "Household", "home", "green", isSystem = true, sortOrder = 5),
-            TransactionCategory("entertainment", "Entertainment", "movie", "pink", isSystem = true, sortOrder = 6),
-            TransactionCategory("healthcare", "Healthcare", "medical_services", "red", isSystem = true, sortOrder = 7),
-            TransactionCategory("other", "Other", "category", "default", isSystem = true, sortOrder = 8)
-        )
+        com.subhashrelangi.arctrackr.data.BuiltInCategories.ALL.filter { it.id != "income" }
     }
 
     val defaultCreditCategories = remember {
-        listOf(
-            TransactionCategory("salary", "Salary", "payments", "green", isSystem = true, sortOrder = 0),
-            TransactionCategory("refund", "Refund", "receipt", "teal", isSystem = true, sortOrder = 1),
-            TransactionCategory("cashback", "Cashback", "savings", "orange", isSystem = true, sortOrder = 2),
-            TransactionCategory("investment", "Investment", "savings", "purple", isSystem = true, sortOrder = 3),
-            TransactionCategory("gift", "Gift & Allowance", "card_giftcard", "pink", isSystem = true, sortOrder = 4),
-            TransactionCategory("income", "Income", "payments", "green", isSystem = true, sortOrder = 5),
-            TransactionCategory("other_credit", "Other", "category", "default", isSystem = true, sortOrder = 6)
-        )
+        com.subhashrelangi.arctrackr.data.BuiltInCategories.ALL.filter { it.id in listOf("income", "transfer", "other") }
     }
 
     val activeCategoryOptions = remember(isCredit, allCategories, defaultCreditCategories, defaultDebitCategories) {
@@ -151,15 +133,13 @@ fun EditTransactionPage(
             val nonArchived = allCategories.filter { !it.isArchived }
             val filtered = if (isCredit) {
                 nonArchived.filter {
+                    it.id in listOf("income", "transfer", "other") ||
                     it.name.contains("Income", true) || it.name.contains("Salary", true) ||
                     it.name.contains("Refund", true) || it.name.contains("Cashback", true) ||
-                    it.name.contains("Investment", true) || it.name.contains("Gift", true) ||
-                    it.id in listOf("salary", "refund", "cashback", "investment", "gift", "income", "other_credit")
+                    it.name.contains("Investment", true) || it.name.contains("Gift", true)
                 }
             } else {
-                nonArchived.filter {
-                    it.id !in listOf("salary", "refund", "cashback", "investment", "gift", "income", "other_credit")
-                }
+                nonArchived.filter { it.id != "income" }
             }
             if (filtered.isNotEmpty()) filtered else nonArchived
         } else {
@@ -393,8 +373,14 @@ fun EditTransactionPage(
                                         isCredit -> "Credit"
                                         else -> "Debit"
                                     }
-                                    val finalCategoryId = resolvedCategory?.id ?: editedCategoryId
-                                    val finalCategoryName = categoryDisplayName.ifBlank { if (isCredit) "Income" else "Other" }
+                                    val rawCatId = resolvedCategory?.id ?: editedCategoryId
+                                    val mappedCat = rawCatId?.let { com.subhashrelangi.arctrackr.data.BuiltInCategories.findLegacyMapping(it) }
+                                    val finalCategoryId = if (resolvedCategory != null) resolvedCategory.id else (mappedCat?.id ?: rawCatId)
+                                    val finalCategoryName = if (resolvedCategory != null) {
+                                        resolvedCategory.name
+                                    } else {
+                                        mappedCat?.name ?: categoryDisplayName.ifBlank { if (isCredit) "Income" else "Other" }
+                                    }
                                     val finalSuffix = selectedAccount?.accountSuffix ?: expense.accountSuffix
 
                                     val updatedExpense = expense.copy(

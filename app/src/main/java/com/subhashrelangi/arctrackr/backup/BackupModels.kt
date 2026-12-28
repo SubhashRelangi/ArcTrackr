@@ -25,7 +25,7 @@ data class BackupMetadata(
     @SerializedName("appVersion")
     val appVersion: String = APP_VERSION_NAME,
     @SerializedName("databaseSchemaVersion")
-    val databaseSchemaVersion: Int = 8,
+    val databaseSchemaVersion: Int = AppDatabase.DATABASE_VERSION,
     @SerializedName("exportedAt")
     val exportedAt: Long = System.currentTimeMillis(),
     @SerializedName("entityCounts")

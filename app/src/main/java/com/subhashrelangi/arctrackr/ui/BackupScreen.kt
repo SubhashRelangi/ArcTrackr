@@ -146,8 +146,7 @@ fun BackupScreen(
     var isLoading by remember { mutableStateOf(false) }
     var loadingMessage by remember { mutableStateOf("") }
 
-    // Backup encryption and passphrase
-    var encryptBackup by remember { mutableStateOf(true) }
+    // Backup encryption passphrase (backups are always AES-256-GCM encrypted)
     var vaultPassphrase by remember { mutableStateOf("") }
     var isPassphraseVisible by remember { mutableStateOf(false) }
 
@@ -158,14 +157,9 @@ fun BackupScreen(
 
     // Conflict Resolution Strategy
     // 0: Merge & Deduplicate (Recommended)
-    // 1: Replace Existing
-    // 2: Full Wipe & Restore
+    // 1: Full Wipe & Restore
     var selectedStrategyIndex by remember { mutableIntStateOf(0) }
-    val selectedImportMode = when (selectedStrategyIndex) {
-        0 -> ImportMode.MERGE
-        1 -> ImportMode.MERGE
-        else -> ImportMode.FULL_RESTORE
-    }
+    val selectedImportMode = if (selectedStrategyIndex == 0) ImportMode.MERGE else ImportMode.FULL_RESTORE
 
     var selectedSnapshotFileName by remember { mutableStateOf<String?>(null) }
     var selectedSnapshotContent by remember { mutableStateOf<String?>(null) }
@@ -176,34 +170,37 @@ fun BackupScreen(
     var showImportPassphraseDialog by remember { mutableStateOf(false) }
     var importPassphraseInput by remember { mutableStateOf("") }
 
+    fun clearPendingImport() {
+        selectedSnapshotFileName = null
+        selectedSnapshotContent = null
+        pendingImportPayload = null
+        pendingImportPreview = null
+        importPassphraseInput = ""
+    }
+
     // SAF File Pickers / Creators
     val backupExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri: Uri? ->
         if (uri != null) {
             // The activity may have been recreated while the document picker was open.
-            val encrypted = encryptBackup
-            if (encrypted && vaultPassphrase.isBlank()) {
+            if (vaultPassphrase.isBlank()) {
                 errorDialogMessage = "Enter a passphrase and choose the destination again."
                 return@rememberLauncherForActivityResult
             }
-            val passphrase = if (encrypted) vaultPassphrase.toCharArray() else null
+            val passphrase = vaultPassphrase.toCharArray()
             scope.launch {
                 isLoading = true
-                loadingMessage = "Generating backup..."
+                loadingMessage = "Generating encrypted backup..."
                 val result = withContext(Dispatchers.IO) {
                     try {
                         context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            if (passphrase != null) {
-                                backupManager.exportEncryptedFullBackup(stream, passphrase)
-                            } else {
-                                backupManager.exportFullBackup(stream)
-                            }
+                            backupManager.exportEncryptedFullBackup(stream, passphrase)
                         } ?: Result.failure(IllegalStateException("Could not open destination file"))
                     } catch (e: Exception) {
                         Result.failure(e)
                     } finally {
-                        passphrase?.fill('\u0000')
+                        passphrase.fill('\u0000')
                     }
                 }
                 isLoading = false
@@ -212,8 +209,7 @@ fun BackupScreen(
                     val count = metadata?.entityCounts?.transactions ?: totalTxns
                     vaultPassphrase = ""
                     isPassphraseVisible = false
-                    val kind = if (encrypted) "Encrypted" else "Unencrypted"
-                    successDialogMessage = "$kind backup created with $count transactions."
+                    successDialogMessage = "Encrypted .arcvault backup created with $count transactions."
                 } else {
                     errorDialogMessage = SensitiveDataSanitizer.sanitizeErrorMessage(result.exceptionOrNull())
                 }
@@ -227,53 +223,35 @@ fun BackupScreen(
         if (uri != null) {
             scope.launch {
                 isLoading = true
-                loadingMessage = "Reading snapshot file..."
+                loadingMessage = "Reading backup archive..."
                 val fileName = uri.lastPathSegment ?: "backup.arcvault"
                 val readResult = withContext(Dispatchers.IO) {
                     try {
                         context.contentResolver.openInputStream(uri)?.use { stream ->
                             stream.bufferedReader().use { it.readText() }
                         } ?: ""
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         ""
                     }
                 }
                 isLoading = false
 
                 if (readResult.isBlank()) {
-                    errorDialogMessage = "Unable to read selected snapshot file or file is empty."
+                    clearPendingImport()
+                    errorDialogMessage = "Unable to read selected file or file is empty."
                     return@launch
                 }
 
+                if (!BackupEncryptionManager.isEncryptedBackup(readResult)) {
+                    clearPendingImport()
+                    errorDialogMessage = "Only encrypted .arcvault backups are supported. Unencrypted CSV and JSON files cannot be imported."
+                    return@launch
+                }
+
+                clearPendingImport()
                 selectedSnapshotFileName = fileName
                 selectedSnapshotContent = readResult
-
-                if (BackupEncryptionManager.isEncryptedBackup(readResult)) {
-                    importPassphraseInput = ""
-                    showImportPassphraseDialog = true
-                } else {
-                    isLoading = true
-                    loadingMessage = "Validating snapshot schema..."
-                    val previewResult = withContext(Dispatchers.IO) {
-                        try {
-                            val payload = BackupSerializer.fromJsonString(readResult)
-                            backupManager.generateImportPreview(
-                                ByteArrayInputStream(readResult.toByteArray()),
-                                selectedImportMode
-                            ).map { preview -> Pair(payload, preview) }
-                        } catch (e: Exception) {
-                            Result.failure(e)
-                        }
-                    }
-                    isLoading = false
-                    if (previewResult.isSuccess) {
-                        val (payload, preview) = previewResult.getOrThrow()
-                        pendingImportPayload = payload
-                        pendingImportPreview = preview
-                    } else {
-                        errorDialogMessage = SensitiveDataSanitizer.sanitizeErrorMessage(previewResult.exceptionOrNull())
-                    }
-                }
+                showImportPassphraseDialog = true
             }
         }
     }
@@ -506,7 +484,7 @@ fun BackupScreen(
                                 .padding(horizontal = 7.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = if (encryptBackup) "Encrypted" else "Unencrypted",
+                                text = "Encrypted",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = ArcColors.Primary
@@ -528,13 +506,13 @@ fun BackupScreen(
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Text(
-                                text = "Generates a tamper-evident payload (.arcvault) with complete transactions, categories, rules, and budget limits.",
+                                text = "Generates an AES-256-GCM encrypted vault (.arcvault) with complete transactions, categories, rules, and budget limits. Plaintext exports are disabled to protect your financial privacy.",
                                 fontSize = 12.sp,
                                 color = slateSub,
                                 lineHeight = 16.sp
                             )
 
-                            // Backup encryption switch
+                            // Required Encryption Info Row
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -545,30 +523,28 @@ fun BackupScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Encrypt backup",
+                                        text = "Encryption Always Enabled",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = slateTitle
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = if (encryptBackup) "AES-256-GCM with PBKDF2" else
-                                            "Anyone with the file can read your financial records.",
+                                        text = "AES-256-GCM with PBKDF2-HMAC-SHA256 (65,536 iterations)",
                                         fontSize = 11.sp,
                                         color = slateSub
                                     )
                                 }
 
-                                ArcTrackrCustomSwitch(
-                                    checked = encryptBackup,
-                                    onCheckedChange = {
-                                        encryptBackup = it
-                                        isPassphraseVisible = false
-                                    }
+                                Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = "Encryption enforced",
+                                    tint = ArcColors.Primary,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
 
-                            if (encryptBackup) Column(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -672,9 +648,9 @@ fun BackupScreen(
                             }
 
                             Button(
-                                enabled = !encryptBackup || vaultPassphrase.isNotBlank(),
+                                enabled = vaultPassphrase.isNotBlank(),
                                 onClick = {
-                                    if (encryptBackup && !BackupEncryptionManager.isKeyDerivationAvailable()) {
+                                    if (!BackupEncryptionManager.isKeyDerivationAvailable()) {
                                         errorDialogMessage = "Encrypted backups require PBKDF2-HMAC-SHA256 support on this device."
                                         return@Button
                                     }
@@ -698,7 +674,7 @@ fun BackupScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (encryptBackup) "Generate Encrypted Backup" else "Export Unencrypted Backup",
+                                    text = "Generate Encrypted Backup",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -784,18 +760,19 @@ fun BackupScreen(
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
+                                val isReadyForRestore = pendingImportPayload != null && selectedSnapshotFileName != null
                                 Text(
-                                    text = selectedSnapshotFileName ?: "Select Snapshot Archive",
+                                    text = if (isReadyForRestore) selectedSnapshotFileName!! else "Select Encrypted Archive",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = slateTitle
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = if (selectedSnapshotFileName != null) "Payload inspected and ready for restore" else "Accepts .arcvault or plain .json schemas",
+                                    text = if (isReadyForRestore) "Payload decrypted and ready for restore" else "Accepts encrypted .arcvault archives only",
                                     fontSize = 11.sp,
-                                    color = if (selectedSnapshotFileName != null) ArcColors.Primary else slateSub,
-                                    fontWeight = if (selectedSnapshotFileName != null) FontWeight.SemiBold else FontWeight.Normal
+                                    color = if (isReadyForRestore) ArcColors.Primary else slateSub,
+                                    fontWeight = if (isReadyForRestore) FontWeight.SemiBold else FontWeight.Normal
                                 )
                             }
 
@@ -862,12 +839,12 @@ fun BackupScreen(
                                     }
                                 }
 
-                                // Strategy 2: Replace Existing
+                                // Strategy 2: Full Wipe & Restore
                                 val isOpt2Selected = selectedStrategyIndex == 1
                                 val opt2Bg = if (isOpt2Selected) {
-                                    if (ArcColors.isDark) Color(0xFF142E24) else Color(0xFFECFDF5)
+                                    if (ArcColors.isDark) Color(0xFF3B1515) else Color(0xFFFEF2F2)
                                 } else highlightSurface
-                                val opt2Border = if (isOpt2Selected) Color(0xFF10B981) else cardBorder
+                                val opt2Border = if (isOpt2Selected) ArcColors.Danger else (if (ArcColors.isDark) Color(0xFF5B2222) else Color(0xFFFECACA))
 
                                 Box(
                                     modifier = Modifier
@@ -875,38 +852,6 @@ fun BackupScreen(
                                         .background(opt2Bg, RoundedCornerShape(12.dp))
                                         .border(1.5.dp, opt2Border, RoundedCornerShape(12.dp))
                                         .clickable { selectedStrategyIndex = 1 }
-                                        .padding(12.dp)
-                                ) {
-                                    Column {
-                                        Text(
-                                            text = "Replace Existing",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = slateTitle
-                                        )
-                                        Spacer(modifier = Modifier.height(3.dp))
-                                        Text(
-                                            text = "Overwrites matching records with archive data while keeping unmatched rows intact.",
-                                            fontSize = 11.sp,
-                                            color = slateSub,
-                                            lineHeight = 15.sp
-                                        )
-                                    }
-                                }
-
-                                // Strategy 3: Full Wipe & Restore
-                                val isOpt3Selected = selectedStrategyIndex == 2
-                                val opt3Bg = if (isOpt3Selected) {
-                                    if (ArcColors.isDark) Color(0xFF3B1515) else Color(0xFFFEF2F2)
-                                } else highlightSurface
-                                val opt3Border = if (isOpt3Selected) ArcColors.Danger else (if (ArcColors.isDark) Color(0xFF5B2222) else Color(0xFFFECACA))
-
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(opt3Bg, RoundedCornerShape(12.dp))
-                                        .border(1.5.dp, opt3Border, RoundedCornerShape(12.dp))
-                                        .clickable { selectedStrategyIndex = 2 }
                                         .padding(12.dp)
                                 ) {
                                     Column {
@@ -1150,15 +1095,17 @@ fun BackupScreen(
                                     loadingMessage = "Decrypting archive payload..."
                                     val decryptResult = withContext(Dispatchers.IO) {
                                         try {
-                                            val decryptedJson = BackupEncryptionManager.decrypt(
-                                                rawContent,
-                                                passphrase
-                                            )
-                                            val payload = BackupSerializer.fromJsonString(decryptedJson)
-                                            backupManager.generateImportPreview(
-                                                ByteArrayInputStream(decryptedJson.toByteArray()),
-                                                selectedImportMode
-                                            ).map { preview -> Pair(payload, preview) }
+                                            val payloadResult = backupManager.parsePayload(rawContent, passphrase)
+                                            if (payloadResult.isFailure) {
+                                                Result.failure(payloadResult.exceptionOrNull()!!)
+                                            } else {
+                                                val payload = payloadResult.getOrThrow()
+                                                val payloadJson = BackupSerializer.toJsonString(payload)
+                                                backupManager.generateImportPreview(
+                                                    ByteArrayInputStream(payloadJson.toByteArray()),
+                                                    selectedImportMode
+                                                ).map { preview -> Pair(payload, preview) }
+                                            }
                                         } catch (e: Exception) {
                                             Result.failure(e)
                                         }
@@ -1169,6 +1116,7 @@ fun BackupScreen(
                                         pendingImportPayload = payload
                                         pendingImportPreview = preview
                                     } else {
+                                        clearPendingImport()
                                         errorDialogMessage = SensitiveDataSanitizer.sanitizeErrorMessage(decryptResult.exceptionOrNull())
                                     }
                                 }

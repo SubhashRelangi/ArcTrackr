@@ -18,7 +18,7 @@ import java.io.OutputStream
  * - Non-destructive Merge mode: Protects USER_ASSIGNED categories, manual merchant edits, notes, and account links.
  * - Recoverable Full Restore mode: Completely transactional with post-restore validation and rollback.
  * - Self-validating Export: Exports verify their own generated payload before completion.
- * - Safe CSV and JSON streaming without memory spikes or main-thread blocking.
+ * - Safe encrypted JSON streaming without memory spikes or main-thread blocking.
  */
 class BackupManager(
     private val database: AppDatabase? = null,
@@ -38,25 +38,18 @@ class BackupManager(
         }
     }
 
-    /**
-     * Exports transactions in CSV format streaming directly to the given [OutputStream].
-     */
-    suspend fun exportTransactionsCsv(outputStream: OutputStream): Result<Int> = withContext(Dispatchers.IO) {
-        try {
-            val expenses = expenseDao.getAllExpensesList()
-            val accountsMap = accountDao.getAll().associateBy { it.id }
-            val categoriesMap = categoryDao.getAll().associateBy { it.id }
-
-            val count = CsvExporter.exportToStream(
-                expenses = expenses,
-                accountsMap = accountsMap,
-                categoriesMap = categoriesMap,
-                outputStream = outputStream
-            )
-            Result.success(count)
-        } catch (e: Exception) {
-            Result.failure(e)
+    private fun resolveCategoryRef(
+        categoryId: String?,
+        tag: String?,
+        knownCategoryIds: Set<String>
+    ): Pair<String?, String?> {
+        if (categoryId.isNullOrBlank()) return null to tag
+        if (knownCategoryIds.contains(categoryId) || BuiltInCategories.ALL.any { it.id == categoryId }) {
+            return categoryId to tag
         }
+        val mapped = BuiltInCategories.findLegacyMapping(categoryId)
+            ?: BuiltInCategories.findLegacyMapping(tag)
+        return if (mapped != null) mapped.id to mapped.name else categoryId to tag
     }
 
     /**
@@ -66,25 +59,32 @@ class BackupManager(
     suspend fun exportFullBackup(outputStream: OutputStream): Result<BackupMetadata> = withContext(Dispatchers.IO) {
         try {
             val categories = categoryDao.getAll().map { CategoryBackupDto.fromCategory(it) }
+            val knownCategoryIds = categories.map { it.id }.toSet()
             val accounts = accountDao.getAll().map { AccountBackupDto.fromAccount(it) }
-            val expenses = expenseDao.getAllExpensesList().map { ExpenseBackupDto.fromExpense(it) }
-            val rules = ruleDao.getAll().map { RuleBackupDto.fromRule(it) }
-            val aliases = aliasDao.getAll().map { AliasBackupDto.fromAlias(it) }
-            val budgets = budgetDao.getAll().map { BudgetBackupDto.fromBudget(it) }
-
-            val alertStates = mutableListOf<BudgetAlertStateBackupDto>()
-            for (budget in budgets) {
-                val state = budgetDao.getAlertState(budget.id, budget.createdAt)
-                if (state != null) {
-                    alertStates.add(BudgetAlertStateBackupDto.fromAlertState(state))
-                }
+            val expenses = expenseDao.getAllExpensesList().map { expense ->
+                val (normCatId, normTag) = resolveCategoryRef(expense.categoryId, expense.tag, knownCategoryIds)
+                ExpenseBackupDto.fromExpense(expense.copy(categoryId = normCatId, tag = normTag))
             }
+            val rules = ruleDao.getAll().map { rule ->
+                val (normCatId, _) = resolveCategoryRef(rule.categoryId, null, knownCategoryIds)
+                RuleBackupDto.fromRule(rule.copy(categoryId = normCatId ?: rule.categoryId))
+            }
+            val aliases = aliasDao.getAll().map { AliasBackupDto.fromAlias(it) }
+            val budgets = budgetDao.getAll().map { budget ->
+                val (normCatId, _) = resolveCategoryRef(budget.categoryId, null, knownCategoryIds)
+                BudgetBackupDto.fromBudget(budget.copy(categoryId = normCatId))
+            }
+
+            val exportedBudgetIds = budgets.map { it.id }.toSet()
+            val alertStates = budgetDao.getAllAlertStates()
+                .filter { it.budgetId in exportedBudgetIds }
+                .map { BudgetAlertStateBackupDto.fromAlertState(it) }
 
             val payload = ArcTrackrBackupPayload(
                 metadata = BackupMetadata(
                     formatVersion = CURRENT_BACKUP_FORMAT_VERSION,
                     appVersion = APP_VERSION_NAME,
-                    databaseSchemaVersion = 8,
+                    databaseSchemaVersion = AppDatabase.DATABASE_VERSION,
                     exportedAt = System.currentTimeMillis()
                 ),
                 categories = categories,
@@ -278,6 +278,11 @@ class BackupManager(
             var importedAliasCount = 0
             var importedBudgetCount = 0
 
+            val knownCategoryIds = buildSet {
+                addAll(existingCategoryIds)
+                payload.categories.forEach { add(it.id) }
+            }
+
             // Execute within atomic Room transaction
             runTransaction {
                 if (mode == ImportMode.FULL_RESTORE) {
@@ -304,8 +309,11 @@ class BackupManager(
                         importedAccCount = accountsToInsert.size
                     }
 
-                    // Step 4: Restore Rules
-                    val rulesToInsert = payload.rules.map { it.toRule() }
+                    // Step 4: Restore Rules (canonicalize legacy category IDs)
+                    val rulesToInsert = payload.rules.map { ruleDto ->
+                        val (normCatId, _) = resolveCategoryRef(ruleDto.categoryId, null, knownCategoryIds)
+                        ruleDto.toRule().copy(categoryId = normCatId ?: ruleDto.categoryId)
+                    }
                     if (rulesToInsert.isNotEmpty()) {
                         ruleDao.insertAll(rulesToInsert)
                         importedRuleCount = rulesToInsert.size
@@ -318,8 +326,11 @@ class BackupManager(
                         importedAliasCount = aliasesToInsert.size
                     }
 
-                    // Step 6: Restore Budgets & Alert States
-                    val budgetsToInsert = payload.budgets.map { it.toBudget() }
+                    // Step 6: Restore Budgets & Alert States (canonicalize legacy category IDs)
+                    val budgetsToInsert = payload.budgets.map { budgetDto ->
+                        val (normCatId, _) = resolveCategoryRef(budgetDto.categoryId, null, knownCategoryIds)
+                        budgetDto.toBudget().copy(categoryId = normCatId)
+                    }
                     if (budgetsToInsert.isNotEmpty()) {
                         budgetDao.insertAll(budgetsToInsert)
                         importedBudgetCount = budgetsToInsert.size
@@ -328,8 +339,11 @@ class BackupManager(
                         budgetDao.upsertAlertState(alertDto.toAlertState())
                     }
 
-                    // Step 7: Restore Transactions
-                    val expensesToInsert = payload.transactions.map { it.toExpense() }
+                    // Step 7: Restore Transactions (canonicalize legacy category IDs & tags)
+                    val expensesToInsert = payload.transactions.map { txDto ->
+                        val (normCatId, normTag) = resolveCategoryRef(txDto.categoryId, txDto.tag, knownCategoryIds)
+                        txDto.toExpense().copy(categoryId = normCatId, tag = normTag)
+                    }
                     if (expensesToInsert.isNotEmpty()) {
                         expenseDao.insertAll(expensesToInsert)
                         importedTxCount = expensesToInsert.size
@@ -369,7 +383,8 @@ class BackupManager(
                     for (ruleDto in payload.rules) {
                         val existing = ruleDao.getById(ruleDto.id)
                         if (existing == null) {
-                            ruleDao.insert(ruleDto.toRule())
+                            val (normCatId, _) = resolveCategoryRef(ruleDto.categoryId, null, knownCategoryIds)
+                            ruleDao.insert(ruleDto.toRule().copy(categoryId = normCatId ?: ruleDto.categoryId))
                             importedRuleCount++
                         }
                     }
@@ -387,7 +402,8 @@ class BackupManager(
                     for (budgetDto in payload.budgets) {
                         val existing = budgetDao.getById(budgetDto.id)
                         if (existing == null) {
-                            budgetDao.insert(budgetDto.toBudget())
+                            val (normCatId, _) = resolveCategoryRef(budgetDto.categoryId, null, knownCategoryIds)
+                            budgetDao.insert(budgetDto.toBudget().copy(categoryId = normCatId))
                             importedBudgetCount++
                         }
                     }
@@ -410,6 +426,7 @@ class BackupManager(
                         val existing = existingById[txDto.id]
                             ?: (if (txDto.notificationKey.isNotBlank()) existingByKey[txDto.notificationKey] else null)
 
+                        val (normCatId, normTag) = resolveCategoryRef(txDto.categoryId, txDto.tag, knownCategoryIds)
                         if (existing != null) {
                             // Existing transaction found: Protect existing user data!
                             preservedTxCount++
@@ -419,13 +436,20 @@ class BackupManager(
                             val isExistingUserAssigned = existing.categorySource == "USER_ASSIGNED"
                             val isImportUserAssigned = txDto.categorySource == "USER_ASSIGNED"
 
-                            val finalCategoryId = if (isExistingUserAssigned && !isImportUserAssigned) {
+                            val useExistingCategory = isExistingUserAssigned && !isImportUserAssigned
+                            val finalCategoryId = if (useExistingCategory) {
                                 existing.categoryId
                             } else {
-                                txDto.categoryId ?: existing.categoryId
+                                normCatId ?: existing.categoryId
                             }
-
-                            val finalCategorySource = if (isExistingUserAssigned && !isImportUserAssigned) {
+                            val finalTag = if (useExistingCategory) {
+                                existing.tag
+                            } else if (normCatId != null) {
+                                normTag ?: existing.tag
+                            } else {
+                                existing.tag
+                            }
+                            val finalCategorySource = if (useExistingCategory) {
                                 existing.categorySource
                             } else {
                                 txDto.categorySource
@@ -434,6 +458,7 @@ class BackupManager(
                             val mergedExpense = existing.copy(
                                 note = existing.note ?: txDto.note,
                                 categoryId = finalCategoryId,
+                                tag = finalTag,
                                 categorySource = finalCategorySource,
                                 accountId = existing.accountId ?: txDto.accountId,
                                 accountSuffix = existing.accountSuffix ?: txDto.accountSuffix
@@ -441,7 +466,7 @@ class BackupManager(
                             expenseDao.update(mergedExpense)
                         } else {
                             // New transaction: insert as new
-                            val newExpense = txDto.toExpense()
+                            val newExpense = txDto.toExpense().copy(categoryId = normCatId, tag = normTag)
                             // If ID collides with an autogenerated ID in current DB, insert with id = 0 to get fresh ID
                             if (existingById.containsKey(newExpense.id)) {
                                 expenseDao.insert(newExpense.copy(id = 0))

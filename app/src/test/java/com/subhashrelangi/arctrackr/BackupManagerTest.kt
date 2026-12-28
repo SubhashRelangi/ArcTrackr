@@ -56,84 +56,127 @@ class BackupManagerTest {
     }
 
     // ==================================================
-    // 1. CSV EXPORT TESTING
+    // 1. WALLET/CASH, LEGACY CATEGORY & ENCRYPTED VAULT REGRESSIONS
     // ==================================================
 
     @Test
-    fun testCsv_emptyList_exportsHeaderOnly() {
-        val csv = CsvExporter.generateCsvString(emptyList())
-        val lines = csv.trim().lines()
-        assertEquals(1, lines.size)
-        assertTrue(lines[0].startsWith("Date,Merchant,Amount"))
+    fun testValidation_walletAndCashAllowBlankSuffix_bankAccountRejectsBlankSuffix() {
+        val validPayload = ArcTrackrBackupPayload(
+            metadata = BackupMetadata(),
+            accounts = listOf(
+                AccountBackupDto(id = "phonepe_wallet", institutionId = "phonepe", institutionName = "PhonePe", accountSuffix = "", instrumentType = "WALLET", confidence = "HIGH", source = "LIVE_NOTIFICATION"),
+                AccountBackupDto(id = "cash_liquid", institutionId = "cash", institutionName = "Liquid Cash", accountSuffix = "", instrumentType = "CASH", confidence = "HIGH", source = "USER_CONFIRMED")
+            )
+        )
+        assertTrue(BackupValidator.validate(validPayload) is ValidationResult.Success)
+
+        val invalidBankPayload = ArcTrackrBackupPayload(
+            metadata = BackupMetadata(),
+            accounts = listOf(
+                AccountBackupDto(id = "hdfc_bank_blank", institutionId = "hdfc", institutionName = "HDFC", accountSuffix = "", instrumentType = "BANK_ACCOUNT", confidence = "HIGH", source = "OTHER")
+            )
+        )
+        val bankFailure = BackupValidator.validate(invalidBankPayload)
+        assertTrue(bankFailure is ValidationResult.Failure)
+        assertTrue((bankFailure as ValidationResult.Failure).errors.any { it.contains("hdfc_bank_blank") })
     }
 
     @Test
-    fun testCsv_singleTransaction_formatsExpectedColumns() {
-        val expense = Expense(
-            id = 1,
-            merchant = "Starbucks",
-            amount = 350.0,
-            dateMillis = 1711360000000L,
-            type = "Debit",
-            tag = "Food & Dining",
-            categoryId = "food_dining",
-            categorySource = "USER_ASSIGNED",
-            accountId = "hdfc_acc_1",
-            accountSuffix = "9020",
-            note = "Coffee with friends"
+    fun testValidation_transferTypeAndZeroAmountAccepted() {
+        val payload = ArcTrackrBackupPayload(
+            metadata = BackupMetadata(),
+            transactions = listOf(
+                ExpenseBackupDto(id = 1, amount = 500.0, merchant = "Self Transfer", dateMillis = 1700000000000L, type = "Transfer"),
+                ExpenseBackupDto(id = 2, amount = 0.0, merchant = "Zero Adjustment", dateMillis = 1700000000000L, type = "Debit")
+            )
         )
-        val csv = CsvExporter.generateCsvString(listOf(expense))
-        val lines = csv.trim().lines()
-        assertEquals(2, lines.size)
-        assertTrue(lines[1].contains("Starbucks"))
-        assertTrue(lines[1].contains("350.00"))
-        assertTrue(lines[1].contains("Debit"))
-        assertTrue(lines[1].contains("•••• 9020"))
-        assertTrue(lines[1].contains("Coffee with friends"))
+        assertTrue(BackupValidator.validate(payload) is ValidationResult.Success)
     }
 
     @Test
-    fun testCsv_specialCharacters_quotesCommasAndNewlinesEscaped() {
-        val expense = Expense(
-            id = 2,
-            merchant = "Bookstore, \"Main St\"",
-            amount = 120.50,
-            dateMillis = 1711360000000L,
-            type = "Debit",
-            note = "Line 1\nLine 2 with, comma and \"quotes\""
+    fun testEncryptedBackupRoundTrip_normalizesLegacyCategoryAndPreservesWalletAndAlertStates() = runBlocking {
+        fakeAccountDao.insert(
+            KnownFinancialAccount(
+                id = "phonepe_wallet",
+                institutionId = "phonepe",
+                institutionName = "PhonePe",
+                accountSuffix = "",
+                instrumentType = InstrumentType.WALLET
+            )
         )
-        val csv = CsvExporter.generateCsvString(listOf(expense))
-        assertTrue(csv.contains("\"Bookstore, \"\"Main St\"\"\""))
-        assertTrue(csv.contains("\"Line 1\nLine 2 with, comma and \"\"quotes\"\"\""))
+        fakeExpenseDao.insert(
+            Expense(
+                id = 20,
+                merchant = "Amazon",
+                amount = 1499.0,
+                dateMillis = 1711360000000L,
+                type = "Debit",
+                accountId = "phonepe_wallet",
+                accountSuffix = "",
+                categoryId = "Shopping",
+                tag = "Shopping",
+                categorySource = "USER_ASSIGNED"
+            )
+        )
+        fakeBudgetDao.insert(
+            Budget(id = "b_shop", name = "Shopping", amountLimit = 5000.0, categoryId = "Shopping", createdAt = 1000L)
+        )
+        fakeBudgetDao.upsertAlertState(
+            BudgetAlertState(id = "b_shop_2000", budgetId = "b_shop", periodStart = 2000L, warningSent = true)
+        )
+
+        val out = ByteArrayOutputStream()
+        val exportResult = backupManager.exportEncryptedFullBackup(out, "StrongVault#2026".toCharArray())
+        assertTrue("Expected encrypted export success, got: ${exportResult.exceptionOrNull()}", exportResult.isSuccess)
+        val metadata = exportResult.getOrThrow()
+        assertEquals(AppDatabase.DATABASE_VERSION, metadata.databaseSchemaVersion)
+        assertEquals(1, metadata.entityCounts.budgetAlertStates)
+
+        val encrypted = out.toString("UTF-8")
+        assertTrue(com.subhashrelangi.arctrackr.security.BackupEncryptionManager.isEncryptedBackup(encrypted))
+
+        val missingPassResult = backupManager.parsePayload(encrypted, null)
+        assertTrue(missingPassResult.isFailure)
+
+        val parsed = backupManager.parsePayload(encrypted, "StrongVault#2026".toCharArray()).getOrThrow()
+        assertEquals("shopping", parsed.transactions.single().categoryId)
+        assertEquals("Shopping", parsed.transactions.single().tag)
+        assertEquals("shopping", parsed.budgets.single().categoryId)
+        assertEquals(1, parsed.budgetAlertStates.size)
     }
 
     @Test
-    fun testCsv_selfTransferAndPending_representedAccurately() {
-        val expense = Expense(
-            id = 3,
-            merchant = "Transfer to Savings",
-            amount = 5000.0,
-            dateMillis = 1711360000000L,
-            type = "Debit",
-            isPending = true,
-            relationshipType = TransactionRelationshipType.SELF_TRANSFER
+    fun testMergeImport_updatesTagWhenUpdatingNonUserAssignedCategory() = runBlocking {
+        fakeExpenseDao.insert(
+            Expense(
+                id = 5,
+                merchant = "Mall Store",
+                amount = 800.0,
+                dateMillis = 1711360000000L,
+                categoryId = "other",
+                tag = "Other",
+                categorySource = "INFERRED"
+            )
         )
-        val csv = CsvExporter.generateCsvString(listOf(expense))
-        assertTrue(csv.contains(",Yes,Yes,")) // isPending=Yes, isSelfTransfer=Yes
-    }
-
-    @Test
-    fun testCsv_unicodeCharacters_handledCleanly() {
-        val expense = Expense(
-            id = 4,
-            merchant = "Café Müller München ₹",
-            amount = 25.0,
-            dateMillis = 1711360000000L,
-            note = "€uro and ₹upee symbols: ☕"
+        val payload = ArcTrackrBackupPayload(
+            metadata = BackupMetadata(),
+            transactions = listOf(
+                ExpenseBackupDto(
+                    id = 5,
+                    merchant = "Mall Store",
+                    amount = 800.0,
+                    dateMillis = 1711360000000L,
+                    categoryId = "Shopping",
+                    tag = "Shopping",
+                    categorySource = "USER_ASSIGNED"
+                )
+            )
         )
-        val csv = CsvExporter.generateCsvString(listOf(expense))
-        assertTrue(csv.contains("Café Müller München ₹"))
-        assertTrue(csv.contains("€uro and ₹upee symbols: ☕"))
+        assertTrue(backupManager.performImport(payload, ImportMode.MERGE).isSuccess)
+        val updated = fakeExpenseDao.getExpenseById(5)!!
+        assertEquals("shopping", updated.categoryId)
+        assertEquals("Shopping", updated.tag)
+        assertEquals("USER_ASSIGNED", updated.categorySource)
     }
 
     // ==================================================

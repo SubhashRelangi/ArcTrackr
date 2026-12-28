@@ -191,7 +191,8 @@ class CategoryManager(
             updatedAt = System.currentTimeMillis()
         )
         categoryDao.update(updated)
-        ruleDao?.disableRulesForCategory(id)
+        val effectiveRuleDao = ruleDao ?: database?.userCategoryRuleDao()
+        effectiveRuleDao?.disableRulesForCategory(id)
         val effectiveBudgetDao = budgetDao ?: database?.budgetDao()
         effectiveBudgetDao?.disableBudgetsForCategory(id)
         return Result.success(updated)
@@ -246,12 +247,14 @@ class CategoryManager(
                 newCategoryId = targetCategory.id,
                 newCategoryName = targetCategory.name
             )
-            ruleDao?.getRulesForCategory(id)?.forEach { rule ->
-                ruleDao?.update(rule.copy(categoryId = targetCategory.id, updatedAt = System.currentTimeMillis()))
+            val effectiveRuleDao = ruleDao ?: database?.userCategoryRuleDao()
+            effectiveRuleDao?.getRulesForCategory(id)?.forEach { rule ->
+                effectiveRuleDao.update(rule.copy(categoryId = targetCategory.id, updatedAt = System.currentTimeMillis()))
             }
         } else {
             unlinkedOrReassignedCount = expenseDao.clearCategoryId(id)
-            ruleDao?.disableRulesForCategory(id)
+            val effectiveRuleDao = ruleDao ?: database?.userCategoryRuleDao()
+            effectiveRuleDao?.disableRulesForCategory(id)
         }
 
         categoryDao.deleteById(id)
@@ -285,8 +288,9 @@ class CategoryManager(
             newCategoryName = target.name
         )
 
-        ruleDao?.getRulesForCategory(source.id)?.forEach { rule ->
-            ruleDao?.update(rule.copy(categoryId = target.id, updatedAt = System.currentTimeMillis()))
+        val effectiveRuleDao = ruleDao ?: database?.userCategoryRuleDao()
+        effectiveRuleDao?.getRulesForCategory(source.id)?.forEach { rule ->
+            effectiveRuleDao.update(rule.copy(categoryId = target.id, updatedAt = System.currentTimeMillis()))
         }
 
         if (source.isSystem) {

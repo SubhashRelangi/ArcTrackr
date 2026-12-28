@@ -77,6 +77,9 @@ interface BudgetDao {
     @Query("SELECT * FROM budget_alert_states WHERE id = :id LIMIT 1")
     suspend fun getAlertStateById(id: String): BudgetAlertState?
 
+    @Query("SELECT * FROM budget_alert_states")
+    suspend fun getAllAlertStates(): List<BudgetAlertState>
+
     @Query("DELETE FROM budget_alert_states WHERE budgetId = :budgetId")
     suspend fun deleteAlertStatesForBudget(budgetId: String): Int
 

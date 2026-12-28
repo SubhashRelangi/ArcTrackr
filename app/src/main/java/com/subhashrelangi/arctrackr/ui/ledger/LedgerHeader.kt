@@ -119,7 +119,7 @@ fun LedgerHeader(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.FileUpload,
-                        contentDescription = "Export CSV",
+                        contentDescription = "Backup & Export",
                         tint = LedgerColors.TextPrimary,
                         modifier = Modifier.size(19.dp)
                     )
