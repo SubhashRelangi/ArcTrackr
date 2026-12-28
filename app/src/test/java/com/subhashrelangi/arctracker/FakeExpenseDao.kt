@@ -352,11 +352,11 @@ open class FakeExpenseDao : ExpenseDao {
         }
     }
 
-    override suspend fun reassignCategoryId(oldCategoryId: String, newCategoryId: String, newCategoryName: String, categorySource: String): Int = synchronized(lock) {
+    override suspend fun reassignCategoryId(oldCategoryId: String, newCategoryId: String, newCategoryName: String, categorySource: String?): Int = synchronized(lock) {
         var count = 0
         for (i in 0 until expenses.size) {
             if (expenses[i].categoryId == oldCategoryId) {
-                expenses[i] = expenses[i].copy(categoryId = newCategoryId, tag = newCategoryName, categorySource = categorySource)
+                expenses[i] = expenses[i].copy(categoryId = newCategoryId, tag = newCategoryName, categorySource = categorySource ?: expenses[i].categorySource)
                 count++
             }
         }

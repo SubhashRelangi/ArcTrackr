@@ -32,30 +32,35 @@ class CategoryManager(
     }
 
     suspend fun ensureBuiltInCategoriesSeeded() {
-        if (categoryDao.count() == 0) {
+        runTransaction {
+            // INSERT IGNORE fills partial catalogs without resetting customizations or archived rows.
             categoryDao.insertAll(BuiltInCategories.ALL)
-        } else {
-            val transport = categoryDao.getById(BuiltInCategories.TRANSPORT.id)
-            if (transport != null && transport.name != BuiltInCategories.TRANSPORT.name) {
-                categoryDao.update(transport.copy(name = BuiltInCategories.TRANSPORT.name))
-            }
+            consolidateTravel()
         }
-        // Consolidate legacy categories and remove duplicates (e.g., 'travel' -> 'transport')
-        consolidateCanonicalCategories()
-        categoryDao.deleteById("travel")
     }
 
-    /**
-     * Consolidates legacy category entries (e.g., reassigning 'travel' expenses and rules
-     * into the unified canonical 'Travel & Transport' category).
-     */
-    suspend fun consolidateCanonicalCategories(): Int {
-        var count = 0
-        runTransaction {
-            count += expenseDao.reassignCategoryId("travel", BuiltInCategories.TRANSPORT.id, BuiltInCategories.TRANSPORT.name)
-            ruleDao?.reassignCategoryId("travel", BuiltInCategories.TRANSPORT.id)
-            budgetDao?.reassignCategoryId("travel", BuiltInCategories.TRANSPORT.id)
-        }
+    suspend fun consolidateCanonicalCategories(): Int = runTransaction { consolidateTravel() }
+
+    private suspend fun consolidateTravel(): Int {
+        val transport = categoryDao.getById(BuiltInCategories.TRANSPORT.id) ?: return 0
+        if (!transport.isSystem) return 0
+
+        // Only replace the old default label. System categories can be renamed by users.
+        val target = if (transport.name == "Transport") {
+            transport.copy(name = BuiltInCategories.TRANSPORT.name).also {
+                categoryDao.update(it)
+                expenseDao.reassignCategoryId(it.id, it.id, it.name, categorySource = null)
+            }
+        } else transport
+
+        val legacyId = BuiltInCategories.TRAVEL.id
+        if (categoryDao.getById(legacyId)?.isSystem == false) return 0
+
+        // Older builds could remove the category before migrating every reference.
+        val count = expenseDao.reassignCategoryId(legacyId, target.id, target.name, categorySource = null)
+        (ruleDao ?: database?.userCategoryRuleDao())?.reassignCategoryId(legacyId, target.id)
+        (budgetDao ?: database?.budgetDao())?.reassignCategoryId(legacyId, target.id)
+        categoryDao.deleteById(legacyId)
         return count
     }
 
@@ -167,7 +172,7 @@ class CategoryManager(
         categoryDao.update(updated)
 
         // Keep legacy tag field in sync across referenced expenses
-        expenseDao.reassignCategoryId(oldCategoryId = id, newCategoryId = id, newCategoryName = validatedName)
+        expenseDao.reassignCategoryId(oldCategoryId = id, newCategoryId = id, newCategoryName = validatedName, categorySource = null)
 
         Result.success(updated)
     }

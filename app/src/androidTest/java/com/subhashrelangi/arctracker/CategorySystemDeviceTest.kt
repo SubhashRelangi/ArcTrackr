@@ -77,6 +77,47 @@ class CategorySystemDeviceTest {
         transactionManager = TransactionManager(expenseDao, categoryDao)
     }
 
+    private suspend fun assertCanonicalCatalog() {
+        // Travel and Transport share one stable ID since the taxonomy merge (202c38a).
+        val rows = categoryDao.getAll()
+        assertEquals(11, rows.size)
+        assertEquals(BuiltInCategories.ALL.map { it.id }, rows.map { it.id })
+        assertTrue(rows.all { it.isSystem })
+        assertEquals("Travel & Transport", rows.single { it.id == "transport" }.name)
+    }
+
+    @Test
+    fun legacyTravelReferencesMigrateTogetherAndUserChangesSurviveReseeding() = runBlocking {
+        categoryDao.upsert(BuiltInCategories.TRAVEL)
+        categoryDao.upsert(BuiltInCategories.TRANSPORT.copy(name = "Transport"))
+        val custom = categoryManager.createCategory("Cycle touring").getOrThrow()
+        expenseDao.insert(Expense(id = 81, amount = 17.0, merchant = "Bus", dateMillis = 1L,
+            categoryId = "travel", tag = "Travel", categorySource = "INFERRED"))
+        expenseDao.insert(Expense(id = 82, amount = 23.0, merchant = "Cab", dateMillis = 2L,
+            categoryId = "transport", tag = "Transport", categorySource = "USER_ASSIGNED"))
+        val rule = UserCategoryRule(pattern = "Bus", normalizedPattern = "bus", categoryId = "travel")
+        val budget = Budget(name = "Trips", amountLimit = 100.0, categoryId = "travel")
+        database.userCategoryRuleDao().insert(rule)
+        database.budgetDao().insert(budget)
+
+        categoryManager.ensureBuiltInCategoriesSeeded()
+        reopenDatabase()
+        assertNull(categoryDao.getById("travel"))
+        assertEquals("transport", database.userCategoryRuleDao().getById(rule.id)!!.categoryId)
+        assertEquals("transport", database.budgetDao().getById(budget.id)!!.categoryId)
+        val migrated = expenseDao.getExpenseById(81)!!
+        assertEquals("transport", migrated.categoryId)
+        assertEquals("Travel & Transport", migrated.tag)
+        assertEquals("INFERRED", migrated.categorySource)
+        assertEquals("Travel & Transport", expenseDao.getExpenseById(82)!!.tag)
+
+        val renamed = categoryManager.updateCategory("transport", "Commuting", "directions_car", "blue").getOrThrow()
+        categoryManager.ensureBuiltInCategoriesSeeded()
+        assertEquals(12, categoryDao.count()) // 11 built-ins and one custom category
+        assertEquals(renamed, categoryDao.getById("transport"))
+        assertEquals(custom, categoryDao.getById(custom.id))
+    }
+
     /**
      * Verification Points 1–4:
      * 1. Room v5 database opens cleanly.
@@ -91,7 +132,7 @@ class CategorySystemDeviceTest {
 
         // 2. Built-in categories seeded
         categoryManager.ensureBuiltInCategoriesSeeded()
-        assertEquals(12, categoryDao.count())
+        assertCanonicalCatalog()
 
         val food = categoryDao.getById("food_dining")
         assertNotNull(food)
@@ -114,7 +155,7 @@ class CategorySystemDeviceTest {
         // 4. Reopen database and verify everything survives
         reopenDatabase()
         assertEquals(AppDatabase.DATABASE_VERSION, database.openHelper.readableDatabase.version)
-        assertEquals(12, categoryDao.count())
+        assertCanonicalCatalog()
 
         val restoredExpense = expenseDao.getExpenseById(1)
         assertNotNull(restoredExpense)
@@ -386,9 +427,9 @@ class CategorySystemDeviceTest {
         val updated3 = expenseDao.getExpenseById(303)!!
 
         assertEquals("transport", updated1.categoryId)
-        assertEquals("Transport", updated1.tag)
+        assertEquals("Travel & Transport", updated1.tag)
         assertEquals("transport", updated2.categoryId)
-        assertEquals("Transport", updated2.tag)
+        assertEquals("Travel & Transport", updated2.tag)
         assertNull(updated3.categoryId)
         assertNull(updated3.tag)
     }
