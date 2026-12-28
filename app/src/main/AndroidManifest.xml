@@ -31,49 +31,11 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-
-            <!-- Handle custom ArcTrackr encrypted vault MIME type -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-                <data android:mimeType="application/vnd.arctrackr.vault" />
-            </intent-filter>
-
-            <!-- Handle .arcvault files served with generic MIME types by file managers -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-                <data android:host="*" />
-                <data android:mimeType="*/*" />
-                <data android:pathPattern=".*\\.arcvault" />
-                <data android:pathPattern=".*\\..*\\.arcvault" />
-                <data android:pathPattern=".*\\..*\\..*\\.arcvault" />
-            </intent-filter>
-
-            <!-- Handle .arcvault files opened without a MIME type -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="file" />
-                <data android:scheme="content" />
-                <data android:host="*" />
-                <data android:pathPattern=".*\\.arcvault" />
-                <data android:pathPattern=".*\\..*\\.arcvault" />
-                <data android:pathPattern=".*\\..*\\..*\\.arcvault" />
             </intent-filter>
         </activity>
 

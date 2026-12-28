@@ -95,10 +95,8 @@ class MainActivity : FragmentActivity() {
     companion object {
         const val EXTRA_NAVIGATE_TO = "extra_navigate_to"
         const val EXTRA_OPEN_ADD_EXPENSE_CASH = "extra_open_add_expense_cash"
-        const val ARCVAULT_MIME_TYPE = "application/vnd.arctrackr.vault"
         val pendingNavigateToState = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
         val pendingOpenCashExpenseState = kotlinx.coroutines.flow.MutableStateFlow(false)
-        val pendingBackupUriState = kotlinx.coroutines.flow.MutableStateFlow<android.net.Uri?>(null)
     }
 
     private val isAppUnlockedState = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -109,42 +107,12 @@ class MainActivity : FragmentActivity() {
         handleNotificationIntent(intent)
     }
 
-    private fun resolveUriDisplayName(uri: android.net.Uri): String? {
-        return try {
-            contentResolver.query(
-                uri,
-                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0) cursor.getString(idx) else null
-                } else null
-            }
-        } catch (_: Exception) {
-            null
-        } ?: uri.lastPathSegment
-    }
-
     private fun handleNotificationIntent(intent: android.content.Intent?) {
         intent?.getStringExtra(EXTRA_NAVIGATE_TO)?.let { target ->
             pendingNavigateToState.value = target
         }
         if (intent?.getBooleanExtra(EXTRA_OPEN_ADD_EXPENSE_CASH, false) == true) {
             pendingOpenCashExpenseState.value = true
-        }
-        if (intent?.action == android.content.Intent.ACTION_VIEW) {
-            val uri = intent.data ?: return
-            val mimeType = intent.type ?: try { contentResolver.getType(uri) } catch (_: Exception) { null }
-            val displayName = resolveUriDisplayName(uri)
-            val isArcVault = mimeType.equals(ARCVAULT_MIME_TYPE, ignoreCase = true) ||
-                displayName?.endsWith(".arcvault", ignoreCase = true) == true
-            if (isArcVault) {
-                pendingBackupUriState.value = uri
-                pendingNavigateToState.value = "Backup"
-            }
         }
     }
 
@@ -620,7 +588,6 @@ fun ExpenseScreen() {
 
     val pendingNav by MainActivity.pendingNavigateToState.collectAsState()
     val pendingCash by MainActivity.pendingOpenCashExpenseState.collectAsState()
-    val pendingBackupUri by MainActivity.pendingBackupUriState.collectAsState()
     LaunchedEffect(pendingNav, pendingCash) {
         pendingNav?.let { target ->
             navigateTo(target)
@@ -1207,9 +1174,7 @@ fun ExpenseScreen() {
                 )
             } else if (currentRoute == "Backup") {
                 com.subhashrelangi.arctrackr.ui.BackupScreen(
-                    onNavigateBack = { navigateBack() },
-                    initialImportUri = pendingBackupUri,
-                    onInitialImportUriConsumed = { MainActivity.pendingBackupUriState.value = null }
+                    onNavigateBack = { navigateBack() }
                 )
             } else if (currentRoute == "Pending" || currentRoute == "Review") {
 

@@ -77,9 +77,7 @@ private val highlightSurface: Color @Composable @ReadOnlyComposable get() = ArcC
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackupScreen(
-    onNavigateBack: () -> Unit = {},
-    initialImportUri: Uri? = null,
-    onInitialImportUriConsumed: () -> Unit = {}
+    onNavigateBack: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -236,16 +234,9 @@ fun BackupScreen(
         }
     }
 
-    LaunchedEffect(initialImportUri) {
-        if (initialImportUri != null) {
-            handleIncomingBackupUri(initialImportUri)
-            onInitialImportUriConsumed()
-        }
-    }
-
     // SAF File Pickers / Creators
     val backupExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/vnd.arctrackr.vault")
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri: Uri? ->
         if (uri != null) {
             // The activity may have been recreated while the document picker was open.
@@ -764,7 +755,7 @@ fun BackupScreen(
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Text(
-                                text = "Import and cryptographically verify archives before merging or committing changes.",
+                                text = "Select your encrypted .arcvault archive here to verify and restore. Backups are intentionally unreadable outside ArcTrackr.",
                                 fontSize = 12.sp,
                                 color = slateSub,
                                 lineHeight = 16.sp
