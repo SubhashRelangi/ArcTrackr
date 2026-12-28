@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/logo.png" alt="ArcTracker Logo" width="112" height="112" />
+  <img src="assets/logo.png" alt="ArcTrackr Logo" width="112" height="112" />
 </p>
 
-<h1 align="center">ArcTracker</h1>
+<h1 align="center">ArcTrackr</h1>
 
 <p align="center">
   <strong>Private, 100% Offline Personal Expense Tracker for Android</strong><br>
@@ -20,11 +20,11 @@
 
 ---
 
-## 💡 What is ArcTracker?
+## 💡 What is ArcTrackr?
 
 Most expense tracking apps require you to upload your personal bank messages, transaction histories, and sensitive financial data to third-party cloud servers.
 
-**ArcTracker is completely different.** It is an automated, privacy-first personal finance manager that turns your Bank SMS and UPI payment notifications into a clean, categorized ledger — **entirely on your device**.
+**ArcTrackr is completely different.** It is an automated, privacy-first personal finance manager that turns your Bank SMS and UPI payment notifications into a clean, categorized ledger — **entirely on your device**.
 
 - **No accounts or sign-ups required**
 - **Zero internet permission** (`android.permission.INTERNET` is completely absent from the app)
@@ -92,7 +92,7 @@ Bank SMS / UPI Push Notification
 
 ## 🏦 Supported Banks & Payment Apps
 
-ArcTracker works seamlessly with notifications and SMS messages from all major financial institutions in India:
+ArcTrackr works seamlessly with notifications and SMS messages from all major financial institutions in India:
 
 | Category | Supported Providers |
 | :--- | :--- |
@@ -104,9 +104,9 @@ ArcTracker works seamlessly with notifications and SMS messages from all major f
 
 ## 🛡️ Privacy by Design
 
-We believe your financial records belong exclusively to you. ArcTracker is built around three core principles:
+We believe your financial records belong exclusively to you. ArcTrackr is built around three core principles:
 
-1. **Zero Internet Access**: ArcTracker does not declare the `android.permission.INTERNET` permission. The Android operating system physically prevents the app from connecting to any network.
+1. **Zero Internet Access**: ArcTrackr does not declare the `android.permission.INTERNET` permission. The Android operating system physically prevents the app from connecting to any network.
 2. **Zero Analytics / Telemetry**: No tracking SDKs, no advertising libraries, and no crash reporters that send data outside your device.
 3. **Hardware-Level Encryption**: Encrypted backups use **AES-256-GCM** with cryptographic keys derived via **PBKDF2** (100,000 salt iterations).
 
@@ -135,29 +135,41 @@ We believe your financial records belong exclusively to you. ArcTracker is built
 
 ### Prerequisites
 - **Android Studio**: Ladybug (2024.2.1) or newer
-- **JDK**: JDK 17 or JDK 21
+- **JDK**: JDK 21 (matches the Gradle daemon and CI)
 - **Android SDK**: API Level 35
 
 ### Steps
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/SubhashRelangi/ArcTracker.git
-cd ArcTracker
+git clone https://github.com/SubhashRelangi/ArcTracker.git ArcTrackr
+cd ArcTrackr
 
-# 2. Run automated unit test suite (1,500+ tests)
+# 2. Run automated unit test suite
 ./gradlew testDebugUnitTest
 
 # 3. Assemble Debug APK
 ./gradlew assembleDebug
 ```
 
-The compiled APK will be output to:
+The universal debug APK includes all supported ABIs. You can find it here.
 ```
-app/build/outputs/apk/debug/app-debug.apk
+app/build/outputs/apk/debug/app-universal-debug.apk
 ```
 
 ---
+
+## Compatibility with existing installations
+
+ArcTrackr uses the original Android application ID and Kotlin namespace
+`com.subhashrelangi.arctracker`. Keep the package, notification listener component
+and release signing key stable so Android can update existing installations.
+The Room schema directory and package names in tests follow this namespace.
+
+- Room still opens `arctracker_database`. The backup exclusions and database tools use the same filename.
+- SharedPreferences still uses `ArcTrackerPrefs`, `ArcTrackerDevPrefs`, `ArcTrackerRegexPrefs`, `arctracker_notification_prefs`, `arctracker_notification_alerts` and `arctracker_privacy_prefs`.
+- New exports use `ArcTrackr_Backup_`. Restore accepts existing `.arcvault` files without renaming them. The serialized fields and backup format are unchanged.
+- The GitHub repository and release links, feedback address (`support@arctracker.local`) and `ARCTRACKER_KEY*` signing variables and secrets retain their existing names. Use the original release keystore for updates. A newly generated key cannot sign an update for existing users.
 
 ## 📄 License
 
