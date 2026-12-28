@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-   ArcTracker Privacy-Preserving Data Extraction Rules (Android 12+ / API 31+)
+   ArcTrackr Privacy-Preserving Data Extraction Rules (Android 12+ / API 31+)
    Excludes all unencrypted financial records and SQLite databases from cloud backup and D2D transfer.
    Users can create password-protected AES-256-GCM encrypted backups via Settings -> Backup.
 -->
