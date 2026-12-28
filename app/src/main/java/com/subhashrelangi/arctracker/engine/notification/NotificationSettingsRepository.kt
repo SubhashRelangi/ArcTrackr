@@ -30,7 +30,7 @@ data class NotificationPreferences(
 )
 
 /**
- * Thread-safe SharedPreferences repository for ArcTracker notification preferences.
+ * Thread-safe SharedPreferences repository for ArcTrackr notification preferences.
  */
 class NotificationSettingsRepository private constructor(context: Context) {
 

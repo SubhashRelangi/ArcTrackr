@@ -5,7 +5,7 @@ import com.subhashrelangi.arctracker.security.SensitiveDataSanitizer
 import java.util.Collections
 
 /**
- * Structured diagnostic event categories for ArcTracker ingestion pipeline.
+ * Structured diagnostic event categories for ArcTrackr ingestion pipeline.
  *
  * Requirements:
  * Must never contain sensitive financial payloads, raw notification texts, SMS bodies,

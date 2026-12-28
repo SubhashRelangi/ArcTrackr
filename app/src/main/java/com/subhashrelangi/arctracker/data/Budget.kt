@@ -36,7 +36,7 @@ enum class BudgetStatus {
 }
 
 /**
- * Persistent Budget Entity for ArcTracker (Milestone 14).
+ * Persistent Budget Entity for ArcTrackr (Milestone 14).
  *
  * Guarantees:
  * - Deterministic, immutable identity (UUID).

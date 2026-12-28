@@ -13,7 +13,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Production-quality, RFC 4180-compliant CSV Exporter for ArcTracker transactions (Milestone 15).
+ * Production-quality, RFC 4180-compliant CSV Exporter for ArcTrackr transactions (Milestone 15).
  *
  * Guarantees:
  * - Proper escaping of quotes, commas, newlines, and Unicode characters.

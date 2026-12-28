@@ -1,7 +1,7 @@
 package com.subhashrelangi.arctracker.data
 
 /**
- * Built-in System Categories for ArcTracker (Milestone 9).
+ * Built-in System Categories for ArcTrackr (Milestone 9).
  *
  * Preserves the 12 standard categories from Milestone 8 with stable system IDs.
  */

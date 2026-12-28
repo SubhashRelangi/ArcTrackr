@@ -17,7 +17,7 @@ const val CURRENT_BACKUP_FORMAT_VERSION = 1
 const val APP_VERSION_NAME = "1.0.0"
 
 /**
- * Metadata header for full ArcTracker backup files.
+ * Metadata header for full ArcTrackr backup files.
  */
 data class BackupMetadata(
     @SerializedName("formatVersion")
@@ -472,7 +472,7 @@ data class BudgetAlertStateBackupDto(
 /**
  * Full top-level backup payload structure.
  */
-data class ArcTrackerBackupPayload(
+data class ArcTrackrBackupPayload(
     @SerializedName("metadata")
     val metadata: BackupMetadata,
     @SerializedName("categories")
@@ -548,6 +548,6 @@ data class ImportSummary(
  * Sealed result for validation operations.
  */
 sealed class ValidationResult {
-    data class Success(val payload: ArcTrackerBackupPayload) : ValidationResult()
+    data class Success(val payload: ArcTrackrBackupPayload) : ValidationResult()
     data class Failure(val errors: List<String>) : ValidationResult()
 }

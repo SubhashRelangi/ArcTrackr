@@ -3,7 +3,7 @@ package com.subhashrelangi.arctracker.ui.theme
 import androidx.compose.ui.unit.dp
 
 /**
- * Universal ArcTracker spacing and dimensions.
+ * Universal ArcTrackr spacing and dimensions.
  */
 object ArcSpacing {
     val xxs = 2.dp

@@ -57,7 +57,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
 import com.subhashrelangi.arctracker.data.BuiltInCategories
 import com.subhashrelangi.arctracker.data.CategoryVisuals
@@ -77,11 +77,11 @@ private val cardBg: Color @Composable @ReadOnlyComposable get() = ArcColors.Card
 private val highlightSurface: Color @Composable @ReadOnlyComposable get() = ArcColors.SurfaceHighlight
 
 /**
- * Pixel-perfect manual transaction screen matching the ArcTracker Emerald Light Theme mockup.
+ * Pixel-perfect manual transaction screen matching the ArcTrackr Emerald Light Theme mockup.
  *
  * Visual Architecture:
  * - Full-screen edge-to-edge Dialog (`usePlatformDefaultWidth = false`, `decorFitsSystemWindows = false`)
- * - Top Bar: Back arrow, "Log Session" title, TrackChanges & ArcTracker Brand Glyph
+ * - Top Bar: Back arrow, "Log Session" title, TrackChanges & ArcTrackr Brand Glyph
  * - Segmented Switcher: [ • Expense | Income | Transfer ]
  * - Amount Card: "TRANSACTION AMOUNT", big centered ₹ input, quick increment chips (+₹100, +₹500, +₹1,000, +₹2,000)
  * - Details Card: Payee/Merchant, Category (with visual icon & Daily badge), Payment Account, Date & Timestamp ("Now" reset)
@@ -252,7 +252,7 @@ fun AddExpenseDialog(
                         .fillMaxWidth()
                         .background(cardBg)
                 ) {
-                    ArcTrackerHeader(
+                    ArcTrackrHeader(
                         title = when {
                             isEditMode -> "Edit Expense"
                             rawText != null -> "Approve Expense"
@@ -1251,7 +1251,7 @@ fun AddExpenseDialog(
 }
 
 /**
- * Modern Light-themed Category Picker Dialog matching ArcTracker Emerald aesthetic.
+ * Modern Light-themed Category Picker Dialog matching ArcTrackr Emerald aesthetic.
  */
 @Composable
 private fun ArcCategoryPickerDialog(
@@ -1270,7 +1270,7 @@ private fun ArcCategoryPickerDialog(
 }
 
 /**
- * Modern Account Picker Dialog matching ArcTracker dynamic theme aesthetic.
+ * Modern Account Picker Dialog matching ArcTrackr dynamic theme aesthetic.
  */
 @Composable
 private fun ArcAccountPickerDialog(

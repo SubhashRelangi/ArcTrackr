@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.subhashrelangi.arctracker.data.AppDatabase
 import com.subhashrelangi.arctracker.ui.core.ArcModalBottomSheet
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.review.ArcColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -173,7 +173,7 @@ fun DatabaseScreen(
                     .fillMaxWidth()
                     .background(lightBg)
             ) {
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = "Database Diagnostics",
                     subtitle = "Local SQLite telemetry & maintenance",
                     onBackClick = onNavigateBack,

@@ -54,7 +54,7 @@ import com.subhashrelangi.arctracker.engine.ingestion.SmsScanProgress
 import com.subhashrelangi.arctracker.engine.ingestion.SmsScanResult
 import com.subhashrelangi.arctracker.engine.pipeline.TransactionDirection
 import com.subhashrelangi.arctracker.settings.MonitoringSettingsRepository
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -114,7 +114,7 @@ private data class HorizonOption(
 
 /**
  * Single-page historical SMS import wizard with bank-wise grouping,
- * explicit selection checkboxes, fixed telemetry layout, and ArcTracker-themed styling.
+ * explicit selection checkboxes, fixed telemetry layout, and ArcTrackr-themed styling.
  */
 @Composable
 fun SettingsSmsImportScreen(
@@ -444,7 +444,7 @@ fun SettingsSmsImportScreen(
         containerColor = lightBg,
         topBar = {
             // Universal Settings Sub-Page Header with statusBarsPadding matching all other sub-settings pages
-            ArcTrackerHeader(
+            ArcTrackrHeader(
                 modifier = Modifier.statusBarsPadding(),
                 title = "SMS Import Wizard",
                 subtitle = "Historical Ingestion Pipeline",
@@ -469,7 +469,7 @@ fun SettingsSmsImportScreen(
             )
         },
         bottomBar = {
-            // Clean ArcTracker Sticky Bottom Bar sticking directly to the bottom of the screen
+            // Clean ArcTrackr Sticky Bottom Bar sticking directly to the bottom of the screen
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = cardBg,
@@ -527,7 +527,7 @@ fun SettingsSmsImportScreen(
                         }
 
                         SmsImportStage.SCANNING -> {
-                            // ArcTracker-styled cancel action
+                            // ArcTrackr-styled cancel action
                             Button(
                                 onClick = { cancelScan() },
                                 modifier = Modifier
@@ -1761,7 +1761,7 @@ private fun BankAccountReviewCard(
                 )
 
                 // Dedicated Checkbox for the entire Account Group
-                ArcTrackerCheckbox(
+                ArcTrackrCheckbox(
                     checked = isGroupChecked,
                     onCheckedChange = onToggleGroup
                 )
@@ -1830,7 +1830,7 @@ private fun RealScannedItemCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Explicit Checkbox on the Left
-            ArcTrackerCheckbox(
+            ArcTrackrCheckbox(
                 checked = isSelected,
                 onCheckedChange = onToggle
             )
@@ -1945,11 +1945,11 @@ private fun RealScannedItemCard(
 }
 
 /**
- * Crisp, explicit ArcTracker-themed checkbox with green fill & checkmark when checked,
+ * Crisp, explicit ArcTrackr-themed checkbox with green fill & checkmark when checked,
  * and clean rounded outline when unchecked.
  */
 @Composable
-private fun ArcTrackerCheckbox(
+private fun ArcTrackrCheckbox(
     checked: Boolean,
     onCheckedChange: () -> Unit,
     modifier: Modifier = Modifier

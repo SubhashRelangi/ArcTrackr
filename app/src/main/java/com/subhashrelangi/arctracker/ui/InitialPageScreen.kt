@@ -82,7 +82,7 @@ private val LockIconGreen: Color @Composable @ReadOnlyComposable get() = ArcColo
 
 /**
  * Initial Page matching requested specifications:
- * 1. Top Bar: Title starts first ("ArcTracker" bold text + GitHub release version pill, green status dot on right)
+ * 1. Top Bar: Title starts first ("ArcTrackr" bold text + GitHub release version pill, green status dot on right)
  * 2. Borderless Logo: Dark theme logo for light theme, light theme logo for dark theme, completely borderless
  * 3. Hero group positioned right above the CTA buttons (no empty space between them)
  * 4. Static-sized swipeable pager: Prevents text shrinking/jitter on the 3rd swipe with consistent line heights

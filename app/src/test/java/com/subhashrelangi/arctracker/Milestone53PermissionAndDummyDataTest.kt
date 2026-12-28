@@ -26,7 +26,7 @@ import java.util.Calendar
  * TEST 6  — User taps Automatic Tracking while permission denied: permission flow starts, toggle does NOT become ON merely from tapping.
  * TEST 7  — User grants notification access: Automatic Tracking reflects ON/available state.
  * TEST 8  — User denies notification access: Automatic Tracking remains OFF.
- * TEST 9  — Notification permission revoked externally: ArcTracker detects missing permission, displays OFF.
+ * TEST 9  — Notification permission revoked externally: ArcTrackr detects missing permission, displays OFF.
  * TEST 10 — Fresh installation / empty database: 0 transactions, 0 pending, 0 today, 0 this month, zero dummy data.
  * TEST 11 — Real transaction preservation: real transaction persists and survives.
  */

@@ -47,7 +47,7 @@ import com.subhashrelangi.arctracker.ui.core.ArcModalBottomSheet
 import com.subhashrelangi.arctracker.ui.core.ArcConfirmationBottomSheet
 import com.subhashrelangi.arctracker.settings.MonitoringSettingsRepository
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.utils.IgnoreRulesManager
 import com.subhashrelangi.arctracker.utils.RegexPatternsManager
 import kotlinx.coroutines.Dispatchers
@@ -189,7 +189,7 @@ fun DeveloperOptionsScreen(
                     .background(lightBg)
             ) {
                 // Universal Settings Sub-Page Header
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = "Developer Options",
                     subtitle = "ArcTracker Diagnostics & Tools",
                     onBackClick = onNavigateBack,

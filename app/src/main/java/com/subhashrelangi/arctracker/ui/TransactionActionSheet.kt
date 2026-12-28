@@ -34,7 +34,7 @@ data class MonthOption(val key: String, val label: String)
 
 /**
  * Bottom action sheet displaying quick details and actions (Edit / Delete) for a tapped transaction.
- * Styled in ArcTracker Emerald Light theme with circular buttons.
+ * Styled in ArcTrackr Emerald Light theme with circular buttons.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

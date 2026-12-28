@@ -450,7 +450,7 @@ fun HomeScreenRedesign(
         ) {
             if (showHeader) {
                 // ----------------------------------------------------
-                // 1. Top App Header: Clean "ArcTracker" + Actions
+                // 1. Top App Header: Clean "ArcTrackr" + Actions
                 // ----------------------------------------------------
                 HomeTopHeader(
                     onSearchClick = onSearchClick,
@@ -561,7 +561,7 @@ fun HomeScreenRedesign(
 }
 
 // ==========================================
-// 1. Top Header: Clean "ArcTracker" + Actions
+// 1. Top Header: Clean "ArcTrackr" + Actions
 // ==========================================
 @Composable
 private fun HomeTopHeader(
@@ -580,7 +580,7 @@ private fun HomeTopHeader(
         }
     }
 
-    com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader(
+    com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader(
         title = "ArcTracker",
         showSearch = true,
         showProfile = true,

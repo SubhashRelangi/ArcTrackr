@@ -212,7 +212,7 @@ object VisualRegexSynthesizer {
 
     /**
      * Formats an optimal prompt for external AI (ChatGPT, Claude, Gemini)
-     * adhering strictly to ArcTracker's deterministic regex engine standards.
+     * adhering strictly to ArcTrackr's deterministic regex engine standards.
      */
     fun buildAiPrompt(sampleMessage: String, targetCategory: String = "Merchant / Payee"): String {
         return """

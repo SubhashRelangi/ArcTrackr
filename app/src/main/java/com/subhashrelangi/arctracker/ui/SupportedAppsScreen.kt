@@ -58,7 +58,7 @@ import androidx.core.graphics.drawable.toBitmap
 import com.subhashrelangi.arctracker.security.SecureLogger
 import com.subhashrelangi.arctracker.service.NotificationReaderService
 import com.subhashrelangi.arctracker.settings.*
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -418,7 +418,7 @@ fun SupportedAppsScreen(
         configuredApps.filter { !builtInPackages.contains(it.packageName.lowercase()) }
     }
 
-    // Installed apps that can be added (excluding ArcTracker and already configured apps)
+    // Installed apps that can be added (excluding ArcTrackr and already configured apps)
     val configuredPackageSet = remember(configuredApps) {
         configuredApps.map { it.packageName.lowercase() }.toSet()
     }
@@ -538,7 +538,7 @@ fun SupportedAppsScreen(
                     .fillMaxWidth()
                     .background(Color.White)
             ) {
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = "Monitored Apps",
                     subtitle = "App Notification Listeners",
                     onBackClick = onNavigateBack,

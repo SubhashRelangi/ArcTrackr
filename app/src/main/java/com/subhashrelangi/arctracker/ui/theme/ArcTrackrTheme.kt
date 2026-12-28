@@ -50,7 +50,7 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 /**
- * Direct access to universal ArcTracker tokens.
+ * Direct access to universal ArcTrackr tokens.
  */
 object ArcTheme {
     val colors: ArcColorScheme
@@ -71,11 +71,11 @@ object ArcTheme {
 }
 
 /**
- * Universal Theme provider for ArcTracker.
+ * Universal Theme provider for ArcTrackr.
  * Supports SYSTEM, LIGHT, and DARK modes.
  */
 @Composable
-fun ArcTrackerTheme(
+fun ArcTrackrTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     darkTheme: Boolean = when (themeMode) {
         AppThemeMode.LIGHT -> false

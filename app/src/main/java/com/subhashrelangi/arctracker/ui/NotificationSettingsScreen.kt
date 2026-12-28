@@ -37,7 +37,7 @@ import com.subhashrelangi.arctracker.engine.notification.DailyNotificationSchedu
 import com.subhashrelangi.arctracker.engine.notification.NotificationDeliveryHelper
 import com.subhashrelangi.arctracker.engine.notification.NotificationSettingsRepository
 import com.subhashrelangi.arctracker.ui.core.ArcModalBottomSheet
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
 import java.util.Locale
 
@@ -79,7 +79,7 @@ fun NotificationSettingsScreen(
                     .fillMaxWidth()
                     .background(ArcColors.Background)
             ) {
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = "Notifications",
                     subtitle = "Preferences & Reminders",
                     onBackClick = onNavigateBack,

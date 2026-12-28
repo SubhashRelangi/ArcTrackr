@@ -1,7 +1,7 @@
 package com.subhashrelangi.arctracker.settings
 
 /**
- * Supported appearance themes for ArcTracker.
+ * Supported appearance themes for ArcTrackr.
  * Allows seamless switching between System Default, Light, and Dark themes.
  */
 enum class AppThemeMode {

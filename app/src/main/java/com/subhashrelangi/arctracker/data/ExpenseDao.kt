@@ -10,7 +10,7 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 /**
- * Data Access Object for [Expense] entities in the ArcTracker Room database.
+ * Data Access Object for [Expense] entities in the ArcTrackr Room database.
  */
 @Dao
 interface ExpenseDao {

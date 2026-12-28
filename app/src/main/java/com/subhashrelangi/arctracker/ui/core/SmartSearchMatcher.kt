@@ -3,7 +3,7 @@ package com.subhashrelangi.arctracker.ui.core
 import java.util.Locale
 
 /**
- * Intelligent on-device Search Engine for ArcTracker.
+ * Intelligent on-device Search Engine for ArcTrackr.
  *
  * Implements prefix-first word matching and piece-to-piece token matching:
  * 1. Single character query (e.g. "a"):

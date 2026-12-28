@@ -296,7 +296,7 @@ class AndroidSmsReader(
     }
 
     companion object {
-        private const val TAG = "ArcTracker:SmsReader"
+        private const val TAG = "ArcTrackr:SmsReader"
         const val INBOX_URI_STRING = "content://sms/inbox"
 
         fun getInboxUri(): Uri? {

@@ -31,7 +31,7 @@ import com.subhashrelangi.arctracker.ui.theme.ArcColors
 /**
  * Dialog shown during onboarding or setup prompting the user to perform an initial
  * historical SMS scan and import previous financial transactions.
- * Styled in ArcTracker Emerald Light theme with circular buttons.
+ * Styled in ArcTrackr Emerald Light theme with circular buttons.
  */
 @Composable
 fun InitialSmsImportDialog(

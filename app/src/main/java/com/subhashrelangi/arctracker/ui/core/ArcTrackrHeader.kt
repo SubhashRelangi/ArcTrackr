@@ -27,11 +27,11 @@ import androidx.compose.ui.unit.sp
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
 
 /**
- * Universal ArcTracker Header.
+ * Universal ArcTrackr Header.
  * Dynamically styled with ArcColors tokens to adapt seamlessly across Light and Dark themes.
  *
  * Primary (Tab) screens:
- *   Left: Clean "ArcTracker" brand text (22.sp, bold, ArcColors.TextPrimary, -0.5.sp letter spacing)
+ *   Left: Clean "ArcTrackr" brand text (22.sp, bold, ArcColors.TextPrimary, -0.5.sp letter spacing)
  *   Right: Circular action buttons (38.dp, ArcColors.Surface, 1.dp border ArcColors.Border, ArcColors.TextPrimary)
  *          e.g. Search (optional), Add (optional), Profile (optional), or custom actions.
  *   Height: Fixed 52.dp for exact baseline consistency across all tabs.
@@ -41,7 +41,7 @@ import com.subhashrelangi.arctracker.ui.theme.ArcColors
  *   Right: Custom actions or action buttons.
  */
 @Composable
-fun ArcTrackerHeader(
+fun ArcTrackrHeader(
     modifier: Modifier = Modifier,
     title: String = "ArcTracker",
     subtitle: String? = null,
@@ -118,7 +118,7 @@ fun ArcTrackerHeader(
                 }
             }
         } else {
-            // Main Top Brand Title: Clean "ArcTracker"
+            // Main Top Brand Title: Clean "ArcTrackr"
             Text(
                 text = title,
                 fontSize = 22.sp,

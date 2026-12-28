@@ -3,7 +3,7 @@ package com.subhashrelangi.arctracker.engine.category
 import com.subhashrelangi.arctracker.data.BuiltInCategories
 
 /**
- * Intelligent Canonical Category Taxonomy for ArcTracker.
+ * Intelligent Canonical Category Taxonomy for ArcTrackr.
  *
  * Solves category fragmentation by harmonizing synonymous domains into single canonical categories.
  * Ensures that categories with identical financial intent (e.g., Travel + Transport, Local Eateries + Food,

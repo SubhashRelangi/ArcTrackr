@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.subhashrelangi.arctracker.data.AppDatabase
 import com.subhashrelangi.arctracker.settings.MonitoringSettingsRepository
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -112,7 +112,7 @@ fun ClearAllDataScreen(
                     .fillMaxWidth()
                     .background(cardBg)
             ) {
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = "Clear All Data",
                     subtitle = "Permanent Vault Wipe",
                     onBackClick = onNavigateBack,

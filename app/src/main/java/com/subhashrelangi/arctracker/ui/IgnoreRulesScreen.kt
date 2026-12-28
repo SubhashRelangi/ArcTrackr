@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.subhashrelangi.arctracker.settings.MonitoringSettingsRepository
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
 import com.subhashrelangi.arctracker.ui.core.ArcConfirmationBottomSheet
 import com.subhashrelangi.arctracker.utils.IgnoreRule
@@ -113,7 +113,7 @@ fun IgnoreRulesScreen(
                     .background(lightBg)
             ) {
                 // Universal Settings Sub-Page Header
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = "Ignore Rules",
                     subtitle = "Filter & Noise Suppression",
                     onBackClick = onNavigateBack,
@@ -154,7 +154,7 @@ fun IgnoreRulesScreen(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Master Noise Filter Card (ArcTracker styled)
+            // 1. Master Noise Filter Card (ArcTrackr styled)
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -205,7 +205,7 @@ fun IgnoreRulesScreen(
                             )
                         }
 
-                        // ArcTracker Custom Switch
+                        // ArcTrackr Custom Switch
                         IgnoreRulesMockSwitch(
                             checked = isEnabled,
                             onCheckedChange = {
@@ -272,7 +272,7 @@ fun IgnoreRulesScreen(
                 }
             }
 
-            // 2. New Ignore Filter Card (ArcTracker Quick Creator)
+            // 2. New Ignore Filter Card (ArcTrackr Quick Creator)
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -649,7 +649,7 @@ fun IgnoreRulesScreen(
                         }
                     }
                 } else {
-                    // Elevated ArcTracker Rule Cards
+                    // Elevated ArcTrackr Rule Cards
                     filteredRules.forEach { rule ->
                         Card(
                             modifier = Modifier
@@ -841,7 +841,7 @@ fun IgnoreRulesScreen(
         }
     }
 
-    // ArcTracker Custom Delete Confirmation Bottom Sheet
+    // ArcTrackr Custom Delete Confirmation Bottom Sheet
     deletingRule?.let { rule ->
         ArcConfirmationBottomSheet(
             onDismissRequest = { deletingRule = null },
@@ -860,7 +860,7 @@ fun IgnoreRulesScreen(
 }
 
 /**
- * Custom ArcTracker Switch matching the app's clean aesthetic:
+ * Custom ArcTrackr Switch matching the app's clean aesthetic:
  * Forest green background when checked, white thumb containing dark green checkmark.
  */
 @Composable

@@ -12,7 +12,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Read-Only Analytics Engine for ArcTracker (Milestone 13).
+ * Read-Only Analytics Engine for ArcTrackr (Milestone 13).
  *
  * Guarantees:
  * - 100% READ-ONLY: Never creates, updates, deletes, or mutates transactions, accounts, rules, or categories.

@@ -22,7 +22,7 @@ object NotificationPermissionHelper {
     var permissionOverrideForTesting: Boolean? = null
 
     /**
-     * Checks whether Android Notification Access permission is currently granted for ArcTracker.
+     * Checks whether Android Notification Access permission is currently granted for ArcTrackr.
      */
     fun isNotificationAccessGranted(context: Context): Boolean {
         permissionOverrideForTesting?.let { return it }
@@ -91,7 +91,7 @@ object NotificationPermissionHelper {
     }
 
     /**
-     * Checks if ArcTracker is exempted from system and OEM battery optimizations (Doze mode).
+     * Checks if ArcTrackr is exempted from system and OEM battery optimizations (Doze mode).
      */
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
         return try {
@@ -103,7 +103,7 @@ object NotificationPermissionHelper {
     }
 
     /**
-     * Creates an Intent to prompt the user to ignore battery optimizations for ArcTracker.
+     * Creates an Intent to prompt the user to ignore battery optimizations for ArcTrackr.
      */
     fun createIgnoreBatteryOptimizationIntent(context: Context): Intent {
         return Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {

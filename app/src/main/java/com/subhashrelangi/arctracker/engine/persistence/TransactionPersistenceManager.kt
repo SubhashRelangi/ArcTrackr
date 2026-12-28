@@ -36,7 +36,7 @@ sealed class ExpensePersistenceResult {
 /**
  * Step 8: Transaction Persistence Manager.
  *
- * Connects the in-memory Steps 1-7 transaction processing pipeline with ArcTracker's
+ * Connects the in-memory Steps 1-7 transaction processing pipeline with ArcTrackr's
  * Room database and Pending Expenses workflow.
  *
  * Responsibilities:

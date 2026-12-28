@@ -41,8 +41,8 @@ fun ReviewHeader(
             .padding(horizontal = 20.dp)
     ) {
         if (showHeader) {
-            // 1. Top Branding Row (ArcTracker, UPI badge, status, Search, Add)
-            com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader(
+            // 1. Top Branding Row (ArcTrackr, UPI badge, status, Search, Add)
+            com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader(
                 modifier = Modifier.fillMaxWidth(),
                 showSearch = false,
                 showAdd = false,

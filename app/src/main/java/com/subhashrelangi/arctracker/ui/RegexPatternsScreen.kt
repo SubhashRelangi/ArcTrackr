@@ -41,7 +41,7 @@ import com.subhashrelangi.arctracker.engine.pipeline.CapturedNotificationInfo
 import com.subhashrelangi.arctracker.engine.pipeline.FinancialClassifier
 import com.subhashrelangi.arctracker.engine.pipeline.NotificationNormalizer
 import com.subhashrelangi.arctracker.engine.pipeline.StructuredTransactionExtractor
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
 import com.subhashrelangi.arctracker.utils.IgnoreRulesManager
 import com.subhashrelangi.arctracker.utils.RegexPatternsManager
@@ -130,7 +130,7 @@ fun RegexPatternsScreen(
 
         val duration = measureTimeMillis {
             try {
-                // 1. Run live real ArcTracker pipeline
+                // 1. Run live real ArcTrackr pipeline
                 val captured = CapturedNotificationInfo(
                     packageName = "com.google.android.apps.messaging",
                     notificationKey = "eval_${System.currentTimeMillis()}",
@@ -197,7 +197,7 @@ fun RegexPatternsScreen(
                     .background(Color.White)
             ) {
                 // Universal Settings Sub-Page Header
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = "Regex Patterns",
                     subtitle = "ArcTracker Parser Rules",
                     onBackClick = onNavigateBack,

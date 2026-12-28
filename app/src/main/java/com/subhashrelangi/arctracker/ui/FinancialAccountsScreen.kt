@@ -58,7 +58,7 @@ import com.subhashrelangi.arctracker.engine.account.AccountReconciliationManager
 import com.subhashrelangi.arctracker.engine.account.IdentityConfidence
 import com.subhashrelangi.arctracker.engine.account.InstrumentType
 import com.subhashrelangi.arctracker.settings.MonitoringSettingsRepository
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.review.ArcColors
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
@@ -213,7 +213,7 @@ fun FinancialAccountsScreen(
                         .background(lightBg)
                         .statusBarsPadding()
                 ) {
-                    ArcTrackerHeader(
+                    ArcTrackrHeader(
                         title = "Financial Accounts",
                         subtitle = "Discovered Cards & Bank Accounts",
                         onBackClick = onNavigateBack,
@@ -536,7 +536,7 @@ fun FinancialAccountsScreen(
         }
     }
 
-    // ArcTracker Bottom Sheet: Delete Account Confirmation
+    // ArcTrackr Bottom Sheet: Delete Account Confirmation
     accountToDelete?.let { account ->
         val targetTxnCount = getTxnCount(account, accountTxnCounts[account.id], isDemoMode)
         ArcConfirmationBottomSheet(
@@ -574,7 +574,7 @@ fun FinancialAccountsScreen(
         )
     }
 
-    // ArcTracker Bottom Sheet: Merge Account
+    // ArcTrackr Bottom Sheet: Merge Account
     accountToMerge?.let { sourceAccount ->
         var targetSelected by remember { mutableStateOf<KnownFinancialAccount?>(null) }
         val candidates = remember(sourceAccount, accounts) {
@@ -696,7 +696,7 @@ fun FinancialAccountsScreen(
         }
     }
 
-    // ArcTracker Styled Dialog: Add Manual Account
+    // ArcTrackr Styled Dialog: Add Manual Account
     if (showAddAccountDialog) {
         var bankNameInput by remember { mutableStateOf("") }
         var suffixInput by remember { mutableStateOf("") }
@@ -1349,7 +1349,7 @@ private fun EmptyAccountsDiscoveryCard(
 }
 
 /**
- * Account List Item Card matching ArcTracker fintech aesthetic.
+ * Account List Item Card matching ArcTrackr fintech aesthetic.
  */
 @Composable
 private fun FinancialAccountThemedCard(
@@ -1626,7 +1626,7 @@ private fun FinancialAccountThemedCard(
 }
 
 /**
- * Active Inspector Card matching ArcTracker fintech aesthetic.
+ * Active Inspector Card matching ArcTrackr fintech aesthetic.
  * Fixed title length to prevent ID pill squishing.
  */
 @Composable

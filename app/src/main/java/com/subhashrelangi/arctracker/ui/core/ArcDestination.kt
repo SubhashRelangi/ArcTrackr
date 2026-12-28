@@ -1,7 +1,7 @@
 package com.subhashrelangi.arctracker.ui.core
 
 /**
- * Universal primary navigation destinations across ArcTracker.
+ * Universal primary navigation destinations across ArcTrackr.
  * Preserves internal routing strings ("Transactions", "Pending")
  * while presenting polished labels ("Ledger", "Review") to users.
  */

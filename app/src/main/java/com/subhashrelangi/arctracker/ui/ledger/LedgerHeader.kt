@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.sp
  * Ledger Title & Actions Subheader section:
  * Row 1: [ Ledger • Local Vault               [⚙] [⤓] ]
  * Row 2: [ Encrypted on-device SQLite ledger • October 2026 ]
- * (The top brand "ArcTracker" header is managed universally by the root Scaffold topBar)
+ * (The top brand "ArcTrackr" header is managed universally by the root Scaffold topBar)
  */
 @Composable
 fun LedgerHeader(

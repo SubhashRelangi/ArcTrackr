@@ -14,7 +14,7 @@ import org.junit.Test
  * - Global Monitoring & Privacy Gate boundaries
  * - Per-App State independence and persistence
  * - Repository-level Built-in vs User-Added protection
- * - Category Behavior & ArcTracker self-exclusion
+ * - Category Behavior & ArcTrackr self-exclusion
  * - Install / Uninstall / Reinstall Lifecycle reconciliation
  * - Persistence atomicity & corrupt data handling
  * - Legacy auto-tracking migration
@@ -35,7 +35,7 @@ class SupportedAppsAuditAndHardeningTest {
     private val userBank = "com.custom.bank"
     private val userSms = "com.custom.sms"
     private val unknownApp = "com.unknown.installed"
-    private val arcTrackerPackage = "com.subhashrelangi.arctracker"
+    private val arcTrackrPackage = "com.subhashrelangi.arctracker"
 
     @Before
     fun setUp() {
@@ -44,7 +44,7 @@ class SupportedAppsAuditAndHardeningTest {
         appsProvider = InMemoryInstalledAppsProvider()
     }
 
-    private fun getSelectableApps(excludePackage: String = arcTrackerPackage): List<InstalledAppInfo> {
+    private fun getSelectableApps(excludePackage: String = arcTrackrPackage): List<InstalledAppInfo> {
         val configuredSet = repository.getAllConfiguredApps().map { it.packageName.lowercase() }.toSet()
         return appsProvider.getInstalledApps().filter {
             val lower = it.packageName.lowercase()
@@ -172,7 +172,7 @@ class SupportedAppsAuditAndHardeningTest {
     }
 
     @Test
-    fun testStateMachine_F_userAddedApp_removedThroughArcTracker() {
+    fun testStateMachine_F_userAddedApp_removedThroughArcTrackr() {
         appsProvider.installApp(InstalledAppInfo(userUpi, "My UPI"))
         repository.addUserApp(SupportedApp(userUpi, "My UPI", "Desc", AppCategory.UPI_PAYMENT))
         repository.setGlobalEnabled(false)
@@ -239,12 +239,12 @@ class SupportedAppsAuditAndHardeningTest {
     // ==========================================
 
     @Test
-    fun testCategoryBehavior_arcTrackerPackage_isExcludedFromAddableApps() {
-        appsProvider.installApp(InstalledAppInfo(arcTrackerPackage, "ArcTracker"))
+    fun testCategoryBehavior_arcTrackrPackage_isExcludedFromAddableApps() {
+        appsProvider.installApp(InstalledAppInfo(arcTrackrPackage, "ArcTrackr"))
         appsProvider.installApp(InstalledAppInfo(unknownApp, "Random App"))
 
-        val selectable = getSelectableApps(excludePackage = arcTrackerPackage)
-        assertFalse("ArcTracker itself must be excluded from + Add App selector", selectable.any { it.packageName == arcTrackerPackage })
+        val selectable = getSelectableApps(excludePackage = arcTrackrPackage)
+        assertFalse("ArcTrackr itself must be excluded from + Add App selector", selectable.any { it.packageName == arcTrackrPackage })
         assertTrue("Other unknown apps must remain selectable", selectable.any { it.packageName == unknownApp })
     }
 

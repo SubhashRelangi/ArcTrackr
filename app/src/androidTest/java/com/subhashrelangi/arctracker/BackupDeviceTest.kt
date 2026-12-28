@@ -183,7 +183,7 @@ class BackupDeviceTest {
         )
 
         // Incoming backup has same transaction but with category "other" and categorySource = "INFERRED"
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(),
             transactions = listOf(
                 ExpenseBackupDto(
@@ -242,7 +242,7 @@ class BackupDeviceTest {
             source = "HISTORICAL_SMS"
         )
 
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(),
             accounts = listOf(hdfcBank, apgbBank, hdfcCard)
         )
@@ -285,7 +285,7 @@ class BackupDeviceTest {
         assertEquals(1, expenseDao.getCount())
 
         // Backup to restore
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(),
             categories = listOf(
                 CategoryBackupDto(id = "restored_cat", name = "Restored Cat", isSystem = false)
@@ -322,7 +322,7 @@ class BackupDeviceTest {
         expenseDao.insert(Expense(id = 1, merchant = "Keep Me Safe", amount = 100.0, dateMillis = 1000L))
 
         // Invalid payload: unsupported version 999
-        val invalidPayload = ArcTrackerBackupPayload(
+        val invalidPayload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(formatVersion = 999),
             transactions = listOf(
                 ExpenseBackupDto(id = 2, merchant = "Intruder", amount = 50.0, dateMillis = 2000L)
@@ -346,7 +346,7 @@ class BackupDeviceTest {
     fun testDevice_importPreview_doesNotMutateDatabase() = runBlocking {
         expenseDao.insert(Expense(id = 10, merchant = "Existing Tx", amount = 200.0, dateMillis = 1000L))
 
-        val payload = ArcTrackerBackupPayload(
+        val payload = ArcTrackrBackupPayload(
             metadata = BackupMetadata(),
             transactions = listOf(
                 ExpenseBackupDto(id = 10, merchant = "Existing Tx", amount = 200.0, dateMillis = 1000L),

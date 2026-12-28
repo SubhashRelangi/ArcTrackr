@@ -1064,7 +1064,7 @@ fun SettingsScreen(
         }
     }
 
-    // App Update Bottom Sheet (Triggered by Long-Pressing "About ArcTracker")
+    // App Update Bottom Sheet (Triggered by Long-Pressing "About ArcTrackr")
     if (showUpdateDialog) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var isCheckingUpdate by remember { mutableStateOf(true) }

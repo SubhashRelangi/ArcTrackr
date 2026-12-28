@@ -659,7 +659,7 @@ class HistoricalSmsImportManager(
     }
 
     companion object {
-        private const val TAG = "ArcTracker:SmsImport"
+        private const val TAG = "ArcTrackr:SmsImport"
 
         fun create(
             context: Context,

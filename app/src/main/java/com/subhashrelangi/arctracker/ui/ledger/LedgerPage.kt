@@ -55,7 +55,7 @@ import java.util.Locale
 
 /**
  * Pure light-theme Ledger Page matching the reference mockup:
- * - App Header: Brand icon circle (A) + "ArcTracker" + Profile circle button
+ * - App Header: Brand icon circle (A) + "ArcTrackr" + Profile circle button
  * - Ledger Title: "Ledger" + "• Local Vault" + Tune & Export action buttons
  * - Subtitle: "Encrypted on-device SQLite ledger • October 2026"
  * - Search bar with real-time text matching

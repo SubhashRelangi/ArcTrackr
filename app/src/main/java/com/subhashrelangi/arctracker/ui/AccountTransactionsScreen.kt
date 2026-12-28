@@ -34,7 +34,7 @@ import com.subhashrelangi.arctracker.data.KnownFinancialAccount
 import com.subhashrelangi.arctracker.data.KnownFinancialAccountRepository
 import com.subhashrelangi.arctracker.engine.account.AccountReconciliationManager
 import com.subhashrelangi.arctracker.engine.account.InstrumentType
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.review.ArcColors
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -120,7 +120,7 @@ fun AccountTransactionsScreen(
                     .fillMaxWidth()
                     .background(lightBg)
             ) {
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = if (isSelectionMode) "${selectedExpenseIds.size} Selected" else (account?.institutionName ?: "Account Ledger"),
                     subtitle = if (isSelectionMode) "Select transactions to reassign or unlink" else {
                         account?.let {
@@ -889,7 +889,7 @@ fun LinkedTransactionCard(
     val timeStr = remember(expense.dateMillis) { timeFormatter.format(Date(expense.dateMillis)) }
     val dateStr = remember(expense.dateMillis) { dateFormatter.format(Date(expense.dateMillis)) }
 
-    // Resolve Category display exactly matching ArcTracker Ledger
+    // Resolve Category display exactly matching ArcTrackr Ledger
     val categoryName = remember(expense.tag, expense.category, expense.merchant) {
         val cat = expense.tag ?: expense.category
         when {
@@ -907,7 +907,7 @@ fun LinkedTransactionCard(
         }
     }
 
-    // Resolve Icon matching ArcTracker styling
+    // Resolve Icon matching ArcTrackr styling
     val icon = remember(isSalary, isCredit, expense.merchant, categoryName) {
         when {
             isSalary || isCredit -> Icons.Rounded.ArrowDownward

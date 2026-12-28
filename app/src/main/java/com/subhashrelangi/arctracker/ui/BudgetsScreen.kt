@@ -41,7 +41,7 @@ import com.subhashrelangi.arctracker.data.*
 import com.subhashrelangi.arctracker.service.AndroidBudgetAlertNotifier
 import com.subhashrelangi.arctracker.service.BudgetManager
 import com.subhashrelangi.arctracker.settings.MonitoringSettingsRepository
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -166,7 +166,7 @@ fun BudgetsScreen(
                     .fillMaxWidth()
                     .background(lightBg)
             ) {
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = "Budgets & Limits",
                     subtitle = "Spending Caps & Envelopes",
                     onBackClick = onNavigateBack,
@@ -771,7 +771,7 @@ fun BudgetsScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Category Field (ArcTracker-styled tactile picker launcher)
+                    // Category Field (ArcTrackr-styled tactile picker launcher)
                     Text(
                         text = "CATEGORY",
                         fontSize = 10.sp,
@@ -978,7 +978,7 @@ fun BudgetsScreen(
         }
     }
 
-    // Creative, ArcTracker-Styled Monthly Budget Cap Dialog
+    // Creative, ArcTrackr-Styled Monthly Budget Cap Dialog
     if (showMonthlyCapDialog) {
         var capAmountText by remember {
             mutableStateOf(overallBudgetProgress?.limit?.let { if (it % 1 == 0.0) it.toLong().toString() else it.toString() } ?: "50000")
@@ -1224,7 +1224,7 @@ fun BudgetsScreen(
         }
     }
 
-    // ArcTracker-Styled Category Selection Modal Dialog
+    // ArcTrackr-Styled Category Selection Modal Dialog
     if (showCategoryPickerModal) {
         com.subhashrelangi.arctracker.ui.review.CategoryPickerDialog(
             categories = allCategories,

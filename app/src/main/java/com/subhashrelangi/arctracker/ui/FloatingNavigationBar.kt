@@ -3,7 +3,7 @@ package com.subhashrelangi.arctracker.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.subhashrelangi.arctracker.ui.core.ArcDestination
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerBottomNavigation
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrBottomNavigation
 
 sealed class NavItem(val route: String, val title: String) {
     object Home : NavItem("Home", "Home")
@@ -15,7 +15,7 @@ sealed class NavItem(val route: String, val title: String) {
 
 /**
  * Bottom Navigation Bar styled to match the dark cyberpunk fintech aesthetic.
- * Delegates to the universal ArcTrackerBottomNavigation component.
+ * Delegates to the universal ArcTrackrBottomNavigation component.
  */
 @Composable
 fun FloatingNavigationBar(
@@ -26,7 +26,7 @@ fun FloatingNavigationBar(
 ) {
     val destination = ArcDestination.fromRoute(currentRoute)
 
-    ArcTrackerBottomNavigation(
+    ArcTrackrBottomNavigation(
         currentDestination = destination,
         onNavigate = { dest ->
             val navItem = when (dest) {

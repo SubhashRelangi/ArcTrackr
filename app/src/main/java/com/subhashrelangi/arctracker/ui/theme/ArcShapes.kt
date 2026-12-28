@@ -5,7 +5,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 
 /**
- * Universal ArcTracker shape tokens matching LedgerPage and HomePage designs.
+ * Universal ArcTrackr shape tokens matching LedgerPage and HomePage designs.
  * Enforces fully circular / border round pill shapes for all buttons, chips, and floating pills across the app.
  */
 object ArcShapes {

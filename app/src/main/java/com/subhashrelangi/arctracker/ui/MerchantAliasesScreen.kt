@@ -29,7 +29,7 @@ import com.subhashrelangi.arctracker.data.AppDatabase
 import com.subhashrelangi.arctracker.data.MerchantAlias
 import com.subhashrelangi.arctracker.service.MerchantAliasManager
 import com.subhashrelangi.arctracker.service.MerchantNormalizer
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.review.ArcColors
 import kotlinx.coroutines.launch
 
@@ -87,7 +87,7 @@ fun MerchantAliasesScreen(
                     .fillMaxWidth()
                     .background(lightBg)
             ) {
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = "Merchant Aliases",
                     subtitle = "Canonical Payee Normalization",
                     onBackClick = onNavigateBack,

@@ -4,7 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /**
- * UI State Models for the ArcTracker Insights Page.
+ * UI State Models for the ArcTrackr Insights Page.
  */
 
 data class NetPositionVelocityData(

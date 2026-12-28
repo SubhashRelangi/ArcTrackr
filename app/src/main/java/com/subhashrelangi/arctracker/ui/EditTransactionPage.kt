@@ -46,7 +46,7 @@ import com.subhashrelangi.arctracker.data.Expense
 import com.subhashrelangi.arctracker.data.KnownFinancialAccount
 import com.subhashrelangi.arctracker.data.TransactionCategory
 import com.subhashrelangi.arctracker.engine.account.AccountReconciliationManager
-import com.subhashrelangi.arctracker.ui.core.ArcTrackerHeader
+import com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctracker.ui.theme.ArcColors
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -62,9 +62,9 @@ private val cardBg: Color @Composable @ReadOnlyComposable get() = ArcColors.Card
 private val highlightSurface: Color @Composable @ReadOnlyComposable get() = ArcColors.SurfaceHighlight
 
 /**
- * ArcTracker Edit Transaction Screen ("Log Session").
+ * ArcTrackr Edit Transaction Screen ("Log Session").
  *
- * ArcTracker Emerald Light Theme:
+ * ArcTrackr Emerald Light Theme:
  * - Header matches the exact layout of settings subsection pages: circular back button, title directly beside
  *   the back arrow ("Log Session"), and circular security vault icon on the right.
  * - Zero dummy data: dynamically populated with the real transaction details.
@@ -255,7 +255,7 @@ fun EditTransactionPage(
                     .fillMaxWidth()
                     .background(cardBg)
             ) {
-                ArcTrackerHeader(
+                ArcTrackrHeader(
                     title = "Log Session",
                     subtitle = "Local Ledger Record",
                     onBackClick = onBack,

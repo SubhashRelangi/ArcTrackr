@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
 /**
- * Production-quality JSON Serializer and Parser for ArcTracker full backup files (Milestone 15).
+ * Production-quality JSON Serializer and Parser for ArcTrackr full backup files (Milestone 15).
  *
  * Guarantees:
  * - Uses streaming [JsonWriter] and [JsonReader] to handle large datasets efficiently.
@@ -27,10 +27,10 @@ object BackupSerializer {
         .create()
 
     /**
-     * Serializes the [ArcTrackerBackupPayload] into the given [OutputStream].
+     * Serializes the [ArcTrackrBackupPayload] into the given [OutputStream].
      * Automatically calculates the checksum and updates the metadata before writing.
      */
-    fun writePayload(payload: ArcTrackerBackupPayload, outputStream: OutputStream): BackupMetadata {
+    fun writePayload(payload: ArcTrackrBackupPayload, outputStream: OutputStream): BackupMetadata {
         val calculatedChecksum = computePayloadChecksum(payload)
         val finalMetadata = payload.metadata.copy(
             checksum = calculatedChecksum,
@@ -51,7 +51,7 @@ object BackupSerializer {
             setIndent("  ")
         }
 
-        gson.toJson(finalPayload, ArcTrackerBackupPayload::class.java, jsonWriter)
+        gson.toJson(finalPayload, ArcTrackrBackupPayload::class.java, jsonWriter)
         jsonWriter.flush()
         writer.flush()
 
@@ -59,15 +59,15 @@ object BackupSerializer {
     }
 
     /**
-     * Deserializes an [ArcTrackerBackupPayload] from an [InputStream].
+     * Deserializes an [ArcTrackrBackupPayload] from an [InputStream].
      * Throws [IllegalArgumentException] if JSON is malformed or invalid.
      */
-    fun readPayload(inputStream: InputStream): ArcTrackerBackupPayload {
+    fun readPayload(inputStream: InputStream): ArcTrackrBackupPayload {
         val reader = InputStreamReader(inputStream, StandardCharsets.UTF_8).buffered()
         val jsonReader = JsonReader(reader)
 
         return try {
-            val payload = gson.fromJson<ArcTrackerBackupPayload>(jsonReader, ArcTrackerBackupPayload::class.java)
+            val payload = gson.fromJson<ArcTrackrBackupPayload>(jsonReader, ArcTrackrBackupPayload::class.java)
                 ?: throw IllegalArgumentException("Backup file is empty or does not contain a valid JSON object")
             payload
         } catch (e: Exception) {
@@ -78,7 +78,7 @@ object BackupSerializer {
     /**
      * Serializes payload to JSON string (primarily for testing and small previews).
      */
-    fun toJsonString(payload: ArcTrackerBackupPayload): String {
+    fun toJsonString(payload: ArcTrackrBackupPayload): String {
         val calculatedChecksum = computePayloadChecksum(payload)
         val finalMetadata = payload.metadata.copy(
             checksum = calculatedChecksum,
@@ -99,9 +99,9 @@ object BackupSerializer {
     /**
      * Deserializes payload from JSON string.
      */
-    fun fromJsonString(json: String): ArcTrackerBackupPayload {
+    fun fromJsonString(json: String): ArcTrackrBackupPayload {
         return try {
-            gson.fromJson(json, ArcTrackerBackupPayload::class.java)
+            gson.fromJson(json, ArcTrackrBackupPayload::class.java)
                 ?: throw IllegalArgumentException("JSON string resulted in null payload")
         } catch (e: Exception) {
             throw IllegalArgumentException("Malformed JSON string: ${e.message}", e)
@@ -111,7 +111,7 @@ object BackupSerializer {
     /**
      * Computes a deterministic SHA-256 checksum over the payload entities.
      */
-    fun computePayloadChecksum(payload: ArcTrackerBackupPayload): String {
+    fun computePayloadChecksum(payload: ArcTrackrBackupPayload): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val sb = StringBuilder()
 

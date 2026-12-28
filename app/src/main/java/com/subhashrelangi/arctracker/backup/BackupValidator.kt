@@ -3,7 +3,7 @@ package com.subhashrelangi.arctracker.backup
 import com.subhashrelangi.arctracker.data.BuiltInCategories
 
 /**
- * Production-quality Pre-Import Validator for ArcTracker backups (Milestone 15).
+ * Production-quality Pre-Import Validator for ArcTrackr backups (Milestone 15).
  *
  * Guarantees:
  * - Strictly validates format version, structure, and constraints BEFORE touching the database.
@@ -14,7 +14,7 @@ import com.subhashrelangi.arctracker.data.BuiltInCategories
 object BackupValidator {
 
     /**
-     * Validates an entire [ArcTrackerBackupPayload].
+     * Validates an entire [ArcTrackrBackupPayload].
      *
      * @param payload The parsed backup data.
      * @param existingCategoryIds Set of category IDs already present in the local database.
@@ -22,7 +22,7 @@ object BackupValidator {
      * @param existingBudgetIds Set of budget IDs already present in the local database.
      */
     fun validate(
-        payload: ArcTrackerBackupPayload,
+        payload: ArcTrackrBackupPayload,
         existingCategoryIds: Set<String> = emptySet(),
         existingAccountIds: Set<String> = emptySet(),
         existingBudgetIds: Set<String> = emptySet()
