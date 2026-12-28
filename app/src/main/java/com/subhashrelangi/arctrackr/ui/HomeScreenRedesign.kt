@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +40,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -302,7 +304,7 @@ fun HomeScreenRedesign(
                     cardTypeLabel = label,
                     statusText = if (acctExpenses.isNotEmpty()) "Active" else null,
                     theme = themes[index % themes.size],
-                    isWalletUpi = false
+                    isWalletUpi = acct.instrumentType == InstrumentType.WALLET || bName.contains("UPI", ignoreCase = true)
                 )
             }
         } else {
@@ -513,9 +515,9 @@ fun HomeScreenRedesign(
             // ----------------------------------------------------
             HomeQuickActionsHubCard(
                 onScanSmsClick = onScanSmsClick,
+                onAddExpenseClick = onAddExpenseClick,
                 onBudgetsClick = onBudgetsClick,
-                onAccountsClick = onAccountsClick,
-                onExportClick = onExportClick
+                onAccountsClick = onAccountsClick
             )
 
             Spacer(modifier = Modifier.height(20.dp))
@@ -547,7 +549,7 @@ fun HomeScreenRedesign(
             )
 
             // Dynamic bottom clearance so content is never covered by bottom nav bar and floating action button
-            Spacer(modifier = Modifier.navigationBarsPadding().height(104.dp))
+            Spacer(modifier = Modifier.navigationBarsPadding().height(124.dp))
         }
 
         // ----------------------------------------------------
@@ -664,8 +666,7 @@ private fun HomeSubheader(
 }
 
 // ==========================================
-// 3. Dark Hero Card: Realistic Physical Leather Wallet Pocket (Image 0)
-//    & Full-Sized Apple Wallet Cascading Deck (Image 2)
+// 3. Dark Hero Card: Authentic Physical Stacked Card Deck (matching Image 1 mockup)
 // ==========================================
 @Composable
 private fun HomeDarkHeroCard(
@@ -681,114 +682,142 @@ private fun HomeDarkHeroCard(
     isDemoMode: Boolean,
     onAccountsClick: () -> Unit
 ) {
-    if (isWalletExpanded) {
-        // State 2: Full-Sized Apple Wallet Cascading Deck (Image 2)
-        AppleWalletCascadingDeck(
-            cards = cards,
-            selectedCardId = selectedCardId,
-            onCardSelect = onCardSelect,
-            onCollapse = onToggleExpand,
-            heroTitle = heroTitle,
-            balance = balance,
-            income = income,
-            spent = spent,
-            onAccountsClick = onAccountsClick
-        )
-    } else {
-        // State 1: Physical Leather Wallet Pocket (Image 0)
-        PhysicalLeatherPocketWallet(
-            cards = cards,
-            selectedCardId = selectedCardId,
-            onCardSelect = onCardSelect,
-            onExpand = onToggleExpand,
-            heroTitle = heroTitle,
-            balance = balance,
-            income = income,
-            spent = spent,
-            isDemoMode = isDemoMode,
-            onAccountsClick = onAccountsClick
-        )
-    }
+    RealisticStackedCardDeck(
+        cards = cards,
+        selectedCardId = selectedCardId,
+        onCardSelect = onCardSelect,
+        heroTitle = heroTitle,
+        balance = balance,
+        income = income,
+        spent = spent,
+        onAccountsClick = onAccountsClick
+    )
 }
 
 /**
- * State 1: Physical Leather Wallet Pocket matching reference Image 0.
- * Cards are tucked inside the pocket opening at the top and slide UP when tapped.
- * Front leather flap holds the balance and metrics with stitched leather styling.
+ * Authentic Realistic Wallet Pocket with Stacked Cards on Top and Balance Panel Overlapping Bottom.
+ *
+ * Visual & Interactive Architecture:
+ * - Cards are prominently stacked at the TOP of the wallet section.
+ * - Each card is an authentic physical credit/debit card with EMV chip, contactless waves, and masked numbers.
+ * - Background cards peek out above the front card in neat stepped tabs (36dp).
+ * - The Front Wallet Panel (Balance + Month In & Month Out / Total Expenses) sits at the bottom,
+ *   tucking the bottom part of the cards inside the pocket!
+ * - Tapping ANY card brings it smoothly to the FRONT of the stack, slides it up out of the pocket,
+ *   and updates the balance and expense metrics below!
+ * - Tapping "Reset to All" returns the metrics to TOTAL LIQUID BALANCE and settles the card back in the pocket.
  */
 @Composable
-private fun PhysicalLeatherPocketWallet(
+private fun RealisticStackedCardDeck(
     cards: List<WalletCardModel>,
     selectedCardId: String?,
     onCardSelect: (String?) -> Unit,
-    onExpand: () -> Unit,
     heroTitle: String,
     balance: String,
     income: String,
     spent: String,
-    isDemoMode: Boolean,
     onAccountsClick: () -> Unit
 ) {
-    val radarColor = if (ArcColors.isDark) ArcColors.Border.copy(alpha = 0.35f) else Color(0xFF1E293B).copy(alpha = 0.45f)
-    val stitchColor = if (ArcColors.isDark) ArcColors.BorderSubtle else Color(0xFF334155).copy(alpha = 0.7f)
-
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
-            .drawBehind {
-                // Subtle concentric radar rings radiating outward behind the balance section
-                val centerX = size.width * 0.88f
-                val centerY = size.height * 0.60f
-                val stroke = Stroke(width = 1.dp.toPx())
-                drawCircle(color = radarColor, radius = 45.dp.toPx(), center = Offset(centerX, centerY), style = stroke)
-                drawCircle(color = radarColor, radius = 90.dp.toPx(), center = Offset(centerX, centerY), style = stroke)
-                drawCircle(color = radarColor, radius = 140.dp.toPx(), center = Offset(centerX, centerY), style = stroke)
-                drawCircle(color = radarColor, radius = 195.dp.toPx(), center = Offset(centerX, centerY), style = stroke)
-
-                // Realistic leather perimeter dashed stitching
-                val stitchStroke = Stroke(
-                    width = 1.2.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
-                )
-                drawRoundRect(
-                    color = stitchColor,
-                    topLeft = Offset(4.dp.toPx(), 4.dp.toPx()),
-                    size = Size(size.width - 8.dp.toPx(), size.height - 8.dp.toPx()),
-                    cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx()),
-                    style = stitchStroke
-                )
-            },
+            .clip(RoundedCornerShape(26.dp)),
         shape = RoundedCornerShape(26.dp),
-        color = if (ArcColors.isDark) ArcColors.CardBackground else Color(0xFF0B0F19),
+        color = if (ArcColors.isDark) ArcColors.CardBackground else Color(0xFF0C101A),
         border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.Border else Color(0xFF1E293B))
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 14.dp, start = 14.dp, end = 14.dp, bottom = 14.dp)
+                .padding(14.dp)
         ) {
-            // ----------------------------------------------------
-            // A. Pocket Opening: Cards tucked inside the pocket mouth
-            // ----------------------------------------------------
+            // 1. Header Row: "WALLET CARDS (N)" + "Reset to All" / "All Active"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (selectedCardId == null) Icons.Outlined.AccountBalanceWallet else Icons.Outlined.CreditCard,
+                        contentDescription = "Wallet Cards",
+                        tint = Color(0xFF38BDF8),
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "WALLET CARDS (${cards.size})",
+                        color = Color.White,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                }
+
+                if (selectedCardId != null) {
+                    Surface(
+                        onClick = { onCardSelect(null) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (ArcColors.isDark) ArcColors.SurfaceHighlight else Color(0xFF1E293B),
+                        border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.BorderSubtle else Color(0xFF334155))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Tuck Cards",
+                                color = Color(0xFF38BDF8),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Outlined.KeyboardArrowUp,
+                                contentDescription = "Tuck Cards",
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                } else if (cards.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (ArcColors.isDark) ArcColors.SurfaceHighlight else Color(0xFF1E293B))
+                            .padding(horizontal = 9.dp, vertical = 4.5.dp)
+                    ) {
+                        Text(
+                            text = "All Active",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 2. Interactive Wallet Pocket with Cards on Top & Balance Panel Overlapping Bottom
             if (cards.isEmpty()) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(onClick = onAccountsClick),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = if (ArcColors.isDark) ArcColors.SurfaceHighlight else Color(0xFF131B2A),
                     border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.BorderSubtle else Color(0xFF1E293B))
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(if (ArcColors.isDark) ArcColors.SurfaceElevated else Color(0xFF1E293B)),
                             contentAlignment = Alignment.Center
@@ -805,7 +834,7 @@ private fun PhysicalLeatherPocketWallet(
                             Text(
                                 text = "Empty Wallet",
                                 color = Color.White,
-                                fontSize = 13.sp,
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
@@ -817,555 +846,299 @@ private fun PhysicalLeatherPocketWallet(
                     }
                 }
             } else {
-                // Tucked cards container (holds 3 stepped cards peeking out from pocket opening)
-                val pocketCards = remember(cards, selectedCardId) {
-                    if (cards.size <= 3) {
-                        cards
-                    } else if (selectedCardId == null) {
-                        cards.take(3)
-                    } else {
-                        val active = cards.find { it.id == selectedCardId }
-                        if (active != null) {
-                            val others = cards.filter { it.id != selectedCardId }
-                            listOf(others[0], others.getOrNull(1) ?: cards[0], active)
-                        } else {
-                            cards.take(3)
-                        }
-                    }
+                val activeCard = cards.find { it.id == selectedCardId } ?: cards.first()
+                val otherCards = cards.filter { it.id != activeCard.id }
+                val orderedCards = remember(cards, activeCard.id) {
+                    otherCards.reversed() + listOf(activeCard)
                 }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(130.dp)
-                ) {
-                    pocketCards.forEachIndexed { index, card ->
-                        key(card.id) {
-                            val isSelected = card.id == selectedCardId
+                val isExpanded = selectedCardId != null
+                val stepY = if (cards.size > 3) 30.dp else 36.dp
 
-                            // Slot offsets inside the pocket sleeve
-                            val slot = if (selectedCardId == null) {
-                                index // 0 = back, 1 = middle, 2 = front
-                            } else {
-                                if (isSelected) 2 else if (index == 0) 0 else 1
-                            }
+                // When resting: panel overlaps bottom ~85dp of the card deck (tucked in pocket)
+                // When expanded (card clicked): panel smoothly moves down to reveal full card face!
+                val targetPanelTop = if (isExpanded) {
+                    ((orderedCards.size - 1) * stepY.value + 225).dp
+                } else {
+                    ((orderedCards.size - 1) * stepY.value + 128).dp
+                }
 
-                            val (baseY, cardWidthRatio, zIndex) = when (slot) {
-                                0 -> Triple(6.dp, 0.92f, 1f)
-                                1 -> Triple(36.dp, 0.96f, 2f)
-                                else -> Triple(66.dp, 1.0f, if (isSelected) 10f else 3f)
-                            }
+                val targetDeckHeight = if (isExpanded) {
+                    ((orderedCards.size - 1) * stepY.value + 230).dp
+                } else {
+                    ((orderedCards.size - 1) * stepY.value + 195).dp
+                }
 
-                            // If selected, card animates sliding UP out of the pocket!
-                            val targetY = if (isSelected) baseY - 24.dp else baseY
+                val animatedPanelTop by animateDpAsState(
+                    targetValue = targetPanelTop,
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
+                    label = "walletPanelTop"
+                )
+                val animatedDeckHeight by animateDpAsState(
+                    targetValue = targetDeckHeight,
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
+                    label = "walletDeckHeight"
+                )
 
-                            val animatedY by animateDpAsState(
-                                targetValue = targetY,
-                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
-                                label = "pocketCardY_${card.id}"
-                            )
-                            val animatedWidth by animateFloatAsState(
-                                targetValue = cardWidthRatio,
-                                animationSpec = tween(220),
-                                label = "pocketCardWidth_${card.id}"
-                            )
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    // A. Cards Deck Stack (at the top)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(animatedDeckHeight)
+                    ) {
+                        orderedCards.forEachIndexed { index, card ->
+                            key(card.id) {
+                                val isFront = card.id == activeCard.id
+                                val isSelected = isFront && isExpanded
+                                val baseY = (index * stepY.value).dp
+                                val targetY = if (isSelected) baseY - 6.dp else baseY
+                                val targetScale = if (isFront) 1.0f else (0.93f + (index * 0.025f).coerceAtMost(0.06f))
+                                val targetZ = if (isFront) 35f else (index + 1).toFloat()
 
-                            Box(
-                                modifier = Modifier
-                                    .offset(y = animatedY)
-                                    .fillMaxWidth(animatedWidth)
-                                    .align(Alignment.TopCenter)
-                                    .zIndex(zIndex)
-                            ) {
-                                PocketTuckedCard(
-                                    card = card,
-                                    isSelected = isSelected,
-                                    onClick = {
-                                        if (isSelected) {
-                                            onCardSelect(null)
-                                        } else {
-                                            onCardSelect(card.id)
+                                val animatedY by animateDpAsState(
+                                    targetValue = targetY,
+                                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
+                                    label = "cardY_${card.id}"
+                                )
+                                val animatedScale by animateFloatAsState(
+                                    targetValue = targetScale,
+                                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
+                                    label = "cardScale_${card.id}"
+                                )
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .offset(y = animatedY)
+                                        .graphicsLayer {
+                                            scaleX = animatedScale
+                                            scaleY = animatedScale
                                         }
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // ----------------------------------------------------
-            // B. Front Leather Pocket Flap (Curved Rim + Balance & Split In/Out)
-            // ----------------------------------------------------
-            val flapStitchColor = if (ArcColors.isDark) ArcColors.BorderSubtle else Color(0xFF334155).copy(alpha = 0.65f)
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .drawBehind {
-                        // Stitching along the top curved rim of the leather flap
-                        val stroke = Stroke(
-                            width = 1.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
-                        )
-                        drawLine(
-                            color = flapStitchColor,
-                            start = Offset(14.dp.toPx(), 0f),
-                            end = Offset(size.width - 14.dp.toPx(), 0f),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                    },
-                shape = RoundedCornerShape(20.dp),
-                color = if (ArcColors.isDark) ArcColors.SurfaceElevated else Color(0xFF111726),
-                border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.Border else Color(0xFF1E293B).copy(alpha = 0.8f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                ) {
-                    // Header Row: Hero Title + See all cards / Reset pill
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f, fill = false)
-                        ) {
-                            Icon(
-                                imageVector = if (selectedCardId == null) Icons.Outlined.AccountBalanceWallet else Icons.Outlined.CreditCard,
-                                contentDescription = "Wallet Icon",
-                                tint = if (ArcColors.isDark) ArcColors.TextSecondary else Color(0xFF94A3B8),
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = heroTitle,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (ArcColors.isDark) ArcColors.TextSecondary else Color(0xFF94A3B8),
-                                letterSpacing = 0.8.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        if (selectedCardId != null) {
-                            // Reset to All Cards interactive pill
-                            Surface(
-                                onClick = { onCardSelect(null) },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (ArcColors.isDark) ArcColors.SurfaceHighlight else Color(0xFF1E293B),
-                                border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.BorderSubtle else Color(0xFF334155))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .zIndex(targetZ)
                                 ) {
-                                    Text(
-                                        text = "Reset to All",
-                                        color = Color(0xFFFDE68A),
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = "Reset Selection",
-                                        tint = Color(0xFFFDE68A),
-                                        modifier = Modifier.size(11.dp)
-                                    )
-                                }
-                            }
-                        } else {
-                            val accountsCount = if (isDemoMode) 4 else maxOf(1, cards.size)
-                            Surface(
-                                onClick = onExpand,
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (ArcColors.isDark) ArcColors.SurfaceHighlight else Color(0xFF1E293B),
-                                border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.BorderSubtle else Color(0xFF334155))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "See all cards ($accountsCount)",
-                                        color = Color(0xFF94A3B8),
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = Icons.Outlined.NorthEast,
-                                        contentDescription = "Expand Cards",
-                                        tint = Color(0xFF94A3B8),
-                                        modifier = Modifier.size(11.dp)
+                                    FullRealisticCreditCard(
+                                        card = card,
+                                        isSelected = isFront && isExpanded,
+                                        isFront = isFront,
+                                        onClick = {
+                                            if (isFront) {
+                                                if (selectedCardId != null) {
+                                                    onCardSelect(null)
+                                                } else {
+                                                    onCardSelect(card.id)
+                                                }
+                                            } else {
+                                                onCardSelect(card.id)
+                                            }
+                                        }
                                     )
                                 }
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Balance Amount (Split Integer & Decimal) + Trend / Active Pill
-                    val (intPart, decPart) = splitInrAmount(balance)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom
+                    // B. Front Wallet Pocket Panel (holding Balance + Month In/Out expenses, overlapping bottom part of cards)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = animatedPanelTop)
+                            .zIndex(50f),
+                        shape = RoundedCornerShape(22.dp),
+                        color = if (ArcColors.isDark) ArcColors.SurfaceElevated else Color(0xFF131A29),
+                        border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.Border else Color(0xFF1E293B)),
+                        shadowElevation = 8.dp
                     ) {
-                        Text(
-                            text = intPart,
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                        Text(
-                            text = decPart,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF94A3B8),
-                            modifier = Modifier.padding(bottom = 2.5.dp)
-                        )
-
-                        Spacer(modifier = Modifier.width(10.dp))
-
-                        Box(
+                        Column(
                             modifier = Modifier
-                                .padding(bottom = 4.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF064E3B))
-                                .border(BorderStroke(1.dp, Color(0xFF047857)), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = if (selectedCardId != null) "● Active" else "↗ +4.2%",
-                                color = Color(0xFF34D399),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Split Mini-Cards (October In / October Out)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Left: Month In
-                        Surface(
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (ArcColors.isDark) ArcColors.CardBackground else Color(0xFF0C101A),
-                            border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.Border else Color(0xFF1E293B))
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "October In",
-                                        color = if (ArcColors.isDark) ArcColors.TextSecondary else Color(0xFF94A3B8),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(19.dp)
-                                            .clip(CircleShape)
-                                            .background(if (ArcColors.isDark) Color(0xFF064E3B) else Color(0xFF064E3B)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ArrowDownward,
-                                            contentDescription = "Income",
-                                            tint = Color(0xFF34D399),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = income,
-                                    color = Color(0xFF34D399),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-
-                        // Right: Month Out
-                        Surface(
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (ArcColors.isDark) ArcColors.CardBackground else Color(0xFF0C101A),
-                            border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.Border else Color(0xFF1E293B))
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "October Out",
-                                        color = if (ArcColors.isDark) ArcColors.TextSecondary else Color(0xFF94A3B8),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(19.dp)
-                                            .clip(CircleShape)
-                                            .background(if (ArcColors.isDark) ArcColors.SurfaceHighlight else Color(0xFF1E293B)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ArrowUpward,
-                                            contentDescription = "Expense",
-                                            tint = if (ArcColors.isDark) ArcColors.TextSecondary else Color(0xFF94A3B8),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = spent,
-                                    color = CoralExpense,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * State 2: Full-Sized Apple Wallet Cascading Deck matching reference Image 2.
- * Renders full realistic credit cards cascading vertically with swipe/scroll capability.
- * Clicking any card selects it, brings it forward, and updates transactions.
- */
-@Composable
-private fun AppleWalletCascadingDeck(
-    cards: List<WalletCardModel>,
-    selectedCardId: String?,
-    onCardSelect: (String?) -> Unit,
-    onCollapse: () -> Unit,
-    heroTitle: String,
-    balance: String,
-    income: String,
-    spent: String,
-    onAccountsClick: () -> Unit
-) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp)),
-        shape = RoundedCornerShape(26.dp),
-        color = if (ArcColors.isDark) ArcColors.CardBackground else Color(0xFF0B0F19),
-        border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.Border else Color(0xFF1E293B))
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            // Header Row: "WALLET CARDS (4)" + "Tuck into wallet ▲"
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Outlined.CreditCard,
-                        contentDescription = "Cards Stack",
-                        tint = Color(0xFF38BDF8),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "WALLET CARDS (${cards.size})",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
-                    )
-                }
-
-                Surface(
-                    onClick = onCollapse,
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (ArcColors.isDark) ArcColors.SurfaceHighlight else Color(0xFF1E293B),
-                    border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.BorderSubtle else Color(0xFF334155))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Tuck into wallet",
-                            color = Color(0xFF38BDF8),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Outlined.KeyboardArrowUp,
-                            contentDescription = "Collapse to wallet",
-                            tint = Color(0xFF38BDF8),
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Cascading Cards Stack (Apple Wallet Style - Image 2)
-            val deckHeight = if (cards.isEmpty()) {
-                120.dp
-            } else {
-                ((cards.size - 1) * 52 + 168).dp
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(deckHeight)
-            ) {
-                cards.forEachIndexed { index, card ->
-                    key(card.id) {
-                        val isSelected = card.id == selectedCardId
-
-                        // Apple Wallet vertical offset: each card starts 52dp below the prior one
-                        val baseY = (index * 52).dp
-                        // Active selected card lifts forward with animated spring
-                        val targetY = if (isSelected) baseY - 12.dp else baseY
-                        val zIndex = if (isSelected) 30f else (index + 1).toFloat()
-
-                        val animatedY by animateDpAsState(
-                            targetValue = targetY,
-                            animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
-                            label = "cascadingCardY_${card.id}"
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .offset(y = animatedY)
                                 .fillMaxWidth()
-                                .align(Alignment.TopCenter)
-                                .zIndex(zIndex)
+                                .padding(horizontal = 14.dp, vertical = 14.dp)
                         ) {
-                            FullRealisticCreditCard(
-                                card = card,
-                                isSelected = isSelected,
-                                onClick = {
-                                    if (isSelected) {
-                                        onCardSelect(null)
-                                    } else {
-                                        onCardSelect(card.id)
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Bottom Summary Bar: Active figures + Quick Tuck Back Pill
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = if (ArcColors.isDark) ArcColors.SurfaceElevated else Color(0xFF111726),
-                border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.Border else Color(0xFF1E293B))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = heroTitle,
-                            color = if (ArcColors.isDark) ArcColors.TextSecondary else Color(0xFF94A3B8),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.5.sp
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = balance,
-                            color = Color.White,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (selectedCardId != null) {
-                            Surface(
-                                onClick = { onCardSelect(null) },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (ArcColors.isDark) ArcColors.SurfaceHighlight else Color(0xFF1E293B),
-                                border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.BorderSubtle else Color(0xFF334155))
-                            ) {
-                                Text(
-                                    text = "Reset",
-                                    color = Color(0xFFFDE68A),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-
-                        Surface(
-                            onClick = onCollapse,
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (ArcColors.isDark) ArcColors.SurfaceHighlight else Color(0xFF1E293B),
-                            border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.BorderSubtle else Color(0xFF334155))
-                        ) {
+                            // Title & Focus Indicator
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Done",
-                                    color = Color.White,
+                                    text = heroTitle,
+                                    color = if (ArcColors.isDark) ArcColors.TextSecondary else Color(0xFF94A3B8),
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.8.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Icon(
-                                    imageVector = Icons.Outlined.KeyboardArrowUp,
-                                    contentDescription = "Done",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(12.dp)
+
+                                if (isExpanded) {
+                                    Surface(
+                                        onClick = { onCardSelect(null) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (ArcColors.isDark) ArcColors.SurfaceHighlight else Color(0xFF1E293B),
+                                        border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.BorderSubtle else Color(0xFF334155))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "All Cards",
+                                                color = Color(0xFFFDE68A),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Icon(
+                                                imageVector = Icons.Outlined.Close,
+                                                contentDescription = "Reset Selection",
+                                                tint = Color(0xFFFDE68A),
+                                                modifier = Modifier.size(10.dp)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (ArcColors.isDark) ArcColors.SurfaceHighlight else Color(0xFF1E293B))
+                                            .padding(horizontal = 8.dp, vertical = 2.5.dp)
+                                    ) {
+                                        Text(
+                                            text = "${cards.size} Cards",
+                                            color = Color(0xFF94A3B8),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            // Balance Amount (Split Integer & Decimal)
+                            val (intPart, decPart) = splitInrAmount(balance)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Bottom
+                            ) {
+                                Text(
+                                    text = intPart,
+                                    fontSize = 28.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
                                 )
+                                Text(
+                                    text = decPart,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF94A3B8),
+                                    modifier = Modifier.padding(bottom = 2.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Split Mini-Cards (Month In / Month Out - Total Expenses)
+                            val monthLabel = remember {
+                                val sdf = SimpleDateFormat("MMMM", Locale.US)
+                                sdf.format(Date())
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                // Month In
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (ArcColors.isDark) ArcColors.CardBackground else Color(0xFF0C101A),
+                                    border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.BorderSubtle else Color(0xFF1E293B))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "$monthLabel In",
+                                                color = if (ArcColors.isDark) ArcColors.TextSecondary else Color(0xFF94A3B8),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(19.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF064E3B)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ArrowDownward,
+                                                    contentDescription = "Income",
+                                                    tint = Color(0xFF34D399),
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = income,
+                                            color = Color(0xFF34D399),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                // Month Out (Total Expenses)
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (ArcColors.isDark) ArcColors.CardBackground else Color(0xFF0C101A),
+                                    border = BorderStroke(1.dp, if (ArcColors.isDark) ArcColors.BorderSubtle else Color(0xFF1E293B))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "$monthLabel Out",
+                                                color = if (ArcColors.isDark) ArcColors.TextSecondary else Color(0xFF94A3B8),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(19.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF450A0A)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ArrowUpward,
+                                                    contentDescription = "Expense",
+                                                    tint = CoralExpense,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = spent,
+                                            color = CoralExpense,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1375,33 +1148,256 @@ private fun AppleWalletCascadingDeck(
     }
 }
 
+// ==========================================
+// Card Components: EMV Chip, NFC Waves, Network Logos & Authentic Physical Cards
+// ==========================================
+
 /**
- * Authentic full-sized credit card component (Image 2 style).
- * Height: 160dp, Rounded corners: 18dp.
- * Contains:
- * - Card type/category label (`CREDIT`, `DEBIT`, `SAVINGS`, `WALLET`)
- * - Network / Bank emblem (`VISA`, `Mastercard`, `HDFC`, `ICICI`, `SBI`)
- * - Golden EMV metallic chip with contacts grid
- * - Contactless waves `))))`
- * - Masked card number `•••• •••• •••• 4821`
- * - Cardholder name & balance
+ * Visual metallic EMV smart chip with golden micro-circuit contact etching.
+ */
+@Composable
+private fun EmvChip(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(width = 38.dp, height = 28.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFFFDF79),
+                        Color(0xFFFFD54F),
+                        Color(0xFFD4AF37),
+                        Color(0xFFA67C1E),
+                        Color(0xFFFFE082)
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(80f, 80f)
+                )
+            )
+            .border(BorderStroke(0.8.dp, Color(0xFF7A540D).copy(alpha = 0.85f)), RoundedCornerShape(5.dp))
+            .drawBehind {
+                val chipW = size.width
+                val chipH = size.height
+                val grooveColor = Color(0xFF6B4708).copy(alpha = 0.85f)
+                val strokeW = 0.9.dp.toPx()
+                val padRadius = 3.dp.toPx()
+
+                // Center rounded rectangular contact island
+                val centerRectW = chipW * 0.36f
+                val centerRectH = chipH * 0.44f
+                val centerLeft = (chipW - centerRectW) / 2f
+                val centerTop = (chipH - centerRectH) / 2f
+                drawRoundRect(
+                    color = grooveColor,
+                    topLeft = Offset(centerLeft, centerTop),
+                    size = Size(centerRectW, centerRectH),
+                    cornerRadius = CornerRadius(padRadius, padRadius),
+                    style = Stroke(width = strokeW)
+                )
+
+                // Left & right horizontal grooves connecting to outer edge
+                drawLine(grooveColor, Offset(0f, chipH * 0.34f), Offset(centerLeft, chipH * 0.34f), strokeW)
+                drawLine(grooveColor, Offset(0f, chipH * 0.66f), Offset(centerLeft, chipH * 0.66f), strokeW)
+                drawLine(grooveColor, Offset(centerLeft + centerRectW, chipH * 0.34f), Offset(chipW, chipH * 0.34f), strokeW)
+                drawLine(grooveColor, Offset(centerLeft + centerRectW, chipH * 0.66f), Offset(chipW, chipH * 0.66f), strokeW)
+
+                // Top & bottom vertical grooves
+                drawLine(grooveColor, Offset(chipW * 0.5f, 0f), Offset(chipW * 0.5f, centerTop), strokeW)
+                drawLine(grooveColor, Offset(chipW * 0.5f, centerTop + centerRectH), Offset(chipW * 0.5f, chipH), strokeW)
+
+                // Specular highlight on top contact edge
+                drawLine(
+                    Color.White.copy(alpha = 0.45f),
+                    Offset(centerLeft + padRadius, centerTop + 0.8.dp.toPx()),
+                    Offset(centerLeft + centerRectW - padRadius, centerTop + 0.8.dp.toPx()),
+                    strokeWidth = 0.8.dp.toPx()
+                )
+            }
+    )
+}
+
+/**
+ * NFC / Contactless payment indicator featuring 4 radiating curved wave arcs.
+ */
+@Composable
+private fun ContactlessWaves(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.size(18.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round)
+        val center = Offset(w * 0.15f, h * 0.5f)
+
+        // 4 concentric arcs radiating to the right
+        val radii = listOf(w * 0.22f, w * 0.42f, w * 0.62f, w * 0.82f)
+        val sweepAngle = 70f
+        val startAngle = -35f
+
+        radii.forEachIndexed { index, r ->
+            val alpha = 0.40f + (index * 0.18f)
+            drawArc(
+                color = tint.copy(alpha = alpha.coerceAtMost(1f)),
+                startAngle = startAngle,
+                sweepAngle = sweepAngle,
+                useCenter = false,
+                topLeft = Offset(center.x - r, center.y - r),
+                size = Size(r * 2, r * 2),
+                style = stroke
+            )
+        }
+    }
+}
+
+/**
+ * Detects appropriate card network based on model data.
+ */
+private fun detectCardNetwork(card: WalletCardModel): String {
+    return when {
+        card.isWalletUpi || card.bankName.contains("UPI", ignoreCase = true) || card.cardTypeLabel.equals("WALLET", ignoreCase = true) -> "UPI"
+        card.cardTypeLabel.contains("VISA", ignoreCase = true) || card.cardName.contains("Advantage", ignoreCase = true) || card.id.contains("icici", ignoreCase = true) -> "VISA"
+        card.cardTypeLabel.contains("Mastercard", ignoreCase = true) || card.cardName.contains("Regalia", ignoreCase = true) || card.id.contains("hdfc", ignoreCase = true) -> "MASTERCARD"
+        card.cardTypeLabel.contains("RUPAY", ignoreCase = true) || card.cardName.contains("RuPay", ignoreCase = true) || card.cardName.contains("Global", ignoreCase = true) || card.id.contains("sbi", ignoreCase = true) -> "RUPAY"
+        else -> card.cardTypeLabel.ifBlank { "CARD" }
+    }
+}
+
+/**
+ * Payment network badge: VISA, MASTERCARD, RUPAY, UPI.
+ */
+@Composable
+private fun CardNetworkLogo(
+    network: String,
+    contentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    when (network.uppercase()) {
+        "VISA" -> {
+            Text(
+                text = "VISA",
+                color = contentColor,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Black,
+                fontStyle = FontStyle.Italic,
+                letterSpacing = 1.2.sp,
+                modifier = modifier
+            )
+        }
+        "MASTERCARD" -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = modifier
+            ) {
+                Box(modifier = Modifier.size(width = 32.dp, height = 20.dp)) {
+                    // Left circle: Mastercard Red
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFEB001B))
+                    )
+                    // Right circle: Mastercard Orange/Yellow
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .offset(x = 12.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFF79E1B).copy(alpha = 0.92f))
+                    )
+                }
+            }
+        }
+        "RUPAY" -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.White.copy(alpha = 0.92f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "Ru",
+                    color = Color(0xFF003366),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Black
+                )
+                Text(
+                    text = "Pay",
+                    color = Color(0xFFF37021),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Black,
+                    fontStyle = FontStyle.Italic
+                )
+            }
+        }
+        "UPI" -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xFF0F9D58), Color(0xFF2563EB))
+                        )
+                    )
+                    .padding(horizontal = 7.dp, vertical = 2.5.dp)
+            ) {
+                Text(
+                    text = "UPI",
+                    color = Color.White,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.8.sp
+                )
+            }
+        }
+        else -> {
+            Text(
+                text = network.uppercase(),
+                color = contentColor.copy(alpha = 0.75f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp,
+                modifier = modifier
+            )
+        }
+    }
+}
+
+/**
+ * Authentic full-sized physical credit/debit card component.
+ * Aspect ratio: standard ISO/IEC 7810 ID-1 (85.60 mm × 53.98 mm ≈ 1.586:1).
+ * Features:
+ * - Bank name prominently at top-left
+ * - Top tab shows masked suffix and balance when in background stack
+ * - EMV chip visual with etched contact circuits
+ * - NFC / Contactless payment indicator
+ * - Masked card number (•••• •••• •••• XXXX) in embossed monospace styling
+ * - Cardholder name & Valid Thru expiry date (12/29)
+ * - Card type / payment network label (VISA/MASTERCARD/RUPAY/UPI)
+ * - Premium gradient backgrounds per theme with metallic sheen and glossy reflection
+ * - Expanded details (income & expense) when front card
  */
 @Composable
 private fun FullRealisticCreditCard(
     card: WalletCardModel,
     isSelected: Boolean,
+    isFront: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(16.dp)
 
     val style = when (card.theme) {
         WalletCardTheme.GRAPHITE_DARK -> {
             CardThemeStyle(
                 bgBrush = Brush.linearGradient(
-                    listOf(Color(0xFF262C3A), Color(0xFF151922), Color(0xFF0E1118))
+                    colors = listOf(Color(0xFF2A2E3D), Color(0xFF181B24), Color(0xFF0F1117)),
+                    start = Offset(0f, 0f),
+                    end = Offset(450f, 450f)
                 ),
-                borderColor = if (isSelected) Color(0xFF38BDF8) else Color(0xFF334155),
+                borderColor = if (isSelected) Color(0xFF38BDF8) else Color(0xFF475569).copy(alpha = 0.65f),
                 contentColor = Color.White,
                 subtextColor = Color(0xFF94A3B8)
             )
@@ -1409,18 +1405,22 @@ private fun FullRealisticCreditCard(
         WalletCardTheme.ROYAL_PURPLE -> {
             CardThemeStyle(
                 bgBrush = Brush.linearGradient(
-                    listOf(Color(0xFF4C1D95), Color(0xFF6D28D9), Color(0xFF3B0764))
+                    colors = listOf(Color(0xFF5B168C), Color(0xFF3B0764), Color(0xFF1E0338)),
+                    start = Offset(0f, 0f),
+                    end = Offset(450f, 450f)
                 ),
-                borderColor = if (isSelected) Color(0xFFFDE68A) else Color(0xFF7C3AED).copy(alpha = 0.6f),
+                borderColor = if (isSelected) Color(0xFFFDE68A) else Color(0xFF8B5CF6).copy(alpha = 0.65f),
                 contentColor = Color.White,
-                subtextColor = Color(0xFFDDD6FE)
+                subtextColor = Color(0xFFE9D5FF)
             )
         }
         WalletCardTheme.PORCELAIN_WHITE -> {
             if (ArcColors.isDark) {
                 CardThemeStyle(
                     bgBrush = Brush.linearGradient(
-                        listOf(Color(0xFF1E293B), Color(0xFF0F172A), Color(0xFF000000))
+                        colors = listOf(Color(0xFF242C3D), Color(0xFF141926), Color(0xFF090D15)),
+                        start = Offset(0f, 0f),
+                        end = Offset(450f, 450f)
                     ),
                     borderColor = if (isSelected) Color(0xFF38BDF8) else Color(0xFF334155),
                     contentColor = Color(0xFFF8FAFC),
@@ -1429,7 +1429,9 @@ private fun FullRealisticCreditCard(
             } else {
                 CardThemeStyle(
                     bgBrush = Brush.linearGradient(
-                        listOf(Color(0xFFFFFFFF), Color(0xFFF8FAFC), Color(0xFFE2E8F0))
+                        colors = listOf(Color(0xFFFFFFFF), Color(0xFFF8FAFC), Color(0xFFE2E8F0)),
+                        start = Offset(0f, 0f),
+                        end = Offset(450f, 450f)
                     ),
                     borderColor = if (isSelected) Color(0xFF2563EB) else Color(0xFFCBD5E1),
                     contentColor = TextDarkPrimary,
@@ -1440,9 +1442,11 @@ private fun FullRealisticCreditCard(
         WalletCardTheme.EMERALD_SLATE -> {
             CardThemeStyle(
                 bgBrush = Brush.linearGradient(
-                    listOf(Color(0xFF065F46), Color(0xFF047857), Color(0xFF022C22))
+                    colors = listOf(Color(0xFF065F46), Color(0xFF047857), Color(0xFF022C22)),
+                    start = Offset(0f, 0f),
+                    end = Offset(450f, 450f)
                 ),
-                borderColor = if (isSelected) Color(0xFF34D399) else Color(0xFF10B981).copy(alpha = 0.6f),
+                borderColor = if (isSelected) Color(0xFF34D399) else Color(0xFF059669).copy(alpha = 0.7f),
                 contentColor = Color.White,
                 subtextColor = Color(0xFFA7F3D0)
             )
@@ -1450,11 +1454,13 @@ private fun FullRealisticCreditCard(
         WalletCardTheme.NAVY_MIDNIGHT -> {
             CardThemeStyle(
                 bgBrush = Brush.linearGradient(
-                    listOf(Color(0xFF1E3A8A), Color(0xFF172554), Color(0xFF0F172A))
+                    colors = listOf(Color(0xFF1E3A8A), Color(0xFF172554), Color(0xFF0A0F1D)),
+                    start = Offset(0f, 0f),
+                    end = Offset(450f, 450f)
                 ),
-                borderColor = if (isSelected) Color(0xFF38BDF8) else Color(0xFF334155),
+                borderColor = if (isSelected) Color(0xFF38BDF8) else Color(0xFF2563EB).copy(alpha = 0.65f),
                 contentColor = Color.White,
-                subtextColor = Color(0xFF94A3B8)
+                subtextColor = Color(0xFF93C5FD)
             )
         }
     }
@@ -1463,23 +1469,23 @@ private fun FullRealisticCreditCard(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .height(160.dp),
+            .aspectRatio(1.586f),
         shape = shape,
         color = Color.Transparent,
         border = BorderStroke(if (isSelected) 2.dp else 1.dp, style.borderColor),
-        shadowElevation = if (isSelected) 10.dp else 4.dp
+        shadowElevation = if (isSelected) 14.dp else if (isFront) 6.dp else 2.dp
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(style.bgBrush)
                 .drawBehind {
-                    // Subtle glossy curved reflection arc across top-right of card
+                    // Subtle glossy reflection arc across top-right of card
                     val path = Path().apply {
-                        moveTo(size.width * 0.45f, 0f)
+                        moveTo(size.width * 0.38f, 0f)
                         cubicTo(
-                            size.width * 0.55f, size.height * 0.4f,
-                            size.width * 0.85f, size.height * 0.7f,
+                            size.width * 0.48f, size.height * 0.35f,
+                            size.width * 0.78f, size.height * 0.7f,
                             size.width, size.height * 0.85f
                         )
                         lineTo(size.width, 0f)
@@ -1488,402 +1494,129 @@ private fun FullRealisticCreditCard(
                     drawPath(
                         path = path,
                         brush = Brush.linearGradient(
-                            listOf(Color.White.copy(alpha = 0.08f), Color.Transparent)
+                            listOf(Color.White.copy(alpha = 0.09f), Color.Transparent)
                         )
                     )
+
+                    // Top rim subtle specular highlight
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.22f),
+                        start = Offset(16.dp.toPx(), 1.dp.toPx()),
+                        end = Offset(size.width - 16.dp.toPx(), 1.dp.toPx()),
+                        strokeWidth = 1.dp.toPx()
+                    )
                 }
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .padding(horizontal = 18.dp, vertical = 14.dp)
         ) {
             Column(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // 1. Top Row: Card Type (DEBIT/CREDIT/WALLET) + Network / Bank Emblem
+                // 1. Top Row: Bank Name on left, Peeking info (suffix + balance) when background, or Active badge + NFC Waves when front
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
                         Text(
-                            text = card.cardTypeLabel.uppercase(),
-                            color = style.contentColor.copy(alpha = 0.85f),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.2.sp
+                            text = card.bankName.uppercase(),
+                            color = style.contentColor,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.1.sp
                         )
-
-                        if (isSelected) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(
-                                        if (card.theme == WalletCardTheme.PORCELAIN_WHITE) {
-                                            if (ArcColors.isDark) Color(0xFF1E293B) else Color(0xFFEFF6FF)
-                                        } else Color.White.copy(alpha = 0.22f)
-                                    )
-                                    .padding(horizontal = 6.dp, vertical = 1.5.dp)
-                            ) {
-                                Text(
-                                    text = "● Active",
-                                    color = if (card.theme == WalletCardTheme.PORCELAIN_WHITE) {
-                                        if (ArcColors.isDark) Color(0xFF38BDF8) else Color(0xFF2563EB)
-                                    } else Color.White,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "• ${card.cardTypeLabel.uppercase()}",
+                            color = style.subtextColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.8.sp
+                        )
                     }
 
-                    // Bank or Payment Network Emblem
-                    when {
-                        card.isWalletUpi -> {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xFF2563EB))
-                                    .padding(horizontal = 7.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = "UPI / WALLET",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 0.5.sp
-                                )
-                            }
-                        }
-                        card.cardTypeLabel.equals("VISA", true) || card.id == "icici" -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!isFront) {
+                            // Peeking tab details: suffix & balance right in the visible top strip!
+                            val last4 = if (card.suffix.isNotBlank()) card.suffix.trim().takeLast(4) else "4821"
                             Text(
-                                text = "VISA",
-                                color = style.contentColor,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Black,
-                                fontStyle = FontStyle.Italic,
-                                letterSpacing = 1.sp
+                                text = "•••• $last4",
+                                color = style.subtextColor,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold
                             )
-                        }
-                        card.id == "hdfc" -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .background(Color(0xFF004C8F), RoundedCornerShape(2.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("H", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                                }
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "HDFC BANK",
-                                    color = style.contentColor,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.5.sp
-                                )
-                            }
-                        }
-                        else -> {
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = card.bankName.uppercase(),
+                                text = card.balanceFormatted,
                                 color = style.contentColor,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
                             )
+                            Spacer(modifier = Modifier.width(8.dp))
                         }
+
+                        // NFC Contactless Waves
+                        ContactlessWaves(tint = style.contentColor.copy(alpha = 0.85f))
                     }
                 }
 
-                // 2. Middle Row: Metallic Golden EMV Chip + Contactless Wave Icon
+                // 2. Upper-Middle: EMV Chip on left + Card Balance on right
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Golden EMV Chip
-                    Box(
-                        modifier = Modifier
-                            .size(width = 34.dp, height = 25.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFFE5C07B), Color(0xFFD19A66), Color(0xFFB8860B))
-                                )
-                            )
-                            .border(BorderStroke(0.8.dp, Color(0xFF8A6212)), RoundedCornerShape(5.dp))
-                            .drawBehind {
-                                // Chip internal circuit contact lines
-                                val stroke = Stroke(width = 0.8.dp.toPx())
-                                drawLine(Color(0xFF8A6212), Offset(size.width * 0.5f, 0f), Offset(size.width * 0.5f, size.height), strokeWidth = 0.8.dp.toPx())
-                                drawLine(Color(0xFF8A6212), Offset(0f, size.height * 0.5f), Offset(size.width, size.height * 0.5f), strokeWidth = 0.8.dp.toPx())
-                            }
-                    )
+                    EmvChip()
 
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    // Contactless Wave Icon (4 curved arcs)
-                    Icon(
-                        imageVector = Icons.Outlined.Wifi,
-                        contentDescription = "Contactless",
-                        tint = style.contentColor.copy(alpha = 0.7f),
-                        modifier = Modifier.size(16.dp)
+                    Text(
+                        text = card.balanceFormatted,
+                        color = style.contentColor,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.4).sp
                     )
                 }
 
-                // 3. Bottom Row: Masked Number + Cardholder Name on left, Balance on right
+                // 3. Middle: Masked Card Number
+                val maskedNumber = remember(card.suffix) {
+                    val s = card.suffix.trim()
+                    val last4 = if (s.isNotBlank()) s.takeLast(4) else "4821"
+                    "••••  ••••  ••••  $last4"
+                }
+                Text(
+                    text = maskedNumber,
+                    color = style.contentColor,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    letterSpacing = 2.4.sp
+                )
+
+                // 4. Bottom Row: Cardholder/Account Name on left, Network Logo on right
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    Column {
-                        val maskedDigits = if (card.suffix.isNotBlank()) {
-                            "••••  ••••  ••••  ${card.suffix}"
-                        } else {
-                            "••••  ••••  ••••  8820"
-                        }
-                        Text(
-                            text = maskedDigits,
-                            color = style.contentColor,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = 1.2.sp
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = card.cardName.uppercase(),
-                            color = style.subtextColor,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.6.sp
-                        )
-                    }
-
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "BALANCE",
-                            color = style.subtextColor,
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.5.sp
-                        )
-                        Spacer(modifier = Modifier.height(1.dp))
-                        Text(
-                            text = card.balanceFormatted,
-                            color = style.contentColor,
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Realistic card header strip tucked inside the leather pocket (Image 0 style).
- * Shows top portion of card with bank badge, card title, and chip outline.
- */
-@Composable
-private fun PocketTuckedCard(
-    card: WalletCardModel,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 10.dp, bottomEnd = 10.dp)
-
-    val style = when (card.theme) {
-        WalletCardTheme.GRAPHITE_DARK -> {
-            CardThemeStyle(
-                bgBrush = Brush.horizontalGradient(listOf(Color(0xFF222836), Color(0xFF141822))),
-                borderColor = if (isSelected) Color(0xFF38BDF8) else Color(0xFF334155),
-                contentColor = Color.White,
-                subtextColor = Color(0xFF94A3B8)
-            )
-        }
-        WalletCardTheme.ROYAL_PURPLE -> {
-            CardThemeStyle(
-                bgBrush = Brush.horizontalGradient(listOf(Color(0xFF5B21B6), Color(0xFF6D28D9))),
-                borderColor = if (isSelected) Color(0xFFFDE68A) else Color(0xFF7C3AED).copy(alpha = 0.6f),
-                contentColor = Color.White,
-                subtextColor = Color(0xFFDDD6FE)
-            )
-        }
-        WalletCardTheme.PORCELAIN_WHITE -> {
-            if (ArcColors.isDark) {
-                CardThemeStyle(
-                    bgBrush = Brush.horizontalGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A))),
-                    borderColor = if (isSelected) Color(0xFF38BDF8) else Color(0xFF334155),
-                    contentColor = Color(0xFFF8FAFC),
-                    subtextColor = Color(0xFF94A3B8)
-                )
-            } else {
-                CardThemeStyle(
-                    bgBrush = Brush.horizontalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF1F5F9))),
-                    borderColor = if (isSelected) Color(0xFF2563EB) else Color(0xFFCBD5E1),
-                    contentColor = TextDarkPrimary,
-                    subtextColor = Color(0xFF64748B)
-                )
-            }
-        }
-        WalletCardTheme.EMERALD_SLATE -> {
-            CardThemeStyle(
-                bgBrush = Brush.horizontalGradient(listOf(Color(0xFF065F46), Color(0xFF047857))),
-                borderColor = if (isSelected) Color(0xFF34D399) else Color(0xFF10B981).copy(alpha = 0.6f),
-                contentColor = Color.White,
-                subtextColor = Color(0xFFA7F3D0)
-            )
-        }
-        WalletCardTheme.NAVY_MIDNIGHT -> {
-            CardThemeStyle(
-                bgBrush = Brush.horizontalGradient(listOf(Color(0xFF1E3A8A), Color(0xFF0F172A))),
-                borderColor = if (isSelected) Color(0xFF38BDF8) else Color(0xFF334155),
-                contentColor = Color.White,
-                subtextColor = Color(0xFF94A3B8)
-            )
-        }
-    }
-
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .fillMaxWidth()
-            .height(58.dp),
-        shape = shape,
-        color = Color.Transparent,
-        border = BorderStroke(if (isSelected) 1.8.dp else 1.dp, style.borderColor),
-        shadowElevation = if (isSelected) 8.dp else 2.dp
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(style.bgBrush)
-                .padding(horizontal = 14.dp, vertical = 7.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Left: Bank Badge + Card Name
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f, fill = false)
-                ) {
-                    when {
-                        card.isWalletUpi -> {
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF2563EB)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AccountBalanceWallet,
-                                    contentDescription = "Wallet",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            }
-                        }
-                        card.cardTypeLabel.equals("VISA", true) -> {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(Color.White.copy(alpha = 0.2f))
-                                    .padding(horizontal = 4.dp, vertical = 1.dp)
-                            ) {
-                                Text(
-                                    text = "VISA",
-                                    color = Color.White,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontStyle = FontStyle.Italic
-                                )
-                            }
-                        }
-                        else -> {
-                            Box(
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.White.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = card.bankName.take(1).uppercase(),
-                                    color = style.contentColor,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
                     Text(
-                        text = card.cardName,
-                        color = style.contentColor,
-                        fontSize = 12.sp,
+                        text = card.cardName.uppercase(),
+                        color = style.subtextColor,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.8.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
 
-                    if (isSelected) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(
-                                    if (card.theme == WalletCardTheme.PORCELAIN_WHITE) {
-                                        if (ArcColors.isDark) Color(0xFF1E293B) else Color(0xFFEFF6FF)
-                                    } else Color.White.copy(alpha = 0.2f)
-                                )
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = "Active",
-                                color = if (card.theme == WalletCardTheme.PORCELAIN_WHITE) {
-                                    if (ArcColors.isDark) Color(0xFF38BDF8) else Color(0xFF2563EB)
-                                } else Color.White,
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                // Right: EMV Chip Mini Graphic + Suffix or Balance
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Mini chip indicator
-                    Box(
-                        modifier = Modifier
-                            .size(width = 18.dp, height = 13.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFFE5C07B), Color(0xFFB8860B))
-                                )
-                            )
-                    )
-
-                    if (card.suffix.isNotBlank()) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "••${card.suffix}",
-                            color = style.subtextColor,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
+                    // Card Payment Network at bottom-right
+                    val network = detectCardNetwork(card)
+                    CardNetworkLogo(network = network, contentColor = style.contentColor)
                 }
             }
         }
@@ -1987,9 +1720,9 @@ private fun ReviewAlertBanner(
 @Composable
 private fun HomeQuickActionsHubCard(
     onScanSmsClick: () -> Unit,
+    onAddExpenseClick: () -> Unit,
     onBudgetsClick: () -> Unit,
-    onAccountsClick: () -> Unit,
-    onExportClick: () -> Unit
+    onAccountsClick: () -> Unit
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -2012,7 +1745,6 @@ private fun HomeQuickActionsHubCard(
                 iconColor = if (ArcColors.current.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB),
                 iconBgColor = if (ArcColors.current.isDark) Color(0xFF1E293B) else Color(0xFFEFF6FF),
                 title = "Scan SMS",
-                subtitle = "Sync alerts",
                 onClick = onScanSmsClick
             )
 
@@ -2023,14 +1755,30 @@ private fun HomeQuickActionsHubCard(
                     .background(CardBorderLight)
             )
 
-            // 2. Budgets
+            // 2. Add Expense
+            QuickActionHubItem(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Default.Add,
+                iconColor = if (ArcColors.current.isDark) Color(0xFF34D399) else Color(0xFF047857),
+                iconBgColor = if (ArcColors.current.isDark) Color(0xFF064E3B) else Color(0xFFECFDF5),
+                title = "Expense",
+                onClick = onAddExpenseClick
+            )
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(34.dp)
+                    .background(CardBorderLight)
+            )
+
+            // 3. Budgets
             QuickActionHubItem(
                 modifier = Modifier.weight(1f),
                 icon = Icons.Rounded.Savings,
-                iconColor = if (ArcColors.current.isDark) Color(0xFF34D399) else Color(0xFF059669),
-                iconBgColor = if (ArcColors.current.isDark) Color(0xFF064E3B) else Color(0xFFECFDF5),
+                iconColor = if (ArcColors.current.isDark) Color(0xFFFBBF24) else Color(0xFFD97706),
+                iconBgColor = if (ArcColors.current.isDark) Color(0xFF2B1F09) else Color(0xFFFFFBEB),
                 title = "Budgets",
-                subtitle = "Spend caps",
                 onClick = onBudgetsClick
             )
 
@@ -2041,33 +1789,14 @@ private fun HomeQuickActionsHubCard(
                     .background(CardBorderLight)
             )
 
-            // 3. Accounts
+            // 4. Accounts
             QuickActionHubItem(
                 modifier = Modifier.weight(1f),
                 icon = Icons.Rounded.AccountBalance,
-                iconColor = if (ArcColors.current.isDark) Color(0xFFFBBF24) else Color(0xFFD97706),
-                iconBgColor = if (ArcColors.current.isDark) Color(0xFF2B1F09) else Color(0xFFFFFBEB),
-                title = "Accounts",
-                subtitle = "Bank vaults",
-                onClick = onAccountsClick
-            )
-
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(34.dp)
-                    .background(CardBorderLight)
-            )
-
-            // 4. Export
-            QuickActionHubItem(
-                modifier = Modifier.weight(1f),
-                icon = Icons.Rounded.FileDownload,
                 iconColor = if (ArcColors.current.isDark) Color(0xFFA78BFA) else Color(0xFF7C3AED),
                 iconBgColor = if (ArcColors.current.isDark) Color(0xFF2E1A47) else Color(0xFFF5F3FF),
-                title = "Export",
-                subtitle = "Vault Backup",
-                onClick = onExportClick
+                title = "Accounts",
+                onClick = onAccountsClick
             )
         }
     }
@@ -2080,7 +1809,6 @@ private fun QuickActionHubItem(
     iconColor: Color,
     iconBgColor: Color,
     title: String,
-    subtitle: String,
     onClick: () -> Unit
 ) {
     Column(
@@ -2114,19 +1842,9 @@ private fun QuickActionHubItem(
 
         Text(
             text = title,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
             color = TextDarkPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        Spacer(modifier = Modifier.height(1.dp))
-
-        Text(
-            text = subtitle,
-            fontSize = 10.sp,
-            color = TextDarkMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
