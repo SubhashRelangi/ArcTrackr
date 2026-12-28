@@ -66,4 +66,29 @@ class NotificationCreditDirectionTest {
             assertEquals("Expected DEBIT for '$title' / '$body'", TransactionDirection.DEBIT, candidate.direction)
         }
     }
+
+    @Test
+    fun incomingUpiWithRecipientCreditKeepsAmountAndDirection() {
+        val messages = listOf(
+            "Rs 500 received from Ravi via UPI. Credited to VPA user@upi",
+            "UPI Rs 500 debited from sender Rahul and credited to your VPA user@upi",
+            "UPI Rs 500 credited to VPA user@upi. Debited from sender Rahul",
+            "UPI Rs 500 debited from sender Rahul and credited to your bank account",
+            "UPI Rs 500 credited to your A/c after sender was debited"
+        )
+        for (message in messages) {
+            val candidate = createAndExtract("UPI", message)
+            assertEquals(message, TransactionDirection.CREDIT, candidate.direction)
+            assertEquals(500.0, candidate.amount)
+            assertEquals("UPI", candidate.paymentRail)
+        }
+    }
+
+    @Test
+    fun debitToBeneficiaryVpaRemainsAnExpense() {
+        val candidate = createAndExtract("UPI", "Your A/c debited for Rs 500 and credited to VPA ravi@upi")
+        assertEquals(TransactionDirection.DEBIT, candidate.direction)
+        assertEquals(500.0, candidate.amount)
+        assertEquals("UPI", candidate.paymentRail)
+    }
 }

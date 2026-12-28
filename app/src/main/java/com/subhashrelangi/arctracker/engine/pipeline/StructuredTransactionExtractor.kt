@@ -907,6 +907,15 @@ object StructuredTransactionExtractor {
         return status
     }
 
+    private val EXPLICIT_RECIPIENT_CREDIT = Regex(
+        """(?i)\bcredited\s+to\s+(?:(?:your|my)\s+)?(?:vpa\b|[\w.-]+@|(?:bank\s+)?account\b|a/c\b|wallet\b)"""
+    )
+    private val SENDER_DEBIT = Regex(
+        """(?i)\b(?:debited\s+from\s+(?:sender|remitter)|(?:sender|remitter)\s+(?:was\s+)?debited)\b"""
+    )
+    private val RECEIVED_FROM = Regex("""(?i)\breceived\s+(?:(?:rs\.?|inr|₹)\s*[\d,.]+\s+)?from\b""")
+    private val OUTGOING_PAYMENT = Regex("""(?i)\b(?:debited|paid|sent|transferred|spent)\b""")
+
     private fun extractDirection(
         text: String,
         classification: NotificationClassificationResult?,
@@ -922,6 +931,20 @@ object StructuredTransactionExtractor {
                 ruleOrPattern = "REVERSAL_AMBIGUITY"
             )
             return TransactionDirection.UNKNOWN
+        }
+
+        // An address alone does not identify the payer. Explicit receipt or sender evidence
+        // takes precedence over the generic "credited to VPA" beneficiary pattern.
+        if (EXPLICIT_RECIPIENT_CREDIT.containsMatchIn(text) &&
+            (SENDER_DEBIT.containsMatchIn(text) ||
+                (RECEIVED_FROM.containsMatchIn(text) && !OUTGOING_PAYMENT.containsMatchIn(text)))) {
+            evidenceMap["direction"] = FieldEvidence(
+                fieldName = "direction",
+                extractedValue = TransactionDirection.CREDIT.name,
+                sourceSnippet = "Incoming transfer with explicit receipt or sender debit",
+                ruleOrPattern = "RECIPIENT_CREDIT"
+            )
+            return TransactionDirection.CREDIT
         }
 
         // 1. Check for beneficiary credit in an account debit message:
