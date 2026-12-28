@@ -25,7 +25,7 @@ import com.subhashrelangi.arctracker.ui.theme.ArcTypography
 @Composable
 fun ArcTrackrBrand(
     modifier: Modifier = Modifier,
-    title: String = "ArcTracker",
+    title: String = "ArcTrackr",
     showBadge: Boolean = true,
     badgeText: String = "UPI",
     statusText: String = "Automated  •  Local-first"

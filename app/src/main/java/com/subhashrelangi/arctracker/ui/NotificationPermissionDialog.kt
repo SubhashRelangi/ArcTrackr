@@ -42,7 +42,7 @@ fun NotificationPermissionDialog(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "ArcTracker requires Notification Access to automatically read and record transaction notifications from your UPI and banking apps.\n\nAll notification data stays 100% private and offline on your device.",
+                text = "ArcTrackr requires Notification Access to automatically read and record transaction notifications from your UPI and banking apps.\n\nAll notification data stays 100% private and offline on your device.",
                 fontSize = 13.sp,
                 color = ArcColors.TextSecondary,
                 textAlign = TextAlign.Center,

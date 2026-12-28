@@ -473,7 +473,7 @@ fun CategoryRulesScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Tap + to teach ArcTracker custom merchant rules",
+                            text = "Tap + to teach ArcTrackr custom merchant rules",
                             fontSize = 12.5.sp,
                             color = slateSub
                         )

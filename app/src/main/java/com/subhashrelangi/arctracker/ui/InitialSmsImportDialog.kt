@@ -70,7 +70,7 @@ fun InitialSmsImportDialog(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "ArcTracker can scan your messages for previous financial transactions and let you choose which accounts to import.",
+                text = "ArcTrackr can scan your messages for previous financial transactions and let you choose which accounts to import.",
                 fontSize = 13.sp,
                 color = ArcColors.TextSecondary,
                 textAlign = TextAlign.Center,

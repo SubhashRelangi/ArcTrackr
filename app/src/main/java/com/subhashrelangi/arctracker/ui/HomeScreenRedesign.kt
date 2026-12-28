@@ -581,7 +581,7 @@ private fun HomeTopHeader(
     }
 
     com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader(
-        title = "ArcTracker",
+        title = "ArcTrackr",
         showSearch = true,
         showProfile = true,
         profileInitials = profileInitials,
@@ -2275,7 +2275,7 @@ private fun HomeRecentActivitySection(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = "ArcTracker will automatically capture banking alerts and SMS notifications locally, or tap Scan SMS to import history.",
+                        text = "ArcTrackr will automatically capture banking alerts and SMS notifications locally, or tap Scan SMS to import history.",
                         fontSize = 12.sp,
                         color = TextDarkMuted,
                         textAlign = TextAlign.Center,

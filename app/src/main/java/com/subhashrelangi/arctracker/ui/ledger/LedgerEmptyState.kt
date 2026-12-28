@@ -73,7 +73,7 @@ fun LedgerEmptyState(
             val subtitle = when {
                 isSearching -> "Try searching for a different merchant, note, or amount."
                 isFilterActive -> "No transactions match your currently active filters."
-                else -> "ArcTracker hasn't recorded any transactions for this period."
+                else -> "ArcTrackr hasn't recorded any transactions for this period."
             }
 
             Text(

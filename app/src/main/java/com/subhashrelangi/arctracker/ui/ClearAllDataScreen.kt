@@ -180,7 +180,7 @@ fun ClearAllDataScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "This action irreversibly erases stored financial data from your local hardware. Because ArcTracker operates 100% offline with zero cloud backups, deleted data cannot be recovered.",
+                        text = "This action irreversibly erases stored financial data from your local hardware. Because ArcTrackr operates 100% offline with zero cloud backups, deleted data cannot be recovered.",
                         fontSize = 12.sp,
                         color = if (ArcColors.isDark) Color(0xFFFECACA) else Color(0xFF991B1B),
                         lineHeight = 17.sp
@@ -613,7 +613,7 @@ fun ClearAllDataScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "ARCTRACKER ZERO-TRACE ARCHITECTURE",
+                        text = "ARCTRACKR ZERO-TRACE ARCHITECTURE",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = slateSub,

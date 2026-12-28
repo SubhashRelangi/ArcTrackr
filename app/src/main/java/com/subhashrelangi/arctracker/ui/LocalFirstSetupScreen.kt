@@ -263,7 +263,7 @@ fun LocalFirstSetupScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "ArcTracker",
+                            text = "ArcTrackr",
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             color = BrandTextPrimary,
@@ -345,7 +345,7 @@ fun LocalFirstSetupScreen(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "ArcTracker listens for supported banking and payment notifications locally, recording logs instantly without cloud routing.",
+                    text = "ArcTrackr listens for supported banking and payment notifications locally, recording logs instantly without cloud routing.",
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Normal,
                     lineHeight = 19.sp,
@@ -598,7 +598,7 @@ fun LocalFirstSetupScreen(
                         Spacer(modifier = Modifier.width(10.dp))
 
                         Text(
-                            text = "ArcTracker isolates financial alert listeners. Push permissions enable reminders, while the notification listener detects transactions locally in private storage.",
+                            text = "ArcTrackr isolates financial alert listeners. Push permissions enable reminders, while the notification listener detects transactions locally in private storage.",
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
                             color = BrandTextSecondary

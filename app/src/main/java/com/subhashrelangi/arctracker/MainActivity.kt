@@ -711,7 +711,7 @@ fun ExpenseScreen() {
                         .statusBarsPadding()
                 ) {
                     com.subhashrelangi.arctracker.ui.core.ArcTrackrHeader(
-                        title = "ArcTracker",
+                        title = "ArcTrackr",
                         showSearch = showSearch,
                         isSearchActive = isSearching,
                         showProfile = showProfile,
@@ -791,7 +791,7 @@ fun ExpenseScreen() {
                     "RegexPatterns" -> "Regex Patterns"
                     "EditRegexPattern" -> if (editingRegexRuleId == null) "Add Pattern" else "Edit Pattern"
                     "SupportedApps" -> "Monitored Apps"
-                    else -> "ArcTracker"
+                    else -> "ArcTrackr"
                 }
 
                 val subtitle = when (currentRoute) {

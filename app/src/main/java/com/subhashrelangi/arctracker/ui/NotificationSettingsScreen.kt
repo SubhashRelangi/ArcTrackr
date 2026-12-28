@@ -637,7 +637,7 @@ fun NotificationSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = "Set a daily spend ceiling. ArcTracker will immediately alert you when your settled expenses cross this amount today.",
+                    text = "Set a daily spend ceiling. ArcTrackr will immediately alert you when your settled expenses cross this amount today.",
                     fontSize = 13.sp,
                     color = ArcColors.TextSecondary,
                     lineHeight = 18.sp

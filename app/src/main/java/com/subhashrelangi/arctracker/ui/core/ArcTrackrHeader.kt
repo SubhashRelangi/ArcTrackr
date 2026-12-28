@@ -43,7 +43,7 @@ import com.subhashrelangi.arctracker.ui.theme.ArcColors
 @Composable
 fun ArcTrackrHeader(
     modifier: Modifier = Modifier,
-    title: String = "ArcTracker",
+    title: String = "ArcTrackr",
     subtitle: String? = null,
     showSearch: Boolean = false,
     isSearchActive: Boolean = false,

@@ -216,7 +216,7 @@ object VisualRegexSynthesizer {
      */
     fun buildAiPrompt(sampleMessage: String, targetCategory: String = "Merchant / Payee"): String {
         return """
-I need an Android Java-compatible Regular Expression (java.util.regex) to extract transaction details for my ArcTracker local budget app.
+I need an Android Java-compatible Regular Expression (java.util.regex) to extract transaction details for my ArcTrackr local budget app.
 
 Sample Banking SMS:
 "${sampleMessage.trim()}"

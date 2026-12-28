@@ -199,7 +199,7 @@ fun RegexPatternsScreen(
                 // Universal Settings Sub-Page Header
                 ArcTrackrHeader(
                     title = "Regex Patterns",
-                    subtitle = "ArcTracker Parser Rules",
+                    subtitle = "ArcTrackr Parser Rules",
                     onBackClick = onNavigateBack,
                     modifier = Modifier
                         .fillMaxWidth()

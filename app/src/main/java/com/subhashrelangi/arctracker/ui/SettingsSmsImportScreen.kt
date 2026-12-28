@@ -726,7 +726,7 @@ fun SettingsSmsImportScreen(
                                         )
                                         Spacer(modifier = Modifier.height(3.dp))
                                         Text(
-                                            text = "Select your lookback horizon to parse transaction alerts locally into ArcTracker's double-entry vault.",
+                                            text = "Select your lookback horizon to parse transaction alerts locally into ArcTrackr's double-entry vault.",
                                             fontSize = 12.sp,
                                             color = slateSub,
                                             lineHeight = 16.sp
@@ -914,7 +914,7 @@ fun SettingsSmsImportScreen(
                                     }
 
                                     Text(
-                                        text = "ArcTracker reads incoming transaction alerts directly from Android's Telephony provider. Pattern extraction, noise reduction, and double-entry reconciliation execute 100% on your device with zero internet transmission.",
+                                        text = "ArcTrackr reads incoming transaction alerts directly from Android's Telephony provider. Pattern extraction, noise reduction, and double-entry reconciliation execute 100% on your device with zero internet transmission.",
                                         fontSize = 12.sp,
                                         color = slateSub,
                                         lineHeight = 17.sp

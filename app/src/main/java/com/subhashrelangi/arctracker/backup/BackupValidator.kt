@@ -34,7 +34,7 @@ object BackupValidator {
         if (version <= 0) {
             errors.add("Invalid backup format version: $version")
         } else if (version > CURRENT_BACKUP_FORMAT_VERSION) {
-            errors.add("Unsupported backup format version: $version (this ArcTracker build supports up to version $CURRENT_BACKUP_FORMAT_VERSION)")
+            errors.add("Unsupported backup format version: $version (this ArcTrackr build supports up to version $CURRENT_BACKUP_FORMAT_VERSION)")
             // Future versions cannot be validated safely
             return ValidationResult.Failure(errors)
         }

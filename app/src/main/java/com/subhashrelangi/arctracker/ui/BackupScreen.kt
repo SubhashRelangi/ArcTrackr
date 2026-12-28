@@ -661,7 +661,7 @@ fun BackupScreen(
                             Button(
                                 onClick = {
                                     val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                                    backupExportLauncher.launch("ArcTracker_Backup_$timestamp.arcvault")
+                                    backupExportLauncher.launch("ArcTrackr_Backup_$timestamp.arcvault")
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1004,7 +1004,7 @@ fun BackupScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = buildAnnotatedString {
-                                append("ArcTracker never transmits or caches your master passphrase. Encrypted ")
+                                append("ArcTrackr never transmits or caches your master passphrase. Encrypted ")
                                 withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = noticeTitle)) {
                                     append(".arcvault")
                                 }

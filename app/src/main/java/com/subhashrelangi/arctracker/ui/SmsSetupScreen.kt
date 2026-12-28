@@ -632,7 +632,7 @@ fun SmsSetupScreen(
                     }
 
                     Text(
-                        text = "ArcTracker",
+                        text = "ArcTrackr",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = BrandTextPrimary,

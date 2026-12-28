@@ -383,7 +383,7 @@ fun DatabaseScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = "ArcTracker is executing sequential SQLite engine maintenance to ensure peak query throughput and minimal storage footprint.",
+                    text = "ArcTrackr is executing sequential SQLite engine maintenance to ensure peak query throughput and minimal storage footprint.",
                     fontSize = 12.5.sp,
                     color = slateSub,
                     lineHeight = 17.sp
@@ -508,7 +508,7 @@ fun DatabaseScreen(
                         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
                         val totalRecords = tableTelemetryList.sumOf { it.count }
                         val report = buildString {
-                            appendLine("=== ArcTracker Database Diagnostics Report ===")
+                            appendLine("=== ArcTrackr Database Diagnostics Report ===")
                             appendLine("Generated: $timestamp")
                             appendLine("Database Size: $dbSizeFormatted")
                             appendLine("Engine: SQLite Internal WAL / Room v9")

@@ -132,7 +132,7 @@ fun DeveloperOptionsScreen(
 
                 // 4. Dump physical schema SQL directly from sqlite_master
                 val schemaCursor = db.query("SELECT name, sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL ORDER BY name")
-                val sb = StringBuilder("-- ArcTracker Physical SQLite DDL (room_v${AppDatabase.DATABASE_VERSION}_cipher.db)\n\n")
+                val sb = StringBuilder("-- ArcTrackr Physical SQLite DDL (room_v${AppDatabase.DATABASE_VERSION}_cipher.db)\n\n")
                 while (schemaCursor.moveToNext()) {
                     val tableName = schemaCursor.getString(0)
                     val sql = schemaCursor.getString(1)
@@ -191,7 +191,7 @@ fun DeveloperOptionsScreen(
                 // Universal Settings Sub-Page Header
                 ArcTrackrHeader(
                     title = "Developer Options",
-                    subtitle = "ArcTracker Diagnostics & Tools",
+                    subtitle = "ArcTrackr Diagnostics & Tools",
                     onBackClick = onNavigateBack,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -661,7 +661,7 @@ fun DeveloperOptionsScreen(
                             Button(
                                 onClick = {
                                     val logDump = buildString {
-                                        appendLine("=== ArcTracker Sanitized Diagnostic Report ===")
+                                        appendLine("=== ArcTrackr Sanitized Diagnostic Report ===")
                                         appendLine("Generated At: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())}")
                                         appendLine("Build: DEBUG 5107a09 | Target: Android API 34")
                                         appendLine("Room Schema Version: v${AppDatabase.DATABASE_VERSION}")
@@ -689,14 +689,14 @@ fun DeveloperOptionsScreen(
 
                                     // 1. Copy to clipboard
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    clipboard.setPrimaryClip(ClipData.newPlainText("ArcTracker Diagnostic Report", logDump))
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("ArcTrackr Diagnostic Report", logDump))
                                     Toast.makeText(context, "Sanitized log copied to clipboard", Toast.LENGTH_SHORT).show()
 
                                     // 2. Launch system share sheet so user can export anywhere
                                     try {
                                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/plain"
-                                            putExtra(Intent.EXTRA_SUBJECT, "ArcTracker Sanitized Diagnostic Log")
+                                            putExtra(Intent.EXTRA_SUBJECT, "ArcTrackr Sanitized Diagnostic Log")
                                             putExtra(Intent.EXTRA_TEXT, logDump)
                                         }
                                         context.startActivity(Intent.createChooser(shareIntent, "Export Diagnostic Report"))
@@ -961,7 +961,7 @@ fun DeveloperOptionsScreen(
     // 1. Real Dump Schema SQL Dialog
     if (showDumpSqlDialog) {
         val displaySchema = if (realSchemaSql.isNotBlank()) realSchemaSql else {
-            "-- ArcTracker Room Schema v${AppDatabase.DATABASE_VERSION}\n" +
+            "-- ArcTrackr Room Schema v${AppDatabase.DATABASE_VERSION}\n" +
             "CREATE TABLE IF NOT EXISTS `expenses` (\n" +
             "    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,\n" +
             "    `title` TEXT NOT NULL,\n" +

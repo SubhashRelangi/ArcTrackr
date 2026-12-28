@@ -149,7 +149,7 @@ fun InitialPageScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "ArcTracker",
+                        text = "ArcTrackr",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = BrandTextPrimary,
@@ -195,7 +195,7 @@ fun InitialPageScreen(
                 // Borderless Brand Logo (Dark-theme logo in light theme, completely borderless)
                 Image(
                     painter = painterResource(id = logoResource),
-                    contentDescription = "ArcTracker Brand Logo",
+                    contentDescription = "ArcTrackr Brand Logo",
                     modifier = Modifier.size(56.dp)
                 )
 

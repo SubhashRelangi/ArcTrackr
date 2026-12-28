@@ -524,7 +524,7 @@ fun FinancialAccountsScreen(
             // 6. Security & Privacy Footer
             item(key = "privacy_footer") {
                 Text(
-                    text = "ArcTracker operates offline  •  Transaction signatures remain local",
+                    text = "ArcTrackr operates offline  •  Transaction signatures remain local",
                     fontSize = 11.5.sp,
                     color = Color(0xFF94A3B8),
                     textAlign = TextAlign.Center,
@@ -1292,7 +1292,7 @@ private fun EmptyAccountsDiscoveryCard(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = "ArcTracker detects cards and bank accounts automatically from SMS & UPI alerts. Import past SMS messages or link an account manually to get started.",
+                text = "ArcTrackr detects cards and bank accounts automatically from SMS & UPI alerts. Import past SMS messages or link an account manually to get started.",
                 fontSize = 12.5.sp,
                 color = slateSub,
                 textAlign = TextAlign.Center,
