@@ -2,7 +2,7 @@ package com.subhashrelangi.arctrackr
 
 import com.subhashrelangi.arctrackr.engine.pipeline.NotificationContent
 import com.subhashrelangi.arctrackr.engine.ingestion.NotificationPermissionHelper
-import com.subhashrelangi.arctracker.service.NotificationReaderService
+import com.subhashrelangi.arctrackr.service.NotificationReaderService
 import com.subhashrelangi.arctrackr.settings.AppCatalog
 import com.subhashrelangi.arctrackr.settings.AppCategory
 import com.subhashrelangi.arctrackr.settings.InMemoryMonitoringSettingsRepository

@@ -51,7 +51,7 @@ import com.subhashrelangi.arctrackr.engine.ingestion.NotificationPermissionHelpe
 import com.subhashrelangi.arctrackr.engine.notification.DailyNotificationScheduler
 import com.subhashrelangi.arctrackr.engine.notification.NotificationDeliveryHelper
 import com.subhashrelangi.arctrackr.engine.notification.NotificationSettingsRepository
-import com.subhashrelangi.arctracker.service.NotificationReaderService
+import com.subhashrelangi.arctrackr.service.NotificationReaderService
 import com.subhashrelangi.arctrackr.settings.AppThemeMode
 import com.subhashrelangi.arctrackr.settings.MonitoringSettingsRepository
 import com.subhashrelangi.arctrackr.ui.theme.ArcColors
@@ -121,7 +121,7 @@ fun SettingsScreen(
 
     val dbSizeText = remember {
         try {
-            val dbFile = context.getDatabasePath("arctracker_database")
+            val dbFile = context.getDatabasePath("arctrackr_database")
             if (dbFile != null && dbFile.exists()) {
                 val bytes = dbFile.length()
                 if (bytes < 1024) "${bytes} B"

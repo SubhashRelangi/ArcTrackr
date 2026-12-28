@@ -1,4 +1,4 @@
-package com.subhashrelangi.arctracker.service
+package com.subhashrelangi.arctrackr.service
 import com.subhashrelangi.arctrackr.engine.ingestion.*
 import com.subhashrelangi.arctrackr.engine.persistence.*
 

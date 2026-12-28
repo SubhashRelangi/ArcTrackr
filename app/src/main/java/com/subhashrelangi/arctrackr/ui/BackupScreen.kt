@@ -125,7 +125,7 @@ fun BackupScreen(
                     val txns = database.expenseDao().getAllExpensesList().size
                     val accounts = database.knownFinancialAccountDao().getAll().size
                     val categories = database.transactionCategoryDao().getAll().size
-                    val dbFile = context.getDatabasePath("arctracker_database")
+                    val dbFile = context.getDatabasePath("arctrackr_database")
                     val sizeKb = if (dbFile.exists()) {
                         DecimalFormat("#,##0.0").format(dbFile.length() / 1024.0) + " KB"
                     } else "48.0 KB"

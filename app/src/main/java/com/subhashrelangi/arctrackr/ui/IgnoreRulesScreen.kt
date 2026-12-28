@@ -58,7 +58,7 @@ fun IgnoreRulesScreen(
     onNavigateBack: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val sharedPrefs = remember { context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE) }
+    val sharedPrefs = remember { context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE) }
     val settingsRepo = remember { MonitoringSettingsRepository.getInstance(context) }
     val isDemoMode = settingsRepo.isDemoMode()
 

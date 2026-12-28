@@ -41,7 +41,7 @@ import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.engine.pipeline.CapturedNotificationInfo
 import com.subhashrelangi.arctrackr.engine.pipeline.FinancialClassifier
 import com.subhashrelangi.arctrackr.engine.pipeline.NotificationNormalizer
-import com.subhashrelangi.arctracker.service.NotificationReaderService
+import com.subhashrelangi.arctrackr.service.NotificationReaderService
 import com.subhashrelangi.arctrackr.engine.pipeline.StructuredTransactionExtractor
 import com.subhashrelangi.arctrackr.ui.core.ArcModalBottomSheet
 import com.subhashrelangi.arctrackr.ui.core.ArcConfirmationBottomSheet
@@ -80,7 +80,7 @@ fun DeveloperOptionsScreen(
     val context = LocalContext.current
     val database = remember { AppDatabase.getDatabase(context) }
     val settingsRepo = remember { MonitoringSettingsRepository.getInstance(context) }
-    val sharedPrefs = remember { context.getSharedPreferences("ArcTrackerDevPrefs", Context.MODE_PRIVATE) }
+    val sharedPrefs = remember { context.getSharedPreferences("ArcTrackrDevPrefs", Context.MODE_PRIVATE) }
 
     // Real SQLite backend diagnostics states
     var realTableCount by remember { mutableStateOf(8) }
@@ -114,7 +114,7 @@ fun DeveloperOptionsScreen(
                 }
                 pageCursor.close()
 
-                val dbFile = context.getDatabasePath("arctracker_database")
+                val dbFile = context.getDatabasePath("arctrackr_database")
                 if (dbFile.exists() && dbFile.length() > 0) {
                     val kb = dbFile.length() / 1024.0
                     realDbSizeStr = String.format(Locale.US, "%.1f KB", kb)

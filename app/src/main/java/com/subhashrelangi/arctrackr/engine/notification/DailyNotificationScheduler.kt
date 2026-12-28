@@ -16,9 +16,9 @@ import java.util.Calendar
  */
 object DailyNotificationScheduler {
 
-    const val ACTION_DAILY_DIGEST = "com.subhashrelangi.arctracker.notification.ACTION_DAILY_DIGEST"
-    const val ACTION_CASH_REMINDER = "com.subhashrelangi.arctracker.notification.ACTION_CASH_REMINDER"
-    const val ACTION_WEEKLY_SUMMARY = "com.subhashrelangi.arctracker.notification.ACTION_WEEKLY_SUMMARY"
+    const val ACTION_DAILY_DIGEST = "com.subhashrelangi.arctrackr.notification.ACTION_DAILY_DIGEST"
+    const val ACTION_CASH_REMINDER = "com.subhashrelangi.arctrackr.notification.ACTION_CASH_REMINDER"
+    const val ACTION_WEEKLY_SUMMARY = "com.subhashrelangi.arctrackr.notification.ACTION_WEEKLY_SUMMARY"
 
     const val REQUEST_CODE_DAILY_DIGEST = 5001
     const val REQUEST_CODE_CASH_REMINDER = 5002

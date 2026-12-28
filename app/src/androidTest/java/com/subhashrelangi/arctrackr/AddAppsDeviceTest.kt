@@ -32,7 +32,7 @@ class AddAppsDeviceTest {
     @Before
     fun setUp() {
         context = InstrumentationRegistry.getInstrumentation().targetContext
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         repository = MonitoringSettingsRepository.getInstance(context)
         provider = DefaultInstalledAppsProvider(context)
@@ -40,7 +40,7 @@ class AddAppsDeviceTest {
 
     @After
     fun tearDown() {
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
     }
 
@@ -70,7 +70,7 @@ class AddAppsDeviceTest {
         assertTrue("addUserApp must return true", added)
 
         // Verify in SharedPreferences
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         val rawSet = prefs.getStringSet(MonitoringSettingsRepository.KEY_USER_ADDED_APPS, null)
         assertNotNull("User added apps set must exist in SharedPreferences", rawSet)
         assertTrue("Set must contain custom package", rawSet!!.any { it.contains(customPackage) })

@@ -72,7 +72,7 @@ class PrivacySettingsManager private constructor(context: Context) {
     }
 
     companion object {
-        private const val PREFS_NAME = "arctracker_privacy_prefs"
+        private const val PREFS_NAME = "arctrackr_privacy_prefs"
         private const val KEY_SCREEN_SECURITY = "screen_security_enabled"
         private const val KEY_ACCOUNT_MASKING = "account_masking_enabled"
         private const val KEY_APP_LOCK = "app_lock_enabled"

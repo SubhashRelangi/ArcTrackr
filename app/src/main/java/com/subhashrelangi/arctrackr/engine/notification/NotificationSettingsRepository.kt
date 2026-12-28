@@ -192,7 +192,7 @@ class NotificationSettingsRepository private constructor(context: Context) {
     }
 
     companion object {
-        private const val PREFS_NAME = "arctracker_notification_prefs"
+        private const val PREFS_NAME = "arctrackr_notification_prefs"
         private const val KEY_MASTER_ENABLED = "notifications_master_enabled"
         private const val KEY_DAILY_DIGEST_ENABLED = "daily_digest_enabled"
         private const val KEY_DAILY_DIGEST_HOUR = "daily_digest_hour"

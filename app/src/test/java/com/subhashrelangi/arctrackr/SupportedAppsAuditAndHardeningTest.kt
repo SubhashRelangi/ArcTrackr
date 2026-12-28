@@ -35,7 +35,7 @@ class SupportedAppsAuditAndHardeningTest {
     private val userBank = "com.custom.bank"
     private val userSms = "com.custom.sms"
     private val unknownApp = "com.unknown.installed"
-    private val arcTrackrPackage = "com.subhashrelangi.arctracker"
+    private val arcTrackrPackage = "com.subhashrelangi.arctrackr"
 
     @Before
     fun setUp() {

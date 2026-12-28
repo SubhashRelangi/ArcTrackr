@@ -7,7 +7,6 @@ import com.subhashrelangi.arctrackr.security.SecureLogger
 import com.subhashrelangi.arctrackr.security.SensitiveDataSanitizer
 import com.subhashrelangi.arctrackr.engine.account.*
 import com.subhashrelangi.arctrackr.service.*
-import com.subhashrelangi.arctracker.service.NotificationReaderService
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -221,8 +220,8 @@ class SecureLoggerAndBackupRulesTest {
 
         assertTrue("Must exclude database domain '.'",
             excludedDomains.any { it.first == "database" && it.second == "." })
-        assertTrue("Must exclude arctracker_database specifically",
-            excludedDomains.any { it.first == "database" && it.second == "arctracker_database" })
+        assertTrue("Must exclude arctrackr_database specifically",
+            excludedDomains.any { it.first == "database" && it.second == "arctrackr_database" })
         assertTrue("Must exclude root/databases directory",
             excludedDomains.any { it.first == "root" && it.second == "databases" })
         assertTrue("Must exclude file domain '.'",
@@ -259,8 +258,8 @@ class SecureLoggerAndBackupRulesTest {
         }
         assertTrue("Cloud backup must exclude database domain '.'",
             cloudExcludedList.any { it.first == "database" && it.second == "." })
-        assertTrue("Cloud backup must exclude arctracker_database",
-            cloudExcludedList.any { it.first == "database" && it.second == "arctracker_database" })
+        assertTrue("Cloud backup must exclude arctrackr_database",
+            cloudExcludedList.any { it.first == "database" && it.second == "arctrackr_database" })
         assertTrue("Cloud backup must exclude root/databases",
             cloudExcludedList.any { it.first == "root" && it.second == "databases" })
         assertTrue("Cloud backup must exclude file domain '.'",
@@ -281,8 +280,8 @@ class SecureLoggerAndBackupRulesTest {
         }
         assertTrue("Device transfer must exclude database domain '.'",
             deviceExcludedList.any { it.first == "database" && it.second == "." })
-        assertTrue("Device transfer must exclude arctracker_database",
-            deviceExcludedList.any { it.first == "database" && it.second == "arctracker_database" })
+        assertTrue("Device transfer must exclude arctrackr_database",
+            deviceExcludedList.any { it.first == "database" && it.second == "arctrackr_database" })
         assertTrue("Device transfer must exclude root/databases",
             deviceExcludedList.any { it.first == "root" && it.second == "databases" })
         assertTrue("Device transfer must exclude file domain '.'",

@@ -27,14 +27,14 @@ class MonitoringSettingsDeviceTest {
     @Before
     fun setUp() {
         context = InstrumentationRegistry.getInstrumentation().targetContext
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         repository = MonitoringSettingsRepository.getInstance(context)
     }
 
     @After
     fun tearDown() {
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
     }
 
@@ -48,7 +48,7 @@ class MonitoringSettingsDeviceTest {
     fun testRealDevice_toggleOff_persistsAcrossReload() {
         repository.setGlobalEnabled(false)
 
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         assertFalse(prefs.getBoolean(MonitoringSettingsRepository.KEY_GLOBAL_ENABLED, true))
         assertFalse(prefs.getBoolean(MonitoringSettingsRepository.LEGACY_KEY_AUTO_TRACKING, true))
 
@@ -63,7 +63,7 @@ class MonitoringSettingsDeviceTest {
         assertFalse(repository.getSettings().globalEnabled)
 
         repository.setGlobalEnabled(true)
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         assertTrue(prefs.getBoolean(MonitoringSettingsRepository.KEY_GLOBAL_ENABLED, false))
         assertTrue(prefs.getBoolean(MonitoringSettingsRepository.LEGACY_KEY_AUTO_TRACKING, false))
 

@@ -10,7 +10,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.subhashrelangi.arctracker"
+        applicationId = "com.subhashrelangi.arctrackr"
         minSdk = 24
         targetSdk = 35
         versionCode = 11
@@ -35,13 +35,9 @@ android {
     signingConfigs {
         create("release") {
             val envPath = System.getenv("ARCTRACKR_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
-                ?: System.getenv("ARCTRACKER_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
             val envStorePass = System.getenv("ARCTRACKR_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
-                ?: System.getenv("ARCTRACKER_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
             val envKeyAlias = System.getenv("ARCTRACKR_KEY_ALIAS")?.takeIf { it.isNotBlank() }
-                ?: System.getenv("ARCTRACKER_KEY_ALIAS")?.takeIf { it.isNotBlank() }
             val envKeyPass = System.getenv("ARCTRACKR_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
-                ?: System.getenv("ARCTRACKER_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
 
             if (envPath != null && envStorePass != null && envKeyAlias != null && envKeyPass != null) {
                 val keystoreFile = file(envPath)

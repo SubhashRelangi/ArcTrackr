@@ -7,7 +7,6 @@ import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.data.ExpenseDao
 import com.subhashrelangi.arctrackr.engine.account.*
 import com.subhashrelangi.arctrackr.service.*
-import com.subhashrelangi.arctracker.service.NotificationReaderService
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking

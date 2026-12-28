@@ -54,7 +54,7 @@ data class RegexRule(
 }
 
 object RegexPatternsManager {
-    private const val PREFS_NAME = "ArcTrackerRegexPrefs"
+    private const val PREFS_NAME = "ArcTrackrRegexPrefs"
     private const val RULES_KEY = "regex_rules"
     private const val RULES_INITIALIZED_KEY = "regex_rules_initialized_v3"
 

@@ -84,7 +84,7 @@ class SecurityPrivacyTest {
         assertFalse("Table names should not leak", sanitizedMsg.contains("expenses.id"))
         assertTrue("User-friendly message returned", sanitizedMsg.contains("Database operation failed"))
 
-        val pathError = Exception("FileNotFoundException: /data/user/0/com.subhashrelangi.arctracker/databases/arctracker.db")
+        val pathError = Exception("FileNotFoundException: /data/user/0/com.subhashrelangi.arctrackr/databases/arctrackr.db")
         val sanitizedPath = SensitiveDataSanitizer.sanitizeErrorMessage(pathError)
         assertFalse("Internal filesystem paths should not leak", sanitizedPath.contains("/data/user/0"))
     }

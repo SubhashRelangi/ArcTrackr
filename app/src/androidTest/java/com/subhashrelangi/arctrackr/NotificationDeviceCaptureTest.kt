@@ -9,7 +9,7 @@ import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.subhashrelangi.arctrackr.engine.ingestion.NotificationPermissionHelper
-import com.subhashrelangi.arctracker.service.NotificationReaderService
+import com.subhashrelangi.arctrackr.service.NotificationReaderService
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before

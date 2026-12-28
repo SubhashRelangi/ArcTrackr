@@ -56,7 +56,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.graphics.drawable.toBitmap
 import com.subhashrelangi.arctrackr.security.SecureLogger
-import com.subhashrelangi.arctracker.service.NotificationReaderService
+import com.subhashrelangi.arctrackr.service.NotificationReaderService
 import com.subhashrelangi.arctrackr.settings.*
 import com.subhashrelangi.arctrackr.ui.core.ArcTrackrHeader
 import kotlinx.coroutines.Dispatchers

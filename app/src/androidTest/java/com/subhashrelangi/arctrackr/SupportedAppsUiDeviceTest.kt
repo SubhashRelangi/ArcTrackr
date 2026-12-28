@@ -33,14 +33,14 @@ class SupportedAppsUiDeviceTest {
     @Before
     fun setUp() {
         context = InstrumentationRegistry.getInstrumentation().targetContext
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         repository = MonitoringSettingsRepository.getInstance(context)
     }
 
     @After
     fun tearDown() {
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
     }
 
@@ -85,7 +85,7 @@ class SupportedAppsUiDeviceTest {
         val testPackage = "com.google.android.apps.nbu.paisa.user"
         repository.setAppEnabled(testPackage, true)
 
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         val savedSet = prefs.getStringSet(MonitoringSettingsRepository.KEY_ENABLED_PACKAGES, null)
         assertNotNull(savedSet)
         assertTrue(savedSet!!.contains(testPackage))

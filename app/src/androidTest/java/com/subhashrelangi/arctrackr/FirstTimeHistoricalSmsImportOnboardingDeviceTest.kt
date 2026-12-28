@@ -31,7 +31,7 @@ class FirstTimeHistoricalSmsImportOnboardingDeviceTest {
     @Before
     fun setUp() {
         context = InstrumentationRegistry.getInstrumentation().targetContext
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         repository = MonitoringSettingsRepository.getInstance(context)
         database = AppDatabase.getDatabase(context)
@@ -44,7 +44,7 @@ class FirstTimeHistoricalSmsImportOnboardingDeviceTest {
 
     @After
     fun tearDown() {
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         runBlocking {
             database.expenseDao().clearAll()

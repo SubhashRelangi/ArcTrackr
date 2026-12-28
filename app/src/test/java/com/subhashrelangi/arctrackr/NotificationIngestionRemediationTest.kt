@@ -7,7 +7,6 @@ import android.os.Bundle
 import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.engine.account.*
 import com.subhashrelangi.arctrackr.service.*
-import com.subhashrelangi.arctracker.service.NotificationReaderService
 import com.subhashrelangi.arctrackr.settings.InMemoryMonitoringSettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async

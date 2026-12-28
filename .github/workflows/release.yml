@@ -35,10 +35,10 @@ jobs:
       - name: Prepare Signing Keystore
         id: keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.ARCTRACKR_KEYSTORE_BASE64 || secrets.ARCTRACKER_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ARCTRACKR_KEYSTORE_PASSWORD || secrets.ARCTRACKER_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ARCTRACKR_KEY_ALIAS || secrets.ARCTRACKER_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ARCTRACKR_KEY_PASSWORD || secrets.ARCTRACKER_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.ARCTRACKR_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ARCTRACKR_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ARCTRACKR_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ARCTRACKR_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "Reconstructing release keystore from GitHub secrets..."

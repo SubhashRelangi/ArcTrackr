@@ -10,7 +10,6 @@ import com.subhashrelangi.arctrackr.data.AppDatabase
 import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.engine.account.*
 import com.subhashrelangi.arctrackr.service.*
-import com.subhashrelangi.arctracker.service.NotificationReaderService
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*

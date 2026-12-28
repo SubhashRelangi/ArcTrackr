@@ -5,7 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.subhashrelangi.arctrackr.engine.pipeline.NotificationContent
 import com.subhashrelangi.arctrackr.engine.ingestion.NotificationPermissionHelper
-import com.subhashrelangi.arctracker.service.NotificationReaderService
+import com.subhashrelangi.arctrackr.service.NotificationReaderService
 import com.subhashrelangi.arctrackr.settings.AppCatalog
 import com.subhashrelangi.arctrackr.settings.MonitoringSettingsRepository
 import org.junit.After
@@ -36,7 +36,7 @@ class TrackingControlsDeviceTest {
         NotificationReaderService.lastCapturedNotification = null
         NotificationReaderService.notificationListener = null
 
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
 
         repository = MonitoringSettingsRepository.getInstance(context)
@@ -52,7 +52,7 @@ class TrackingControlsDeviceTest {
         NotificationReaderService.lastCapturedNotification = null
         NotificationReaderService.notificationListener = null
 
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
     }
 
@@ -74,7 +74,7 @@ class TrackingControlsDeviceTest {
         // Turn Master OFF
         repository.setGlobalEnabled(false)
 
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         assertFalse(prefs.getBoolean(MonitoringSettingsRepository.KEY_GLOBAL_ENABLED, true))
         assertFalse(prefs.getBoolean(MonitoringSettingsRepository.LEGACY_KEY_AUTO_TRACKING, true))
         assertTrue(prefs.getBoolean(MonitoringSettingsRepository.KEY_SMS_TRACKING_ENABLED, true))

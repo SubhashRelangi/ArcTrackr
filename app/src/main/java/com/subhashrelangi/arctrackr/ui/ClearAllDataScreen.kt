@@ -76,7 +76,7 @@ fun ClearAllDataScreen(
                 val rules = db.userCategoryRuleDao().getAll().size
                 val aliases = db.merchantAliasDao().getAll().size
                 val budgets = db.budgetDao().getCount()
-                val dbFile = context.getDatabasePath("arctracker_database")
+                val dbFile = context.getDatabasePath("arctrackr_database")
                 val size = if (dbFile.exists()) (dbFile.length().toDouble() / (1024 * 1024)) else 0.0
 
                 withContext(Dispatchers.Main) {

@@ -3,7 +3,7 @@ package com.subhashrelangi.arctrackr
 import android.app.Notification
 import com.subhashrelangi.arctrackr.engine.pipeline.CapturedNotificationInfo
 import com.subhashrelangi.arctrackr.engine.ingestion.NotificationPermissionHelper
-import com.subhashrelangi.arctracker.service.NotificationReaderService
+import com.subhashrelangi.arctrackr.service.NotificationReaderService
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before

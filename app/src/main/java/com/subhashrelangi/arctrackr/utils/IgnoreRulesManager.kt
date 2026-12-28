@@ -35,7 +35,7 @@ data class IgnoreRule(
 }
 
 object IgnoreRulesManager {
-    private const val PREFS_NAME = "ArcTrackerPrefs"
+    private const val PREFS_NAME = "ArcTrackrPrefs"
     private const val RULES_KEY = "ignore_rules"
 
     private val defaultRules = listOf(

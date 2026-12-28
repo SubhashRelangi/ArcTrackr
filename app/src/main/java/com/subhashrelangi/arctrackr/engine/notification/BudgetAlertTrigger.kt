@@ -27,7 +27,7 @@ import java.util.Locale
  */
 object BudgetAlertTrigger {
 
-    const val PREFS_ALERTS_NAME = "arctracker_notification_alerts"
+    const val PREFS_ALERTS_NAME = "arctrackr_notification_alerts"
     const val KEY_LAST_DAILY_LIMIT_ALERT_DATE = "last_daily_limit_alert_date"
 
     /**

@@ -238,7 +238,7 @@ interface MonitoringSettingsRepository {
     val themeModeFlow: StateFlow<AppThemeMode> get() = MutableStateFlow(AppThemeMode.SYSTEM)
 
     companion object {
-        const val PREFS_NAME = "ArcTrackerPrefs"
+        const val PREFS_NAME = "ArcTrackrPrefs"
         const val KEY_GLOBAL_ENABLED = "monitoring_global_enabled"
         const val KEY_ENABLED_PACKAGES = "monitored_packages"
         const val KEY_USER_ADDED_APPS = "user_added_apps"

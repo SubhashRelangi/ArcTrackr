@@ -11,7 +11,7 @@ import com.subhashrelangi.arctrackr.data.AppDatabase
 import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.engine.pipeline.NotificationContent
 import com.subhashrelangi.arctrackr.engine.ingestion.NotificationPermissionHelper
-import com.subhashrelangi.arctracker.service.NotificationReaderService
+import com.subhashrelangi.arctrackr.service.NotificationReaderService
 import com.subhashrelangi.arctrackr.settings.MonitoringSettingsRepository
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -48,7 +48,7 @@ class NotificationPrivacyGateDeviceTest {
         NotificationReaderService.lastCapturedNotification = null
         NotificationReaderService.notificationListener = null
 
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         repository = MonitoringSettingsRepository.getInstance(context)
         NotificationReaderService.settingsRepositoryOverride = repository
@@ -63,7 +63,7 @@ class NotificationPrivacyGateDeviceTest {
         NotificationReaderService.lastCapturedNotification = null
         NotificationReaderService.notificationListener = null
 
-        val prefs = context.getSharedPreferences("ArcTrackerPrefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences("ArcTrackrPrefs", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
     }
 

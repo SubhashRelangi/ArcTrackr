@@ -12,7 +12,6 @@ import com.subhashrelangi.arctrackr.data.KnownFinancialAccount
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository
 import com.subhashrelangi.arctrackr.engine.account.*
 import com.subhashrelangi.arctrackr.service.*
-import com.subhashrelangi.arctracker.service.NotificationReaderService
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
