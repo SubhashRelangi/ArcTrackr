@@ -2,6 +2,8 @@ package com.subhashrelangi.arctrackr.engine.ingestion
 import com.subhashrelangi.arctrackr.engine.persistence.*
 import com.subhashrelangi.arctrackr.engine.pipeline.*
 
+import java.math.BigDecimal
+import com.subhashrelangi.arctrackr.data.decimalAmount
 import android.content.Context
 import com.subhashrelangi.arctrackr.data.AppDatabase
 import com.subhashrelangi.arctrackr.data.ExpenseDao
@@ -170,8 +172,8 @@ class HistoricalSmsImportManager(
         var correlationsCount = 0
         var pendingReviewCount = 0
         var rejectedCount = 0
-        var totalDebitAmount = 0.0
-        var totalCreditAmount = 0.0
+        var totalDebitAmount = BigDecimal.ZERO
+        var totalCreditAmount = BigDecimal.ZERO
 
         val scannedItems = mutableListOf<ScannedTransactionItem>()
         val claimedRecordIds = mutableSetOf<String>()
@@ -238,14 +240,10 @@ class HistoricalSmsImportManager(
                 }
 
                 // Non-destructive targeted candidate lookup from database
-                val targetedExpenses = kotlinx.coroutines.runBlocking {
-                    persistenceManager.findTargetedCandidates(validated, dao)
+                val existingRecordsFromDb = kotlinx.coroutines.runBlocking {
+                    val targeted = persistenceManager.findTargetedCandidates(validated, dao)
+                    persistenceManager.recordsForMatching(targeted, dao, claimedRecordIds)
                 }
-                val existingRecordsFromDb = targetedExpenses
-                    .filter { exp ->
-                        !claimedRecordIds.contains(exp.id.toString()) && !claimedRecordIds.contains(exp.notificationKey)
-                    }
-                    .map { TransactionRecord.fromExpense(it) }
 
                 // Combine DB records with prior in-scan candidates to prevent intra-scan duplicates
                 val candidatePool = existingRecordsFromDb + inScanSeenRecords
@@ -273,8 +271,8 @@ class HistoricalSmsImportManager(
                 // can enrich the ledger without adding a second amount.
                 if (dedupResult.isNew) {
                     when (candidate.direction) {
-                        TransactionDirection.CREDIT -> totalCreditAmount += amount
-                        TransactionDirection.DEBIT -> totalDebitAmount += amount
+                        TransactionDirection.CREDIT -> totalCreditAmount += BigDecimal.valueOf(amount)
+                        TransactionDirection.DEBIT -> totalDebitAmount += BigDecimal.valueOf(amount)
                         TransactionDirection.UNKNOWN -> Unit
                     }
                 }
@@ -340,8 +338,8 @@ class HistoricalSmsImportManager(
                         correlationsCount = correlationsCount,
                         pendingReviewCount = pendingReviewCount,
                         rejectedCount = rejectedCount,
-                        totalDebitAmount = totalDebitAmount,
-                        totalCreditAmount = totalCreditAmount,
+                        totalDebitAmount = totalDebitAmount.toDouble(),
+                        totalCreditAmount = totalCreditAmount.toDouble(),
                         scannedItems = scannedItems,
                         accountGroups = accountGroups
                     )
@@ -396,8 +394,8 @@ class HistoricalSmsImportManager(
         var reviewPendingCount = 0
         var rejectedCount = 0
         var errorCount = 0
-        var totalAmountImported = 0.0
-        var totalIncomeImported = 0.0
+        var totalAmountImported = BigDecimal.ZERO
+        var totalIncomeImported = BigDecimal.ZERO
 
         val persistenceResults = mutableListOf<ExpensePersistenceResult>()
         val claimedRecordIds = mutableSetOf<String>()
@@ -477,7 +475,7 @@ class HistoricalSmsImportManager(
             when (result) {
                 is ExpensePersistenceResult.Inserted -> {
                     insertedCount++
-                    val amt = result.expense.amount
+                    val amt = result.expense.decimalAmount()
                     if (result.expense.type.equals("Credit", ignoreCase = true)) {
                         totalIncomeImported += amt
                     } else {
@@ -511,7 +509,7 @@ class HistoricalSmsImportManager(
 
                 is ExpensePersistenceResult.ReviewPending -> {
                     reviewPendingCount++
-                    val amt = result.expense.amount
+                    val amt = result.expense.decimalAmount()
                     if (result.expense.type.equals("Credit", ignoreCase = true)) {
                         totalIncomeImported += amt
                     } else {
@@ -560,8 +558,8 @@ class HistoricalSmsImportManager(
             reviewPendingCount = reviewPendingCount,
             rejectedCount = rejectedCount,
             errorCount = errorCount,
-            totalAmountImported = totalAmountImported,
-            totalIncomeImported = totalIncomeImported,
+            totalAmountImported = totalAmountImported.toDouble(),
+            totalIncomeImported = totalIncomeImported.toDouble(),
             persistenceResults = persistenceResults,
             selectedGroupIds = selectedGroupIds
         )

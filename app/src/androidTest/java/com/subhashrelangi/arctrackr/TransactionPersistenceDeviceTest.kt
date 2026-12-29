@@ -69,10 +69,30 @@ class TransactionPersistenceDeviceTest {
 
         val persisted = dao.getAllExpensesList().first()
         assertEquals(850.0, persisted.amount, 0.001)
+        assertEquals(85000L, persisted.amountMinor)
+        assertEquals(captured.notificationKey, dao.evidenceFor(listOf(persisted.id)).single().sourceKey)
         assertEquals("Zomato", persisted.merchant)
         assertEquals("Debit", persisted.type)
         assertEquals("Food & Dining", persisted.tag)
         assertFalse("Real valid transaction must not be marked as pending", persisted.isPending)
+    }
+
+    @Test
+    fun evidenceFailureRollsBackLedgerInsert() = runBlocking {
+        val dao = testDb.expenseDao()
+        testDb.openHelper.writableDatabase.execSQL("""
+            CREATE TRIGGER fail_evidence BEFORE INSERT ON transaction_evidence
+            BEGIN SELECT RAISE(ABORT, 'simulated evidence failure'); END
+        """.trimIndent())
+        val event = CapturedNotificationInfo(
+            packageName = "com.google.android.apps.nbu.paisa.user",
+            notificationKey = "rollback-test",
+            postTime = System.currentTimeMillis(),
+            text = "Paid ₹850 to Zomato"
+        )
+        val result = TransactionPersistenceManager.processCapturedNotification(event, dao)
+        assertTrue(result is ExpensePersistenceResult.Error)
+        assertEquals(0, dao.getCount())
     }
 
     // 29. Device test: notification update -> same Room record updated

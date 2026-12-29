@@ -23,8 +23,8 @@ import org.junit.runner.RunWith
  * 1. Migration 8 -> 9: Creates `deleted_transaction_tombstones` table and `sourceType` index
  *    while preserving existing version 8 data.
  * 2. Room Runtime Schema Validation: Opening a migrated v8 database with Room
- *    validates the v9 schema hash without throwing `IllegalStateException`.
- * 3. Full Sequential Migration Chain (v1 -> v9): Verifies that applying all registered
+ *    validates the v10 schema hash without throwing `IllegalStateException`.
+ * 3. Full Sequential Migration Chain (v1 -> v10): Verifies that applying all registered
  *    migrations in sequence successfully migrates early schemas and preserves transaction records.
  * 4. Tombstone DAO contract and SQLite constraints on physical device.
  */
@@ -232,7 +232,7 @@ class RoomMigrationVerificationDeviceTest {
     // =========================================================================
 
     @Test
-    fun testMigration_8_to_9_withRoomDatabaseBuilder_passesSchemaValidation() = runBlocking {
+    fun testMigration_8_to_10_withRoomDatabaseBuilder_passesSchemaValidation() = runBlocking {
         val dbName = registerDbForCleanup("test_v8_to_v9_room_validation.db")
 
         // 1. Create a real v8 database containing ALL tables and indices as expected by Room v8
@@ -417,14 +417,14 @@ class RoomMigrationVerificationDeviceTest {
         initialDb.close()
         helper.close()
 
-        // 2. Open via Room DatabaseBuilder adding MIGRATION_8_9
+        // 2. Open via Room DatabaseBuilder with the complete upgrade path
         // This triggers Room's migration execution AND onValidateSchema verification!
         val roomDb = Room.databaseBuilder(
             context,
             AppDatabase::class.java,
             dbName
         )
-        .addMigrations(AppDatabase.MIGRATION_8_9)
+        .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
         .build()
 
         // 3. Verify Room operations succeed without schema mismatch
@@ -435,6 +435,8 @@ class RoomMigrationVerificationDeviceTest {
         assertEquals(1, expenses.size)
         assertEquals(100, expenses[0].id)
         assertEquals(199.99, expenses[0].amount, 0.001)
+        assertEquals(19999L, expenses[0].amountMinor)
+        assertTrue(expenseDao.evidenceFor(listOf(100)).isEmpty())
         assertEquals("Test Store", expenses[0].merchant)
 
         // Tombstone DAO methods must succeed
@@ -459,11 +461,11 @@ class RoomMigrationVerificationDeviceTest {
     }
 
     // =========================================================================
-    // 3. FULL SEQUENTIAL MIGRATION CHAIN (v1 -> v9) VERIFICATION
+    // 3. FULL SEQUENTIAL MIGRATION CHAIN (v1 -> v10) VERIFICATION
     // =========================================================================
 
     @Test
-    fun testSequentialMigrationChain_1_to_9_preservesData() {
+    fun testSequentialMigrationChain_1_to_10_preservesData() {
         val dbName = registerDbForCleanup("test_migration_chain_1_to_9.db")
 
         // 1. Create a real v1 SQLite database with initial schema
@@ -522,7 +524,7 @@ class RoomMigrationVerificationDeviceTest {
         assertEquals("Food", cursor.getString(cursor.getColumnIndexOrThrow("tag")))
         cursor.close()
 
-        // 2. Sequentially run all migrations 1 -> 9
+        // 2. Sequentially run all migrations 1 -> 10
         AppDatabase.MIGRATION_1_2.migrate(db)
         AppDatabase.MIGRATION_2_3.migrate(db)
         AppDatabase.MIGRATION_3_4.migrate(db)
@@ -531,21 +533,23 @@ class RoomMigrationVerificationDeviceTest {
         AppDatabase.MIGRATION_6_7.migrate(db)
         AppDatabase.MIGRATION_7_8.migrate(db)
         AppDatabase.MIGRATION_8_9.migrate(db)
+        AppDatabase.MIGRATION_9_10.migrate(db)
 
         // 3. Verify original transaction survived and was properly transformed:
         // - amount, merchant, note intact
         // - tag 'Food' migrated to categoryId 'food_dining' by MIGRATION_4_5
         // - categorySource backfilled to 'USER_ASSIGNED' by MIGRATION_5_6
-        cursor = db.query("SELECT amount, merchant, categoryId, categorySource, note FROM expenses WHERE id = 1")
+        cursor = db.query("SELECT amount, amountMinor, merchant, categoryId, categorySource, note FROM expenses WHERE id = 1")
         assertTrue("Transaction must survive entire migration chain", cursor.moveToFirst())
         assertEquals(1250.0, cursor.getDouble(cursor.getColumnIndexOrThrow("amount")), 0.01)
         assertEquals("Swiggy", cursor.getString(cursor.getColumnIndexOrThrow("merchant")))
         assertEquals("food_dining", cursor.getString(cursor.getColumnIndexOrThrow("categoryId")))
         assertEquals("USER_ASSIGNED", cursor.getString(cursor.getColumnIndexOrThrow("categorySource")))
+        assertEquals(125000L, cursor.getLong(cursor.getColumnIndexOrThrow("amountMinor")))
         assertEquals("Dinner with family", cursor.getString(cursor.getColumnIndexOrThrow("note")))
         cursor.close()
 
-        // 4. Verify all 8 tables now exist and are queryable
+        // 4. Verify all 9 tables now exist and are queryable
         val expectedTables = listOf(
             "expenses",
             "known_financial_accounts",
@@ -554,7 +558,8 @@ class RoomMigrationVerificationDeviceTest {
             "merchant_aliases",
             "budgets",
             "budget_alert_states",
-            "deleted_transaction_tombstones"
+            "deleted_transaction_tombstones",
+            "transaction_evidence"
         )
         for (table in expectedTables) {
             val tableCheck = db.query("SELECT COUNT(*) FROM `$table`")

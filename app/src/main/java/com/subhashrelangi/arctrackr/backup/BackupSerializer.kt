@@ -127,6 +127,7 @@ object BackupSerializer {
         }
         for (tx in payload.transactions.sortedBy { it.id }) {
             sb.append("tx:${tx.id}:${tx.amount}:${tx.dateMillis}:${tx.merchant}|")
+            tx.evidence?.let { sb.append(gson.toJson(it)).append('|') }
         }
         for (rule in payload.rules.sortedBy { it.id }) {
             sb.append("rule:${rule.id}:${rule.pattern}:${rule.categoryId}|")

@@ -87,6 +87,13 @@ object BackupValidator {
         // 4. Validate Transactions
         val seenTxIds = mutableSetOf<Int>()
         for ((index, tx) in payload.transactions.withIndex()) {
+            for (event in tx.evidence.orEmpty()) {
+                if (event.expenseId != tx.id || event.sourceType !in setOf("SMS_HISTORY", "NOTIFICATION") ||
+                    (event.sourceType == "SMS_HISTORY" && !event.sourceKey.startsWith("sms_")) ||
+                    (event.cardSuffix != null && !event.cardSuffix.matches(Regex("[0-9]{1,4}")))) {
+                    errors.add("Invalid transaction evidence for transaction ${tx.id}")
+                }
+            }
             if (!seenTxIds.add(tx.id)) {
                 // Duplicate IDs inside the file itself
                 errors.add("Duplicate transaction id in backup: ${tx.id} at index $index")

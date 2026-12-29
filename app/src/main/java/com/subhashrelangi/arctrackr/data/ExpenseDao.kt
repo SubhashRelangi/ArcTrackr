@@ -24,6 +24,39 @@ interface ExpenseDao {
     @Update
     suspend fun update(expense: Expense): Int
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveEvidence(evidence: TransactionEvidence)
+
+    @Query("SELECT * FROM transaction_evidence WHERE expenseId IN (:ids) ORDER BY receivedAt DESC, sourceKey")
+    suspend fun evidenceFor(ids: List<Int>): List<TransactionEvidence>
+
+    suspend fun evidenceByExpense(ids: List<Int>): Map<Int, List<TransactionEvidence>> =
+        ids.chunked(900).flatMap { evidenceFor(it) }.groupBy { it.expenseId }
+
+    @Transaction
+    suspend fun insertCaptured(
+        expense: Expense, evidence: TransactionEvidence, counterpartId: String? = null
+    ): Expense {
+        val saved = if (counterpartId != null && expense.relationshipType != null) {
+            insertSelfTransferPair(expense, counterpartId, requireNotNull(expense.relationshipType),
+                expense.relationshipId ?: "SELF_TRANSFER")
+        } else {
+            expense.copy(id = insert(expense).toInt())
+        }
+        saveEvidence(evidence.copy(expenseId = saved.id))
+        return saved
+    }
+
+    @Transaction
+    suspend fun updateCaptured(expense: Expense, evidence: TransactionEvidence) {
+        check(update(expense) == 1) { "Missing transaction during evidence update" }
+        val previous = evidenceFor(listOf(expense.id)).find {
+            it.sourceKey == evidence.sourceKey && it.sourceType == evidence.sourceType
+        }
+        val event = evidence.copy(expenseId = expense.id)
+        saveEvidence(if (previous == null) event else event.retainingDetailsFrom(previous))
+    }
+
     @Delete
     suspend fun delete(expense: Expense): Int
 
@@ -81,7 +114,7 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE dateMillis BETWEEN :startMillis AND :endMillis ORDER BY dateMillis DESC")
     fun getExpensesBetweenFlow(startMillis: Long, endMillis: Long): Flow<List<Expense>>
 
-    @Query("SELECT COALESCE(SUM(amount), 0.0) FROM expenses WHERE dateMillis BETWEEN :startMillis AND :endMillis AND type = :type AND isPending = 0 AND (relationshipType IS NULL OR relationshipType != 'SELF_TRANSFER')")
+    @Query("SELECT COALESCE(SUM(amountMinor), 0) / 100.0 + COALESCE(SUM(CASE WHEN amountMinor IS NULL THEN amount END), 0.0) FROM expenses WHERE dateMillis BETWEEN :startMillis AND :endMillis AND type = :type AND isPending = 0 AND (relationshipType IS NULL OR relationshipType != 'SELF_TRANSFER')")
     suspend fun getTotalAmountBetween(startMillis: Long, endMillis: Long, type: String): Double
 
     @Query("SELECT * FROM expenses WHERE relationshipId = :relationshipId")
@@ -177,6 +210,13 @@ interface ExpenseDao {
                         deletedAtMillis = System.currentTimeMillis()
                     )
                 )
+            }
+        }
+
+        for (event in evidenceFor(listOf(expenseId))) {
+            if (event.sourceType == "SMS_HISTORY" && event.sourceKey.isNotBlank() &&
+                event.sourceKey != existing.notificationKey) {
+                insertTombstone(DeletedTransactionTombstone(event.sourceKey, "SMS_HISTORY", System.currentTimeMillis()))
             }
         }
 

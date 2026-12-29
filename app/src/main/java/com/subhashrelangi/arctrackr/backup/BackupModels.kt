@@ -89,7 +89,9 @@ data class ExpenseBackupDto(
     @SerializedName("categoryId")
     val categoryId: String? = null,
     @SerializedName("categorySource")
-    val categorySource: String = "NONE"
+    val categorySource: String = "NONE",
+    @SerializedName("evidence")
+    val evidence: List<TransactionEvidence>? = null
 ) {
     fun toExpense(): Expense {
         return Expense(

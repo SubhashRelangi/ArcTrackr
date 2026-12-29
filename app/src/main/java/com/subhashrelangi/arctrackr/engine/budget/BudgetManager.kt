@@ -201,9 +201,9 @@ class BudgetManager(
         val settledExpenses = eligibleExpenses.filter { !it.isPending }
         val pendingExpenses = eligibleExpenses.filter { it.isPending }
 
-        val spent = settledExpenses.sumOf { it.amount }
-        val pendingSpent = pendingExpenses.sumOf { it.amount }
-        val remaining = maxOf(0.0, budget.amountLimit - spent)
+        val spent = settledExpenses.totalAmount()
+        val pendingSpent = pendingExpenses.totalAmount()
+        val remaining = maxOf(0.0, budget.amountLimit.minusMoney(spent))
 
         val percentageUsed = if (budget.amountLimit > 0.0) {
             (spent / budget.amountLimit) * 100.0

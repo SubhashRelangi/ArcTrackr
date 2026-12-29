@@ -3,6 +3,8 @@ package com.subhashrelangi.arctrackr
 import com.subhashrelangi.arctrackr.data.DeletedTransactionTombstone
 import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.data.ExpenseDao
+import com.subhashrelangi.arctrackr.data.TransactionEvidence
+import com.subhashrelangi.arctrackr.data.totalAmount
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,6 +17,20 @@ import java.util.concurrent.atomic.AtomicInteger
 open class FakeExpenseDao : ExpenseDao {
 
     private val lock = Any()
+    private val evidence = mutableListOf<TransactionEvidence>()
+
+    override suspend fun saveEvidence(evidence: TransactionEvidence) {
+        synchronized(lock) {
+            this.evidence.removeAll { it.expenseId == evidence.expenseId &&
+                it.sourceType == evidence.sourceType && it.sourceKey == evidence.sourceKey }
+            this.evidence.add(evidence)
+        }
+    }
+
+    override suspend fun evidenceFor(ids: List<Int>) = synchronized(lock) {
+        evidence.filter { it.expenseId in ids }.sortedByDescending { it.receivedAt }
+    }
+
     private val idCounter = AtomicInteger(1)
     private val expenses = mutableListOf<Expense>()
     private val expensesFlow = MutableStateFlow<List<Expense>>(emptyList())
@@ -96,6 +112,7 @@ open class FakeExpenseDao : ExpenseDao {
             throw RuntimeException("Simulated SQLite delete failure")
         }
         val removed = expenses.removeIf { it.id == expense.id }
+        if (removed) evidence.removeAll { it.expenseId == expense.id }
         if (removed) notifyFlow()
         if (removed) 1 else 0
     }
@@ -214,7 +231,7 @@ open class FakeExpenseDao : ExpenseDao {
                 it.type.equals(type, ignoreCase = true) &&
                 !it.isPending &&
                 (it.relationshipType == null || it.relationshipType != com.subhashrelangi.arctrackr.data.TransactionRelationshipType.SELF_TRANSFER)
-        }.sumOf { it.amount }
+        }.totalAmount()
     }
 
     override suspend fun getExpensesByRelationshipId(relationshipId: String): List<Expense> = synchronized(lock) {
@@ -415,6 +432,7 @@ open class FakeExpenseDao : ExpenseDao {
 
     override suspend fun clearAll(): Int = synchronized(lock) {
         val count = expenses.size
+        evidence.clear()
         expenses.clear()
         notifyFlow()
         count

@@ -120,9 +120,12 @@ class BackupManager(
             val categories = categoryDao.getAll().map { CategoryBackupDto.fromCategory(it) }
             val knownCategoryIds = categories.map { it.id }.toSet()
             val accounts = accountDao.getAll().map { AccountBackupDto.fromAccount(it) }
-            val expenses = expenseDao.getAllExpensesList().map { expense ->
+            val rows = expenseDao.getAllExpensesList()
+            val observations = expenseDao.evidenceByExpense(rows.map { it.id })
+            val expenses = rows.map { expense ->
                 val (normCatId, normTag) = resolveCategoryRef(expense.categoryId, expense.tag, knownCategoryIds)
                 ExpenseBackupDto.fromExpense(expense.copy(categoryId = normCatId, tag = normTag))
+                    .copy(evidence = observations[expense.id])
             }
             val rules = ruleDao.getAll().map { rule ->
                 val (normCatId, _) = resolveCategoryRef(rule.categoryId, null, knownCategoryIds)
@@ -429,7 +432,10 @@ class BackupManager(
                         )
                     }
                     if (expensesToInsert.isNotEmpty()) {
-                        expenseDao.insertAll(expensesToInsert)
+                        val ids = expenseDao.insertAll(expensesToInsert)
+                        payload.transactions.forEachIndexed { index, tx ->
+                            tx.evidence.orEmpty().forEach { expenseDao.saveEvidence(it.copy(expenseId = ids[index].toInt())) }
+                        }
                         importedTxCount = expensesToInsert.size
                     }
 
@@ -603,6 +609,15 @@ class BackupManager(
                                 relationshipId = existing.relationshipId ?: txDto.relationshipId
                             )
                             expenseDao.update(mergedExpense)
+                            if (!txDto.evidence.isNullOrEmpty() && existing.notificationKey.isNotBlank() &&
+                                existing.notificationKey == txDto.notificationKey) {
+                                val known = expenseDao.evidenceFor(listOf(existing.id))
+                                for (event in txDto.evidence) {
+                                    if (known.none { it.sourceType == event.sourceType && it.sourceKey == event.sourceKey }) {
+                                        expenseDao.saveEvidence(event.copy(expenseId = existing.id))
+                                    }
+                                }
+                            }
                         } else {
                             // New transaction: preserve full metadata & exact account link; allocate fresh id if local id collides
                             val baseExpense = txDto.toExpense().copy(
@@ -616,6 +631,9 @@ class BackupManager(
                                 expenseDao.insert(baseExpense).toInt()
                             }
                             val insertedExpense = baseExpense.copy(id = if (newId > 0) newId else baseExpense.id)
+                            txDto.evidence.orEmpty().forEach {
+                                expenseDao.saveEvidence(it.copy(expenseId = insertedExpense.id))
+                            }
                             usedIds.add(insertedExpense.id)
                             if (insertedExpense.notificationKey.isNotBlank()) {
                                 existingByKey[insertedExpense.notificationKey] = insertedExpense

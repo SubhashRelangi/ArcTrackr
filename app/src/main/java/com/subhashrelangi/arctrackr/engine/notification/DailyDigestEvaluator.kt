@@ -1,5 +1,6 @@
 package com.subhashrelangi.arctrackr.engine.notification
 
+import com.subhashrelangi.arctrackr.data.totalAmount
 import com.subhashrelangi.arctrackr.data.BuiltInCategories
 import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.data.TransactionCategory
@@ -91,7 +92,7 @@ object DailyDigestEvaluator {
                 exp.relationshipType != TransactionRelationshipType.SELF_TRANSFER
         }
 
-        val totalSpent = todayDebits.sumOf { it.amount }
+        val totalSpent = todayDebits.totalAmount()
         val isZeroSpend = todayDebits.isEmpty() || totalSpent == 0.0
 
         val categoryGroups = todayDebits.groupBy { exp ->
@@ -102,7 +103,7 @@ object DailyDigestEvaluator {
         }
 
         val topCategories = categoryGroups.map { (name, list) ->
-            CategorySpend(name, list.sumOf { it.amount })
+            CategorySpend(name, list.totalAmount())
         }.sortedByDescending { it.amount }.take(3)
 
         val isDailyLimitCrossed = dailyLimitAmount != null && dailyLimitAmount > 0.0 && totalSpent > dailyLimitAmount

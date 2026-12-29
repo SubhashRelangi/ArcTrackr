@@ -12,6 +12,9 @@ import com.subhashrelangi.arctrackr.engine.persistence.ExpensePersistenceResult
 import com.subhashrelangi.arctrackr.engine.persistence.TransactionPersistenceManager
 import com.subhashrelangi.arctrackr.engine.pipeline.CapturedNotificationInfo
 import com.subhashrelangi.arctrackr.engine.pipeline.TransactionDirection
+import com.subhashrelangi.arctrackr.engine.pipeline.TransactionRecord
+import com.subhashrelangi.arctrackr.data.Expense
+import com.subhashrelangi.arctrackr.data.toPaiseOrNull
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -60,7 +63,7 @@ class ArcEngineLedgerRegressionTest {
         assertEquals(0, summary.pendingCount)
         assertEquals(spent, summary.totalExpenses, 0.0)
         assertEquals(income, summary.totalIncome, 0.0)
-        assertEquals(income - spent, summary.netAmount, 0.0)
+        assertEquals(income.toBigDecimal().subtract(spent.toBigDecimal()).toDouble(), summary.netAmount, 0.0)
     }
 
     @Test
@@ -157,5 +160,54 @@ class ArcEngineLedgerRegressionTest {
                 result is ExpensePersistenceResult.Rejected)
         }
         checkTotals(0, 0.0)
+    }
+
+    @Test
+    fun referencesSurviveRemovingRawTextAndEditingTheNote() = runBlocking {
+        commit(preview(debit))
+        val expense = dao.getAllExpensesList().single()
+        val edited = expense.copy(rawText = null, note = "Receipt ref 999999999999")
+        dao.update(edited)
+        val events = dao.evidenceFor(listOf(expense.id))
+        val record = TransactionRecord.fromExpense(edited, events)
+        assertEquals("431908123456", record.referenceId)
+        assertEquals("1234", record.accountSuffix)
+        assertEquals(time, record.timestamp)
+        assertEquals("VK-HDFCBK", events.single().provider)
+        assertEquals(50000L, edited.amountMinor)
+        assertTrue(post(payment) is ExpensePersistenceResult.Enriched)
+        checkTotals(1, 500.0)
+    }
+
+    @Test
+    fun deletingNotificationWithLinkedSmsPreventsReimport() = runBlocking {
+        assertTrue(post(payment) is ExpensePersistenceResult.Inserted)
+        val id = dao.getAllExpensesList().single().id
+        val scan = preview(debit)
+        assertEquals(1, dao.evidenceFor(listOf(id)).size)
+        commit(scan)
+        val events = dao.evidenceFor(listOf(id))
+        assertEquals(setOf("payment-101", "sms_101"), events.map { it.sourceKey }.toSet())
+        assertEquals(1, dao.deleteSelfTransferAware(id))
+        assertTrue(dao.evidenceFor(listOf(id)).isEmpty())
+        assertTrue(dao.isSourceKeyTombstoned("sms_101"))
+        assertEquals(0, commit(preview(debit)).insertedCount)
+        checkTotals(0, 0.0)
+    }
+
+    @Test
+    fun decimalTotalsAndAmountEditsAreExactToThePaise() = runBlocking {
+        val item = Expense(amount = 0.10, merchant = "Shop", dateMillis = time)
+        val id = dao.insert(item).toInt()
+        dao.insert(item.copy(amount = 0.20))
+        dao.insert(item.copy(amount = 0.40, type = "Credit"))
+        checkTotals(3, 0.30, 0.40)
+        val edited = item.copy(id = id, amount = 2499.75)
+        dao.update(edited)
+        assertEquals(249975L, dao.getExpenseById(id)?.amountMinor)
+        checkTotals(3, 2499.95, 0.40)
+        assertNull(1.005.toPaiseOrNull())
+        assertNull(Double.MAX_VALUE.toPaiseOrNull())
+        assertNull(Double.NaN.toPaiseOrNull())
     }
 }

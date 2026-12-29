@@ -1,5 +1,6 @@
 package com.subhashrelangi.arctrackr.engine.notification
 
+import com.subhashrelangi.arctrackr.data.totalAmount
 import com.subhashrelangi.arctrackr.data.BuiltInCategories
 import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.data.TransactionCategory
@@ -63,7 +64,7 @@ object WeeklySummaryEvaluator {
                 exp.relationshipType != TransactionRelationshipType.SELF_TRANSFER
         }
 
-        val totalSpent = weekDebits.sumOf { it.amount }
+        val totalSpent = weekDebits.totalAmount()
         val categoryGroups = weekDebits.groupBy { exp ->
             val resolvedId = exp.categoryId?.takeIf { it.isNotBlank() }
                 ?: BuiltInCategories.findLegacyMapping(exp.tag)?.id
@@ -72,7 +73,7 @@ object WeeklySummaryEvaluator {
         }
 
         val topCategories = categoryGroups.map { (name, list) ->
-            DailyDigestEvaluator.CategorySpend(name, list.sumOf { it.amount })
+            DailyDigestEvaluator.CategorySpend(name, list.totalAmount())
         }.sortedByDescending { it.amount }.take(3)
 
         return WeeklySummaryData(

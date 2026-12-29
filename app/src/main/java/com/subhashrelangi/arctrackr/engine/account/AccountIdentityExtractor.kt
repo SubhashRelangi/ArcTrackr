@@ -486,10 +486,10 @@ object FinancialAccountGrouper {
             val identity = identityMap[groupId] ?: FinancialAccountIdentity()
             val totalDebit = items
                 .filter { it.candidate.candidate.direction == TransactionDirection.DEBIT }
-                .sumOf { it.candidate.candidate.amount ?: 0.0 }
+                .sumOf { (it.candidate.candidate.amount ?: 0.0).toBigDecimal() }.toDouble()
             val totalCredit = items
                 .filter { it.candidate.candidate.direction == TransactionDirection.CREDIT }
-                .sumOf { it.candidate.candidate.amount ?: 0.0 }
+                .sumOf { (it.candidate.candidate.amount ?: 0.0).toBigDecimal() }.toDouble()
 
             FinancialAccountGroup(
                 groupId = groupId,

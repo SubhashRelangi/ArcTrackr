@@ -8,6 +8,7 @@ import android.content.Context
 import com.subhashrelangi.arctrackr.data.AppDatabase
 import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.data.ExpenseDao
+import com.subhashrelangi.arctrackr.data.TransactionEvidence
 import com.subhashrelangi.arctrackr.engine.account.*
 import com.subhashrelangi.arctrackr.engine.account.KnownFinancialAccountMatchResult
 import com.subhashrelangi.arctrackr.engine.category.*
@@ -376,11 +377,7 @@ object TransactionPersistenceManager {
         return try {
             // Targeted query lookup: fetch only relevant correlation/dedup candidates instead of full table
             val targetedExpenses = findTargetedCandidates(validated, dao)
-            val existingRecords = targetedExpenses
-                .filter { expense ->
-                    claimedRecordIds == null || (!claimedRecordIds.contains(expense.id.toString()) && !claimedRecordIds.contains(expense.notificationKey))
-                }
-                .map { TransactionRecord.fromExpense(it) }
+            val existingRecords = recordsForMatching(targetedExpenses, dao, claimedRecordIds)
 
             // Step 7: Deduplication and Cross-Source Correlation
             val dedupResult = TransactionDeduplicator.evaluate(validated, existingRecords)
@@ -401,6 +398,15 @@ object TransactionPersistenceManager {
             persistenceListener?.invoke(res)
             res
         }
+    }
+
+    internal suspend fun recordsForMatching(
+        expenses: List<Expense>, dao: ExpenseDao, claimed: Set<String>?
+    ): List<TransactionRecord> {
+        val available = expenses.filterNot { claimed != null &&
+            (it.id.toString() in claimed || it.notificationKey in claimed) }
+        val evidence = dao.evidenceByExpense(available.map { it.id })
+        return available.map { TransactionRecord.fromExpense(it, evidence[it.id].orEmpty()) }
     }
 
     /**
@@ -572,7 +578,7 @@ object TransactionPersistenceManager {
                             accountId = newAccountId,
                             accountSuffix = newAccountSuffix
                         )
-                        dao.update(updated)
+                        dao.updateCaptured(updated, TransactionEvidence.from(candidate))
                         SecureLogger.d(TAG, "Updated existing transaction id=${updated.id} to isPending=${updated.isPending}")
                         ExpensePersistenceResult.Updated(updated, existing, result.reason, matchResult = candidate.accountMatchResult)
                     }
@@ -619,7 +625,7 @@ object TransactionPersistenceManager {
                             accountId = newAccountId,
                             accountSuffix = newAccountSuffix
                         )
-                        dao.update(enriched)
+                        dao.updateCaptured(enriched, TransactionEvidence.from(candidate))
                         SecureLogger.d(TAG, "Correlated transaction id=${enriched.id}, enriched note. Row count preserved.")
                         ExpensePersistenceResult.Enriched(enriched, correlationDesc, matchResult = candidate.accountMatchResult)
                     }
@@ -644,8 +650,7 @@ object TransactionPersistenceManager {
                         userRules = userRules,
                         merchantAliases = merchantAliases
                     )
-                    val newId = dao.insert(reviewExpense)
-                    val saved = reviewExpense.copy(id = newId.toInt())
+                    val saved = dao.insertCaptured(reviewExpense, TransactionEvidence.from(candidate))
                     SecureLogger.d(TAG, "Inserted pending review expense id=${saved.id}, reason=${result.reason}")
                     ExpensePersistenceResult.ReviewPending(saved, result.reason, matchResult = candidate.accountMatchResult)
                 }
@@ -700,20 +705,7 @@ object TransactionPersistenceManager {
             merchantAliases = merchantAliases
         )
 
-        val saved = if (result.relationshipType != null && result.matchedRecordId != null) {
-            // Self-transfer: atomically insert new transaction and link counterpart in a single Room transaction
-            val relType = result.relationshipType
-            val relId = result.relationshipId ?: "SELF_TRANSFER"
-            dao.insertSelfTransferPair(
-                newExpense = expense,
-                counterpartRecordId = result.matchedRecordId,
-                relationshipType = relType,
-                relationshipId = relId
-            )
-        } else {
-            val newId = dao.insert(expense)
-            expense.copy(id = newId.toInt())
-        }
+        val saved = dao.insertCaptured(expense, TransactionEvidence.from(candidate), result.matchedRecordId)
 
         DiagnosticEventManager.logEvent(
             DiagnosticCategory.TRANSACTION_PERSISTED,

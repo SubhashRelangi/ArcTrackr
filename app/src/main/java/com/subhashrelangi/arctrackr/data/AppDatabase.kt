@@ -14,6 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [
         Expense::class,
+        TransactionEvidence::class,
         KnownFinancialAccount::class,
         TransactionCategory::class,
         UserCategoryRule::class,
@@ -22,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BudgetAlertState::class,
         DeletedTransactionTombstone::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = true
 )
 @TypeConverters(KnownFinancialAccountConverters::class)
@@ -36,7 +37,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun budgetDao(): BudgetDao
 
     companion object {
-        const val DATABASE_VERSION = 9
+        const val DATABASE_VERSION = 10
 
         @Volatile
         private var INSTANCE: AppDatabase? = null
@@ -250,6 +251,29 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE expenses ADD COLUMN amountMinor INTEGER")
+                // Keep the original REAL column and only backfill amounts that round-trip.
+                db.execSQL("""
+                    UPDATE expenses SET amountMinor = CAST(ROUND(amount * 100) AS INTEGER)
+                    WHERE ABS(amount) < 90071992547409
+                      AND ROUND(amount * 100) / 100.0 = amount
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE transaction_evidence (
+                        expenseId INTEGER NOT NULL, sourceType TEXT NOT NULL, sourceKey TEXT NOT NULL,
+                        provider TEXT NOT NULL, receivedAt INTEGER NOT NULL, transactionAt INTEGER NOT NULL,
+                        timestampSource TEXT NOT NULL, status TEXT, currency TEXT, paymentRail TEXT,
+                        referenceId TEXT, utr TEXT, rrn TEXT, upiTransactionId TEXT, upiId TEXT,
+                        bank TEXT, cardSuffix TEXT, parserVersion INTEGER NOT NULL,
+                        PRIMARY KEY (expenseId, sourceType, sourceKey),
+                        FOREIGN KEY (expenseId) REFERENCES expenses(id) ON DELETE CASCADE
+                    )
+                """.trimIndent())
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -257,7 +281,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "arctrackr_database"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 .build()
                 INSTANCE = instance
                 instance

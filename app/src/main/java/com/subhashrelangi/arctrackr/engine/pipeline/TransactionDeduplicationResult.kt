@@ -1,6 +1,7 @@
 package com.subhashrelangi.arctrackr.engine.pipeline
 
 import com.subhashrelangi.arctrackr.engine.account.AccountIdentityExtractor
+import com.subhashrelangi.arctrackr.data.TransactionEvidence
 
 /**
  * Deduplication / correlation decision for a transaction candidate (Step 7).
@@ -121,32 +122,38 @@ data class TransactionRecord(
             )
         }
 
-        fun fromExpense(expense: com.subhashrelangi.arctrackr.data.Expense): TransactionRecord {
+        fun fromExpense(
+            expense: com.subhashrelangi.arctrackr.data.Expense,
+            evidence: List<TransactionEvidence> = emptyList()
+        ): TransactionRecord {
             val srcType = when (expense.source) {
                 "NOTIFICATION" -> TransactionSourceType.NOTIFICATION
                 "SMS_HISTORY" -> TransactionSourceType.SMS_HISTORY
                 "MANUAL" -> TransactionSourceType.MANUAL
                 else -> TransactionSourceType.UNKNOWN
             }
-            val textToSearch = "${expense.note ?: ""} ${expense.rawText ?: ""}"
+            // The ledger owns user-editable fields. Reconstruct only pre-migration records
+            // from free text so a later note edit cannot introduce a new payment reference.
+            val primary = evidence.firstOrNull { it.sourceKey == expense.notificationKey }
+            val textToSearch = if (primary != null) "" else "${expense.note ?: ""} ${expense.rawText ?: ""}"
 
             // Extract UTR/Ref if present in note, rawText, or relationshipId
-            val utrMatch = Regex("""(?i)\b(?:utr|rrn|upi\s*ref(?:erence)?|upi\s*txn(?:\s*id)?|ref(?:\s*no|\s*id|\s*num)?|reference(?:\s*no|\s*id)?|txn(?:\s*id)?)\s*[:\-#]?\s*([A-Za-z0-9]{4,32})\b""").find(textToSearch)
+            val utrMatch = if (primary != null) null else Regex("""(?i)\b(?:utr|rrn|upi\s*ref(?:erence)?|upi\s*txn(?:\s*id)?|ref(?:\s*no|\s*id|\s*num)?|reference(?:\s*no|\s*id)?|txn(?:\s*id)?)\s*[:\-#]?\s*([A-Za-z0-9]{4,32})\b""").find(textToSearch)
             val extractedUtr = utrMatch?.groupValues?.get(1)
-                ?: expense.relationshipId?.removePrefix("SELF_TRANSFER_")
+                ?: if (primary == null) expense.relationshipId?.removePrefix("SELF_TRANSFER_") else null
 
             // Extract account suffix if present (supporting colons, e.g. A/c: XX1065)
-            val accMatch = Regex("""(?i)\b(?:a/c|acct|acc|card|account)\s*(?:no\.?|:)?\s*[*xX]{0,4}(\d{4})\b""").find(textToSearch)
+            val accMatch = if (primary != null) null else Regex("""(?i)\b(?:a/c|acct|acc|card|account)\s*(?:no\.?|:)?\s*[*xX]{0,4}(\d{4})\b""").find(textToSearch)
             val extractedAcc = accMatch?.groupValues?.get(1)
 
             // Extract UPI ID if present
-            val upiMatch = Regex("""([a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64})""").find(textToSearch)
+            val upiMatch = if (primary != null) null else Regex("""([a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64})""").find(textToSearch)
             val extractedUpi = upiMatch?.groupValues?.get(1)
 
             // Extract Bank from note or text
-            val bankMatch = Regex("""(?i)\bBank:\s*([A-Za-z0-9 ]+?)(?:\s*\||$)""").find(expense.note ?: "")
+            val bankMatch = if (primary != null) null else Regex("""(?i)\bBank:\s*([A-Za-z0-9 ]+?)(?:\s*\||$)""").find(expense.note ?: "")
             val extractedBank = bankMatch?.groupValues?.get(1)?.trim()
-                ?: AccountIdentityExtractor.extractBankFromText(expense.note, expense.rawText)
+                ?: if (primary == null) AccountIdentityExtractor.extractBankFromText(expense.note, expense.rawText) else null
 
             val recId = if (expense.notificationKey.isNotBlank()) expense.notificationKey else expense.id.toString()
 
@@ -155,22 +162,25 @@ data class TransactionRecord(
                 sourceNotificationKey = expense.notificationKey.takeIf { it.isNotBlank() },
                 sourceType = srcType,
                 amount = expense.amount,
-                currency = "INR",
+                currency = evidence.firstNotNullOfOrNull { it.currency } ?: "INR",
                 merchant = expense.merchant,
                 counterparty = null,
                 direction = if (expense.type.equals("Credit", ignoreCase = true)) TransactionDirection.CREDIT else TransactionDirection.DEBIT,
-                status = if (expense.isPending) TransactionStatus.PENDING else TransactionStatus.SUCCESS,
-                referenceId = extractedUtr,
-                utr = extractedUtr,
-                rrn = null,
-                upiTransactionId = null,
-                upiId = extractedUpi,
-                accountSuffix = extractedAcc,
-                cardSuffix = null,
-                bank = extractedBank,
-                timestamp = expense.dateMillis,
+                status = evidence.firstNotNullOfOrNull { event ->
+                    TransactionStatus.entries.find { it.name == event.status }
+                } ?: if (expense.isPending) TransactionStatus.PENDING else TransactionStatus.SUCCESS,
+                referenceId = evidence.firstNotNullOfOrNull { it.referenceId } ?: extractedUtr,
+                utr = evidence.firstNotNullOfOrNull { it.utr } ?: extractedUtr,
+                rrn = evidence.firstNotNullOfOrNull { it.rrn },
+                upiTransactionId = evidence.firstNotNullOfOrNull { it.upiTransactionId },
+                upiId = evidence.firstNotNullOfOrNull { it.upiId } ?: extractedUpi,
+                accountSuffix = expense.accountSuffix ?: extractedAcc,
+                cardSuffix = evidence.firstNotNullOfOrNull { it.cardSuffix },
+                bank = evidence.firstNotNullOfOrNull { it.bank } ?: extractedBank,
+                timestamp = primary?.receivedAt ?: expense.dateMillis,
                 transactionTimestamp = expense.dateMillis,
-                timestampSource = TimestampSource.NOTIFICATION_POST_TIME,
+                timestampSource = TimestampSource.entries.find { it.name == primary?.timestampSource }
+                    ?: TimestampSource.NOTIFICATION_POST_TIME,
                 rawText = expense.rawText,
                 relationshipType = expense.relationshipType,
                 relationshipId = expense.relationshipId

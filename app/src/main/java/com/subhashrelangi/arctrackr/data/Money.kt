@@ -1,0 +1,21 @@
+package com.subhashrelangi.arctrackr.data
+
+import java.math.BigDecimal
+
+/** Leave legacy sub-paise and out-of-range values intact rather than rounding them. */
+fun Double.toPaiseOrNull(): Long? {
+    if (!isFinite()) return null
+    return try {
+        BigDecimal.valueOf(this).movePointRight(2).longValueExact()
+    } catch (_: ArithmeticException) {
+        null
+    }
+}
+
+fun Expense.decimalAmount(): BigDecimal =
+    amountMinor?.let { BigDecimal.valueOf(it, 2) } ?: BigDecimal.valueOf(amount)
+
+fun Iterable<Expense>.totalAmount(): Double = sumOf { it.decimalAmount() }.toDouble()
+
+fun Double.minusMoney(other: Double): Double =
+    BigDecimal.valueOf(this).subtract(BigDecimal.valueOf(other)).toDouble()

@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import java.math.BigDecimal
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -124,14 +125,14 @@ class AnalyticsManager(
         val categoriesMap = (categories + BuiltInCategories.ALL).associateBy { it.id }
         val accountsMap = accounts.associateBy { it.id }
 
-        var totalExpenses = 0.0
-        var totalIncome = 0.0
+        var totalExpensesExact = BigDecimal.ZERO
+        var totalIncomeExact = BigDecimal.ZERO
         var expenseCount = 0
         var incomeCount = 0
         var pendingCount = 0
-        var pendingAmount = 0.0
+        var pendingAmountExact = BigDecimal.ZERO
         var selfTransferCount = 0
-        var selfTransferAmount = 0.0
+        var selfTransferAmountExact = BigDecimal.ZERO
 
         // Filter collections
         val validExpenses = mutableListOf<Expense>()
@@ -142,29 +143,31 @@ class AnalyticsManager(
             if (isSelfTransfer) {
                 selfTransferCount++
                 if (exp.type.equals("Debit", ignoreCase = true)) {
-                    selfTransferAmount += exp.amount
+                    selfTransferAmountExact += exp.decimalAmount()
                 }
                 continue // Exclude self-transfers from general spending, income, and category metrics
             }
 
             if (exp.isPending) {
                 pendingCount++
-                pendingAmount += exp.amount
+                pendingAmountExact += exp.decimalAmount()
                 continue // Exclude pending from settled spending/income totals
             }
 
             if (exp.type.equals("Debit", ignoreCase = true)) {
-                totalExpenses += exp.amount
+                totalExpensesExact += exp.decimalAmount()
                 expenseCount++
                 validExpenses.add(exp)
             } else if (exp.type.equals("Credit", ignoreCase = true)) {
-                totalIncome += exp.amount
+                totalIncomeExact += exp.decimalAmount()
                 incomeCount++
                 validIncomes.add(exp)
             }
         }
 
-        val netAmount = totalIncome - totalExpenses
+        val totalExpenses = totalExpensesExact.toDouble()
+        val totalIncome = totalIncomeExact.toDouble()
+        val netAmount = (totalIncomeExact - totalExpensesExact).toDouble()
 
         val summary = AnalyticsSummary(
             totalExpenses = totalExpenses,
@@ -174,9 +177,9 @@ class AnalyticsManager(
             expenseCount = expenseCount,
             incomeCount = incomeCount,
             pendingCount = pendingCount,
-            pendingAmount = pendingAmount,
+            pendingAmount = pendingAmountExact.toDouble(),
             selfTransferCount = selfTransferCount,
-            selfTransferAmount = selfTransferAmount
+            selfTransferAmount = selfTransferAmountExact.toDouble()
         )
 
         // ==========================================
@@ -206,7 +209,7 @@ class AnalyticsManager(
                 ?: catId
             val iconKey = cat?.iconKey ?: "category"
             val colorKey = cat?.colorKey ?: "default"
-            val catTotal = exps.sumOf { it.amount }
+            val catTotal = exps.totalAmount()
             val percentage = if (totalExpenses > 0.0) (catTotal / totalExpenses) * 100.0 else 0.0
 
             CategoryAnalytics(
@@ -222,7 +225,7 @@ class AnalyticsManager(
             )
         }.sortedByDescending { it.totalAmount }
 
-        val uncategorizedTotal = uncategorizedExpenses.sumOf { it.amount }
+        val uncategorizedTotal = uncategorizedExpenses.totalAmount()
         val uncategorizedPercentage = if (totalExpenses > 0.0) (uncategorizedTotal / totalExpenses) * 100.0 else 0.0
         val uncategorized = UncategorizedAnalytics(
             transactionCount = uncategorizedExpenses.size,
@@ -249,8 +252,8 @@ class AnalyticsManager(
                 ym
             }
 
-            val mExpenses = exps.filter { it.type.equals("Debit", ignoreCase = true) }.sumOf { it.amount }
-            val mIncome = exps.filter { it.type.equals("Credit", ignoreCase = true) }.sumOf { it.amount }
+            val mExpenses = exps.filter { it.type.equals("Debit", ignoreCase = true) }.totalAmount()
+            val mIncome = exps.filter { it.type.equals("Credit", ignoreCase = true) }.totalAmount()
 
             // Monthly category breakdown (Debits only)
             val monthCatGroups = exps.filter { it.type.equals("Debit", ignoreCase = true) }
@@ -266,7 +269,7 @@ class AnalyticsManager(
                 MonthlyCategoryTrend(
                     categoryId = catId,
                     categoryName = catName,
-                    amount = cExps.sumOf { it.amount },
+                    amount = cExps.totalAmount(),
                     transactionCount = cExps.size
                 )
             }.sortedByDescending { it.amount }
@@ -277,7 +280,7 @@ class AnalyticsManager(
                 startMillis = monthStartMillis,
                 totalExpenses = mExpenses,
                 totalIncome = mIncome,
-                netAmount = mIncome - mExpenses,
+                netAmount = mIncome.minusMoney(mExpenses),
                 transactionCount = exps.size,
                 categoryTrends = monthCategoryTrends
             )
@@ -288,7 +291,7 @@ class AnalyticsManager(
         // ==========================================
         val merchantGroups = validExpenses.groupBy { it.merchant.trim().ifEmpty { "Unknown Merchant" } }
         val topMerchants = merchantGroups.map { (merchant, exps) ->
-            val mTotal = exps.sumOf { it.amount }
+            val mTotal = exps.totalAmount()
             val percentage = if (totalExpenses > 0.0) (mTotal / totalExpenses) * 100.0 else 0.0
             MerchantAnalytics(
                 merchant = merchant,
@@ -321,7 +324,7 @@ class AnalyticsManager(
             val exps = sourceGroups[sourceKey]
             if (exps != null && exps.isNotEmpty()) {
                 val count = exps.size
-                val sTotal = exps.sumOf { it.amount }
+                val sTotal = exps.totalAmount()
                 val percentage = if (totalTxnCount > 0.0) (count / totalTxnCount) * 100.0 else 0.0
                 CategorySourceAnalytics(
                     source = sourceKey,
@@ -347,11 +350,11 @@ class AnalyticsManager(
 
         val ruleEffectiveness = RuleAnalytics(
             inferredCount = inferredExps.size,
-            inferredAmount = inferredExps.sumOf { it.amount },
+            inferredAmount = inferredExps.totalAmount(),
             userAssignedCount = userAssignedExps.size,
-            userAssignedAmount = userAssignedExps.sumOf { it.amount },
+            userAssignedAmount = userAssignedExps.totalAmount(),
             uncategorizedCount = uncategorizedSourceExps.size,
-            uncategorizedAmount = uncategorizedSourceExps.sumOf { it.amount },
+            uncategorizedAmount = uncategorizedSourceExps.totalAmount(),
             autoCategorizedPercentage = autoPercentage
         )
 
@@ -372,8 +375,8 @@ class AnalyticsManager(
 
             val instrumentType = acc?.instrumentType?.name
 
-            val accExpenses = exps.filter { it.type.equals("Debit", ignoreCase = true) }.sumOf { it.amount }
-            val accIncome = exps.filter { it.type.equals("Credit", ignoreCase = true) }.sumOf { it.amount }
+            val accExpenses = exps.filter { it.type.equals("Debit", ignoreCase = true) }.totalAmount()
+            val accIncome = exps.filter { it.type.equals("Credit", ignoreCase = true) }.totalAmount()
 
             AccountAnalytics(
                 accountId = accId,
@@ -382,7 +385,7 @@ class AnalyticsManager(
                 instrumentType = instrumentType,
                 totalExpenses = accExpenses,
                 totalIncome = accIncome,
-                netAmount = accIncome - accExpenses,
+                netAmount = accIncome.minusMoney(accExpenses),
                 transactionCount = exps.size
             )
         }.sortedByDescending { it.totalExpenses }

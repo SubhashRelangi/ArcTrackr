@@ -36,6 +36,10 @@ data class Expense(
     var categoryId: String? = null,
     var categorySource: String = "NONE"
 ) {
+    // A data-class copy (including an amount edit) recomputes the Room column.
+    var amountMinor: Long? = amount.toPaiseOrNull()
+        get() = field?.takeIf { it / 100.0 == amount } ?: amount.toPaiseOrNull()
+
     /**
      * Backward-compatible property accessing the category identifier/name.
      * In M9, [categoryId] is the canonical relational source of truth.

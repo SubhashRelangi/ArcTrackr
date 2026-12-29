@@ -1,5 +1,6 @@
 package com.subhashrelangi.arctrackr.engine.notification
 
+import com.subhashrelangi.arctrackr.data.totalAmount
 import android.content.Context
 import com.subhashrelangi.arctrackr.data.AppDatabase
 import com.subhashrelangi.arctrackr.data.Expense
@@ -112,7 +113,7 @@ object BudgetAlertTrigger {
                 exp.relationshipType != TransactionRelationshipType.SELF_TRANSFER
         }
 
-        val totalSpentNow = settledTodayDebits.sumOf { it.amount }
+        val totalSpentNow = settledTodayDebits.totalAmount()
         // The newExpense is already inside db, so total before was totalNow - newExpense.amount
         val totalSpentBefore = totalSpentNow - newExpense.amount
 

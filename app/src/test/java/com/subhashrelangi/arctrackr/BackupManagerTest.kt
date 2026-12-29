@@ -3,6 +3,7 @@ package com.subhashrelangi.arctrackr
 import com.subhashrelangi.arctrackr.backup.*
 import com.subhashrelangi.arctrackr.data.*
 import com.subhashrelangi.arctrackr.engine.account.IdentityConfidence
+import com.subhashrelangi.arctrackr.engine.pipeline.StructuredTransactionCandidate
 import com.subhashrelangi.arctrackr.engine.account.InstrumentType
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -620,5 +621,31 @@ class BackupManagerTest {
         assertEquals(1, fakeAccountDao.getCount())
         assertEquals("SBI", fakeAccountDao.getById("sbi_legacy_id")!!.institutionName)
         assertEquals("sbi_legacy_id", fakeExpenseDao.getExpenseById(10)!!.accountId)
+    }
+
+    @Test
+    fun evidenceSurvivesRestoreAndMergeIdCollisionWithoutRawContent() = runBlocking {
+        val expense = Expense(id = 7, amount = 25.75, merchant = "Shop", dateMillis = 1711360000000L,
+            source = "SMS_HISTORY", notificationKey = "sms_100", rawText = "private body")
+        val event = TransactionEvidence.from(StructuredTransactionCandidate(
+            "sms_100", "VK-HDFCBK", expense.dateMillis, referenceId = "431908123456",
+            rrn = "123456789012", paymentRail = "UPI", currency = "INR"
+        ), expense.id)
+        fakeExpenseDao.insertCaptured(expense, event)
+        val output = ByteArrayOutputStream()
+        backupManager.exportFullBackup(output).getOrThrow()
+        assertFalse(output.toString("UTF-8").contains("private body"))
+        val payload = BackupSerializer.readPayload(ByteArrayInputStream(output.toByteArray()))
+        backupManager.performImport(payload, ImportMode.FULL_RESTORE).getOrThrow()
+        assertEquals(listOf(event), fakeExpenseDao.evidenceFor(listOf(7)))
+        assertEquals(2575L, fakeExpenseDao.getExpenseById(7)?.amountMinor)
+
+        fakeExpenseDao.clearAll()
+        fakeExpenseDao.insert(Expense(id = 7, amount = 99.0, merchant = "Other", dateMillis = 1234L))
+        backupManager.performImport(payload, ImportMode.MERGE).getOrThrow()
+        val newId = fakeExpenseDao.getExpenseByNotificationKey("sms_100")!!.id
+        assertNotEquals(7, newId)
+        assertEquals(listOf(event.copy(expenseId = newId)), fakeExpenseDao.evidenceFor(listOf(newId)))
+        assertTrue(fakeExpenseDao.evidenceFor(listOf(7)).isEmpty())
     }
 }
