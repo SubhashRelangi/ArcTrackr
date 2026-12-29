@@ -87,6 +87,8 @@ class ArcEngineLedgerRegressionTest {
         val originalId = dao.getAllExpensesList().single().id
         val scan = preview(debit)
         assertEquals(1, scan.correlationsCount)
+        assertEquals(0.0, scan.totalDebitAmount, 0.0)
+        assertEquals(0.0, scan.totalCreditAmount, 0.0)
         val result = commit(scan)
         assertEquals(1, result.enrichedCount)
         assertEquals(0.0, result.totalAmountImported, 0.0)

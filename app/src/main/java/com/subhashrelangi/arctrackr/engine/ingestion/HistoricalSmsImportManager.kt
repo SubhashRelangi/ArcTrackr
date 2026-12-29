@@ -187,46 +187,19 @@ class HistoricalSmsImportManager(
             val event = smsRecord.toSourceEvent()
             val captured = event.toCapturedNotificationInfo()
 
-            // 2. Normalization
-            val normalized = NotificationNormalizer.normalize(captured)
-            if (normalized == null) {
-                nonFinancialMessages++
-                val cont = dispatchScanProgress(messagesScanned, totalEstimatedMessages, financialMessages, noiseMessages, duplicatesCount, progressCallback)
-                if (!cont) isCancelled = true
-                return@readSms cont
+            val candidates = when (val analysis = TransactionAnalysis.analyze(captured, TransactionAnalysis.Mode.SMS_PREVIEW)) {
+                is TransactionAnalysis.Candidates -> analysis.items
+                is TransactionAnalysis.Ignored -> {
+                    if (analysis.isNoise) noiseMessages++ else nonFinancialMessages++
+                    val cont = dispatchScanProgress(messagesScanned, totalEstimatedMessages, financialMessages, noiseMessages, duplicatesCount, progressCallback)
+                    if (!cont) isCancelled = true
+                    return@readSms cont
+                }
             }
 
-            // 3. Financial Classification & Noise Detection
-            val classification = FinancialClassifier.classify(normalized)
-            if (classification.isNoise) {
-                noiseMessages++
-                val cont = dispatchScanProgress(messagesScanned, totalEstimatedMessages, financialMessages, noiseMessages, duplicatesCount, progressCallback)
-                if (!cont) isCancelled = true
-                return@readSms cont
-            }
-
-            if (classification.financialRelevance == FinancialRelevance.NON_FINANCIAL) {
-                nonFinancialMessages++
-                val cont = dispatchScanProgress(messagesScanned, totalEstimatedMessages, financialMessages, noiseMessages, duplicatesCount, progressCallback)
-                if (!cont) isCancelled = true
-                return@readSms cont
-            }
-
-            // 4. Structured Multi-Candidate Extraction
-            val candidates = StructuredTransactionExtractor.extractAll(classification)
-            if (candidates.isEmpty()) {
-                nonFinancialMessages++
-                val cont = dispatchScanProgress(messagesScanned, totalEstimatedMessages, financialMessages, noiseMessages, duplicatesCount, progressCallback)
-                if (!cont) isCancelled = true
-                return@readSms cont
-            }
-
-            // Financially relevant message detected with valid candidates
             financialMessages++
-
-            // 5. Validation and Non-Destructive Deduplication Evaluation for Each Candidate
-            for (candidate in candidates) {
-                val validated = TransactionValidator.validate(candidate, classification)
+            for (validated in candidates) {
+                val candidate = validated.candidate
                 val amount = candidate.amount
 
                 if (validated.isRejected || amount == null || amount <= 0.0 || amount.isNaN() || amount.isInfinite()) {
@@ -296,12 +269,13 @@ class HistoricalSmsImportManager(
                     correlationsCount++
                 }
 
-                // Sum planned monetary totals for actionable candidates
-                if (dedupResult.isNew || dedupResult.isCorrelated || dedupResult.needsReview || dedupResult.isUpdate) {
-                    if (candidate.direction == TransactionDirection.CREDIT) {
-                        totalCreditAmount += amount
-                    } else {
-                        totalDebitAmount += amount
+                // New volume includes new rows awaiting validation review. Existing matches
+                // can enrich the ledger without adding a second amount.
+                if (dedupResult.isNew) {
+                    when (candidate.direction) {
+                        TransactionDirection.CREDIT -> totalCreditAmount += amount
+                        TransactionDirection.DEBIT -> totalDebitAmount += amount
+                        TransactionDirection.UNKNOWN -> Unit
                     }
                 }
 

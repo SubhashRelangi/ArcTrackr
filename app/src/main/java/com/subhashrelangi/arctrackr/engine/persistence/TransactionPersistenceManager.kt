@@ -134,49 +134,14 @@ object TransactionPersistenceManager {
         merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>? = null
     ): List<ExpensePersistenceResult> {
         return try {
-            // Step 3: Normalization
-            val normalized = NotificationNormalizer.normalize(captured)
-            if (normalized == null) {
-                val res = ExpensePersistenceResult.IgnoredNonFinancial("Notification could not be normalized")
-                persistenceListener?.invoke(res)
-                return listOf(res)
-            }
-
-            // Step 4: Financial Classification + Noise Detection
-            val classification = FinancialClassifier.classify(normalized)
-
-            if (classification.financialRelevance == FinancialRelevance.NON_FINANCIAL) {
-                SecureLogger.d(TAG, "Notification ${captured.notificationKey} ignored: not financially relevant")
-                val res = ExpensePersistenceResult.IgnoredNonFinancial("Notification is not financially relevant")
-                persistenceListener?.invoke(res)
-                return listOf(res)
-            }
-
-            if (classification.isNoise) {
-                val reason = classification.noiseReasons.joinToString("; ").ifBlank { classification.noiseCategory.name }
-                SecureLogger.d(TAG, "Notification ${captured.notificationKey} ignored: classified as noise ($reason)")
-                val res = ExpensePersistenceResult.IgnoredNonFinancial("Notification classified as noise: $reason")
-                persistenceListener?.invoke(res)
-                return listOf(res)
-            }
-
-            // Step 4.5: ACTUAL TRANSACTION EVENT GATE
-            val eventAssessment = ActualTransactionEventGate.assessNotification(normalized, classification)
-            if (eventAssessment.actualEvent == ActualEventStatus.FALSE) {
-                val reason = eventAssessment.diagnosticReasons.joinToString("; ").ifBlank { eventAssessment.eventType.name }
-                SecureLogger.d(TAG, "Notification ${captured.notificationKey} ignored: Actual Transaction Event Gate rejected ($reason)")
-                val res = ExpensePersistenceResult.IgnoredNonFinancial("No actual transaction event: $reason")
-                persistenceListener?.invoke(res)
-                return listOf(res)
-            }
-
-            // Step 5: Structured Transaction Extraction (Support multi-candidate)
-            val candidates = StructuredTransactionExtractor.extractAll(classification)
-            if (candidates.isEmpty()) {
-                SecureLogger.d(TAG, "Notification ${captured.notificationKey} ignored: structured extraction returned empty")
-                val res = ExpensePersistenceResult.IgnoredNonFinancial("No structured transaction candidate could be extracted")
-                persistenceListener?.invoke(res)
-                return listOf(res)
+            val candidates = when (val analysis = TransactionAnalysis.analyze(captured, TransactionAnalysis.Mode.DIRECT)) {
+                is TransactionAnalysis.Candidates -> analysis.items
+                is TransactionAnalysis.Ignored -> {
+                    SecureLogger.d(TAG, "Notification ${captured.notificationKey} ignored: ${analysis.reason}")
+                    val res = ExpensePersistenceResult.IgnoredNonFinancial(analysis.reason)
+                    persistenceListener?.invoke(res)
+                    return listOf(res)
+                }
             }
 
             val effectiveMatcher = accountMatcher ?: matcher
@@ -185,8 +150,8 @@ object TransactionPersistenceManager {
 
             val results = mutableListOf<ExpensePersistenceResult>()
             val claimedRecordIds = mutableSetOf<String>()
-            for (candidate in candidates) {
-                val validated = TransactionValidator.validate(candidate, classification)
+            for (validated in candidates) {
+                val candidate = validated.candidate
                 if (validated.isRejected) {
                     val reason = validated.rejectionReasons.joinToString("; ").ifBlank { "Validation rejected" }
                     DiagnosticEventManager.logEvent(

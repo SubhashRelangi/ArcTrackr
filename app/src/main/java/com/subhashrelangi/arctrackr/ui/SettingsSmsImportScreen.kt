@@ -1130,7 +1130,7 @@ fun SettingsSmsImportScreen(
                         }
                     }
 
-                    val totalDiscovered = result?.let { it.newTransactionsCount + it.duplicatesCount } ?: items.size
+                    val totalDiscovered = items.size
                     val totalVolume = (result?.totalDebitAmount ?: 0.0) + (result?.totalCreditAmount ?: 0.0)
 
                     LazyColumn(
@@ -1174,7 +1174,7 @@ fun SettingsSmsImportScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "${result?.newTransactionsCount ?: items.size} new • ${result?.duplicatesCount ?: 0} in vault",
+                                                text = "${result?.newTransactionsCount ?: items.size} new • ${(result?.duplicatesCount ?: 0) + (result?.correlationsCount ?: 0)} in vault",
                                                 fontSize = 11.sp,
                                                 color = slateSub,
                                                 maxLines = 1,
@@ -1202,7 +1202,7 @@ fun SettingsSmsImportScreen(
                                             maxLines = 1
                                         )
                                         Text(
-                                            text = "Total Volume",
+                                            text = "New volume",
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = ArcColors.Primary
