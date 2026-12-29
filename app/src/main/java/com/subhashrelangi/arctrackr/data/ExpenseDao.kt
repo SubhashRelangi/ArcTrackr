@@ -8,12 +8,29 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
+import com.subhashrelangi.arctrackr.engine.persistence.ExpensePersistenceResult
+
+fun interface LedgerWrite {
+    suspend fun execute(): ExpensePersistenceResult
+}
 
 /**
  * Data Access Object for [Expense] entities in the ArcTrackr Room database.
  */
 @Dao
 interface ExpenseDao {
+
+    /** Serialize the match and write against the same Room snapshot. */
+    @Transaction
+    suspend fun withLedgerTransaction(block: LedgerWrite): ExpensePersistenceResult = block.execute()
+
+    // Include keys allocated for later payments in a reused notification container.
+    // A bounded prefix range uses the existing notificationKey index.
+    @Query("""
+        SELECT * FROM expenses WHERE notificationKey = :key OR
+            (notificationKey >= :key || '#arc:' AND notificationKey < :key || '#arc;')
+    """)
+    suspend fun findSourcePayments(key: String): List<Expense>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(expense: Expense): Long

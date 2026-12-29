@@ -89,7 +89,9 @@ data class TransactionRecord(
     val timestampSource: TimestampSource = TimestampSource.NOTIFICATION_POST_TIME,
     val rawText: String? = null,
     val relationshipType: String? = null,
-    val relationshipId: String? = null
+    val relationshipId: String? = null,
+    val evidence: List<TransactionEvidence> = emptyList(),
+    val provider: String? = null
 ) {
     companion object {
         fun fromValidated(
@@ -100,6 +102,7 @@ data class TransactionRecord(
             val inferredBank = c.bank ?: AccountIdentityExtractor.extractBankFromText(c.rawContent)
             return TransactionRecord(
                 id = c.sourceNotificationKey,
+                provider = c.packageName,
                 sourceNotificationKey = c.sourceNotificationKey,
                 sourceType = sourceType,
                 amount = c.amount,
@@ -135,6 +138,7 @@ data class TransactionRecord(
             // The ledger owns user-editable fields. Reconstruct only pre-migration records
             // from free text so a later note edit cannot introduce a new payment reference.
             val primary = evidence.firstOrNull { it.sourceKey == expense.notificationKey }
+                ?: evidence.firstOrNull { expense.notificationKey.startsWith(it.sourceKey + "#arc:") }
             val textToSearch = if (primary != null) "" else "${expense.note ?: ""} ${expense.rawText ?: ""}"
 
             // Extract UTR/Ref if present in note, rawText, or relationshipId
@@ -159,6 +163,8 @@ data class TransactionRecord(
 
             return TransactionRecord(
                 id = recId,
+                evidence = evidence,
+                provider = primary?.provider,
                 sourceNotificationKey = expense.notificationKey.takeIf { it.isNotBlank() },
                 sourceType = srcType,
                 amount = expense.amount,

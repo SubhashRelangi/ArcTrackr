@@ -11,6 +11,9 @@ import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.engine.account.*
 import com.subhashrelangi.arctrackr.service.*
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitAll
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -245,5 +248,31 @@ class TransactionPersistenceDeviceTest {
         assertEquals("Food", inDb.tag)
         assertEquals("Ref: UTR88776655 | Manual entry", inDb.note)
         assertEquals("MANUAL", inDb.source)
+    }
+
+    @Test
+    fun concurrentBankAndAppEventsPersistOnePaymentAndTwoSources() = runBlocking {
+        val dao = testDb.expenseDao()
+        val event = CapturedNotificationInfo(
+            packageName = "com.google.android.apps.nbu.paisa.user",
+            notificationKey = "device-payment",
+            postTime = 1794639600000L,
+            text = "You paid ₹500 to SWIGGY. UPI Ref 431908123456"
+        )
+        val results = listOf(
+            async(Dispatchers.IO) { TransactionPersistenceManager.processCapturedNotification(event, dao) },
+            async(Dispatchers.IO) {
+                TransactionPersistenceManager.processSms(
+                    "101", "VK-HDFCBK",
+                    "A/c **1234 debited by Rs 500.00 to SWIGGY. UPI Ref 431908123456. Bal Rs 12,450.00",
+                    event.postTime + 5000, dao
+                )
+            }
+        ).awaitAll()
+        assertEquals(1, results.count { it is ExpensePersistenceResult.Inserted })
+        assertEquals(1, results.count { it is ExpensePersistenceResult.Enriched })
+        val row = dao.getAllExpensesList().single()
+        assertEquals(setOf("device-payment", "sms_101"),
+            dao.evidenceFor(listOf(row.id)).map { it.sourceKey }.toSet())
     }
 }

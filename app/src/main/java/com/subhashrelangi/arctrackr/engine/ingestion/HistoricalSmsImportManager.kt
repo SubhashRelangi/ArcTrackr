@@ -242,13 +242,13 @@ class HistoricalSmsImportManager(
                 // Non-destructive targeted candidate lookup from database
                 val existingRecordsFromDb = kotlinx.coroutines.runBlocking {
                     val targeted = persistenceManager.findTargetedCandidates(validated, dao)
-                    persistenceManager.recordsForMatching(targeted, dao, claimedRecordIds)
+                    persistenceManager.recordsForMatching(targeted, dao)
                 }
 
                 // Combine DB records with prior in-scan candidates to prevent intra-scan duplicates
                 val candidatePool = existingRecordsFromDb + inScanSeenRecords
 
-                val dedupResult = TransactionDeduplicator.evaluate(validated, candidatePool)
+                val dedupResult = TransactionDeduplicator.evaluate(validated, candidatePool, claimedRecordIds)
                 if (dedupResult.matchedRecordId != null) {
                     claimedRecordIds.add(dedupResult.matchedRecordId)
                 }

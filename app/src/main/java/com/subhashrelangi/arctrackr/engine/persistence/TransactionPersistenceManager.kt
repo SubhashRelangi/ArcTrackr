@@ -355,58 +355,50 @@ object TransactionPersistenceManager {
             return res
         }
 
-        // Milestone P2 Step 4: Check if this source event was explicitly deleted and tombstoned
-        val sourceKey = validated.candidate.sourceNotificationKey
-        if (sourceKey.isNotBlank()) {
-            val isTombstoned = dao.isSourceKeyTombstoned(sourceKey) ||
-                    (sourceKey.contains("#") && dao.isSourceKeyTombstoned(sourceKey.substringBefore("#")))
-            if (isTombstoned) {
-                val effectiveRules = resolveActiveRules(userRules)
-                val effectiveAliases = resolveActiveAliases(merchantAliases)
-                val placeholderExpense = mapToExpense(validated.candidate, false, userRules = effectiveRules, merchantAliases = effectiveAliases)
-                val res = ExpensePersistenceResult.SkippedDuplicate(
-                    existingExpense = placeholderExpense,
-                    reason = "Transaction source was previously deleted by user",
-                    matchResult = validated.candidate.accountMatchResult
-                )
-                persistenceListener?.invoke(res)
-                return res
+        val result = try {
+            val rules = resolveActiveRules(userRules)
+            val aliases = resolveActiveAliases(merchantAliases)
+            val candidate = validated.candidate
+            val key = candidate.sourceNotificationKey
+            pipelineMutex.withLock {
+                var matchedId: String? = null
+                val saved = dao.withLedgerTransaction {
+                    if (key.isNotBlank() && (dao.isSourceKeyTombstoned(key) ||
+                            ('#' in key && dao.isSourceKeyTombstoned(key.substringBefore('#'))))) {
+                        return@withLedgerTransaction ExpensePersistenceResult.SkippedDuplicate(
+                            mapToExpense(candidate, false, userRules = rules, merchantAliases = aliases),
+                            "Transaction source was previously deleted by user", candidate.accountMatchResult
+                        )
+                    }
+                    val expenses = findTargetedCandidates(validated, dao)
+                    val records = recordsForMatching(expenses, dao)
+                    val decision = TransactionDeduplicator.evaluate(validated, records, claimedRecordIds.orEmpty())
+                    matchedId = decision.matchedRecordId
+                    applyDecision(decision, dao, expenses, rules, aliases)
+                }
+                matchedId?.let { claimedRecordIds?.add(it) }
+                saved
             }
-        }
-
-        return try {
-            // Targeted query lookup: fetch only relevant correlation/dedup candidates instead of full table
-            val targetedExpenses = findTargetedCandidates(validated, dao)
-            val existingRecords = recordsForMatching(targetedExpenses, dao, claimedRecordIds)
-
-            // Step 7: Deduplication and Cross-Source Correlation
-            val dedupResult = TransactionDeduplicator.evaluate(validated, existingRecords)
-            if (dedupResult.matchedRecordId != null) {
-                claimedRecordIds?.add(dedupResult.matchedRecordId)
-            }
-
-            val effectiveRules = resolveActiveRules(userRules)
-            val effectiveAliases = resolveActiveAliases(merchantAliases)
-
-            // Step 8: Room Database Persistence based on deduplication decision
-            val result = processDedupResult(dedupResult, dao, targetedExpenses, effectiveRules, effectiveAliases)
-            persistenceListener?.invoke(result)
-            result
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
+            DiagnosticEventManager.logEvent(
+                DiagnosticCategory.PERSISTENCE_FAILED,
+                packageName = validated.candidate.packageName,
+                reason = "db_write_error"
+            )
             SecureLogger.e(TAG, "Error persisting validated transaction candidate", e)
-            val res = ExpensePersistenceResult.Error(e, e.message ?: "Database persistence error")
-            persistenceListener?.invoke(res)
-            res
+            ExpensePersistenceResult.Error(e, e.message ?: "Database persistence error")
         }
+        persistenceListener?.invoke(result)
+        return result
     }
 
     internal suspend fun recordsForMatching(
-        expenses: List<Expense>, dao: ExpenseDao, claimed: Set<String>?
+        expenses: List<Expense>, dao: ExpenseDao
     ): List<TransactionRecord> {
-        val available = expenses.filterNot { claimed != null &&
-            (it.id.toString() in claimed || it.notificationKey in claimed) }
-        val evidence = dao.evidenceByExpense(available.map { it.id })
-        return available.map { TransactionRecord.fromExpense(it, evidence[it.id].orEmpty()) }
+        val evidence = dao.evidenceByExpense(expenses.map { it.id })
+        return expenses.map { TransactionRecord.fromExpense(it, evidence[it.id].orEmpty()) }
     }
 
     /**
@@ -421,12 +413,8 @@ object TransactionPersistenceManager {
         dao: ExpenseDao
     ): List<Expense> {
         val key = validated.candidate.sourceNotificationKey
-        if (key.isNotBlank()) {
-            val exactKeyMatch = dao.getExpenseByNotificationKey(key)
-            if (exactKeyMatch != null) {
-                return listOf(exactKeyMatch)
-            }
-        }
+        val sourcePayments = if (key.isBlank()) emptyList() else dao.findSourcePayments(key)
+        if (key.startsWith("sms_") && sourcePayments.isNotEmpty()) return sourcePayments
 
         val candTime = if (validated.candidate.transactionTimestamp > 0) {
             validated.candidate.transactionTimestamp
@@ -443,6 +431,7 @@ object TransactionPersistenceManager {
         val pendingExpenses = dao.getPendingExpensesList()
 
         val candidateMap = LinkedHashMap<Int, Expense>()
+        for (expense in sourcePayments) candidateMap[expense.id] = expense
         for (expense in windowExpenses) {
             candidateMap[expense.id] = expense
         }
@@ -465,219 +454,172 @@ object TransactionPersistenceManager {
         return processValidatedCandidate(validated, database.expenseDao())
     }
 
-    suspend fun processDedupResult(
-        result: TransactionDeduplicationResult,
-        database: AppDatabase,
-        existingExpenses: List<Expense>? = null,
-        userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>? = null,
-        merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>? = null
-    ): ExpensePersistenceResult {
-        ensureInitialized(database)
-        return processDedupResult(result, database.expenseDao(), existingExpenses, userRules, merchantAliases)
-    }
-
-    /**
-     * Executes the persistence operation according to the deduplication decision.
-     * Guaranteed thread-safe via mutex locking.
-     */
-    suspend fun processDedupResult(
+    private suspend fun applyDecision(
         result: TransactionDeduplicationResult,
         dao: ExpenseDao,
-        existingExpenses: List<Expense>? = null,
-        userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>? = null,
-        merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>? = null
-    ): ExpensePersistenceResult = pipelineMutex.withLock {
-        try {
-            val key = result.candidate.candidate.sourceNotificationKey
-            val existingByKey = if (key.isNotBlank()) {
-                dao.getExpenseByNotificationKey(key)
-            } else {
-                null
+        existingExpenses: List<Expense>,
+        userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>?,
+        merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>?
+    ): ExpensePersistenceResult {
+        val candidate = result.candidate.candidate
+        val key = candidate.sourceNotificationKey
+        val matched = result.matchedRecordId?.let { id ->
+            existingExpenses.find { it.notificationKey == id }
+                ?: existingExpenses.find { it.notificationKey.isBlank() && it.id.toString() == id }
+        }
+        // The original Android key stays in transaction_evidence. Only the ledger
+        // identifier is disambiguated, so backups and transfer links stay unique.
+        val storageKey = if ((result.isNew || result.needsReview) && key.isNotBlank() &&
+            existingExpenses.any { it.notificationKey == key }) {
+            val occupied = existingExpenses.mapTo(hashSetOf()) { it.notificationKey }
+            val base = "$key#arc:${candidate.postTime}"
+            if (base !in occupied) base else generateSequence(1) { it + 1 }
+                .map { "$base:$it" }.first { it !in occupied }
+        } else key
+        val candidateAccountId = candidate.accountEnrichment?.accountId
+            ?: (candidate.accountMatchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.id
+        val rawSuffix = candidate.accountSuffix ?: candidate.cardSuffix
+        val candidateAccountSuffix = rawSuffix?.let { AccountIdentityExtractor.safeSuffix(it) }
+            ?: (candidate.accountMatchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.accountSuffix
+
+        return when (result.decision) {
+            DedupDecision.DUPLICATE -> {
+                // Exact duplicate detected!
+                val existing = matched
+                    ?: mapToExpense(candidate, false, userRules = userRules, merchantAliases = merchantAliases)
+
+                val compatibleSuffix = existing.accountSuffix == null || existing.accountSuffix == candidateAccountSuffix
+                val resolvedExisting = if (existing.id > 0 && existing.accountId == null &&
+                    candidateAccountId != null && compatibleSuffix) {
+                    val newSuffix = existing.accountSuffix ?: candidateAccountSuffix
+                    val enriched = existing.copy(
+                        accountId = candidateAccountId,
+                        accountSuffix = newSuffix
+                    )
+                    dao.updateAccountMetadata(existing.id, candidateAccountId, newSuffix)
+                    enriched
+                } else {
+                    existing
+                }
+
+                SecureLogger.d(TAG, "Candidate duplicate skipped for key=$key, reason=${result.reason}")
+                DiagnosticEventManager.logEvent(
+                    DiagnosticCategory.DUPLICATE_SKIPPED,
+                    packageName = candidate.packageName,
+                    reason = result.reason
+                )
+                ExpensePersistenceResult.SkippedDuplicate(resolvedExisting, result.reason, matchResult = candidate.accountMatchResult)
             }
 
-            val candidate = result.candidate.candidate
-            val candidateAccountId = candidate.accountEnrichment?.accountId
-                ?: (candidate.accountMatchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.id
-            val rawSuffix = candidate.accountSuffix ?: candidate.cardSuffix
-            val candidateAccountSuffix = rawSuffix?.let { AccountIdentityExtractor.safeSuffix(it) }
-                ?: (candidate.accountMatchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.accountSuffix
+            DedupDecision.UPDATE_EXISTING -> {
+                // An update to an existing transaction (e.g. status changed from PENDING to SUCCESS)
+                val existing = matched
 
-            when (result.decision) {
-                DedupDecision.DUPLICATE -> {
-                    // Exact duplicate detected!
-                    val existing = existingByKey
-                        ?: (result.matchedRecordId?.let { id ->
-                            existingExpenses?.find { it.id.toString() == id || it.notificationKey == id }
-                        })
-                        ?: (result.matchedRecord?.let { rec ->
-                            existingExpenses?.find { it.id.toString() == rec.id || it.notificationKey == rec.id }
-                        })
-                        ?: mapToExpense(candidate, false, userRules = userRules, merchantAliases = merchantAliases)
-
-                    val resolvedExisting = if (existing.id > 0 && existing.accountId == null && candidateAccountId != null) {
-                        val newSuffix = existing.accountSuffix ?: candidateAccountSuffix
-                        val enriched = existing.copy(
-                            accountId = candidateAccountId,
-                            accountSuffix = newSuffix
-                        )
-                        dao.updateAccountMetadata(existing.id, candidateAccountId, newSuffix)
-                        enriched
+                if (existing == null) {
+                    // Fallback: insert as new if previous record not located
+                    insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases)
+                } else if (existing.source == "MANUAL") {
+                    // Protect user's manual expense: never overwrite manual expense
+                    SecureLogger.i(TAG, "Protecting manual expense id=${existing.id}; skipping overwrite by notification")
+                    ExpensePersistenceResult.SkippedDuplicate(existing, "Protected manual expense cannot be overwritten", matchResult = candidate.accountMatchResult)
+                } else {
+                    val isNowSuccess = candidate.status == TransactionStatus.SUCCESS
+                    val newAmount = if (existing.amount <= 0.0 && (candidate.amount ?: 0.0) > 0.0) {
+                        candidate.amount!!
                     } else {
-                        existing
+                        existing.amount
                     }
+                    val newMerchant = if (isPlaceholderMerchant(existing.merchant) && !isPlaceholderMerchant(candidate.merchant)) {
+                        candidate.merchant!!
+                    } else {
+                        existing.merchant
+                    }
+                    val newNote = enrichNote(existing.note, candidate, "Status: ${candidate.status ?: "SUCCESS"}")
 
-                    SecureLogger.d(TAG, "Candidate duplicate skipped for key=$key, reason=${result.reason}")
-                    DiagnosticEventManager.logEvent(
-                        DiagnosticCategory.DUPLICATE_SKIPPED,
-                        packageName = candidate.packageName,
-                        reason = result.reason
+                    val newAccountId = existing.accountId ?: candidateAccountId
+                    val newAccountSuffix = existing.accountSuffix ?: candidateAccountSuffix
+
+                    val updated = existing.copy(
+                        amount = newAmount,
+                        merchant = newMerchant,
+                        isPending = if (isNowSuccess) false else existing.isPending,
+                        note = newNote,
+                        rawText = candidate.rawContent ?: existing.rawText,
+                        accountId = newAccountId,
+                        accountSuffix = newAccountSuffix
                     )
-                    ExpensePersistenceResult.SkippedDuplicate(resolvedExisting, result.reason, matchResult = candidate.accountMatchResult)
-                }
-
-                DedupDecision.UPDATE_EXISTING -> {
-                    // An update to an existing transaction (e.g. status changed from PENDING to SUCCESS)
-                    val existing = existingByKey
-                        ?: (result.matchedRecordId?.let { id ->
-                            existingExpenses?.find { it.id.toString() == id || it.notificationKey == id }
-                        })
-                        ?: (result.matchedRecord?.let { rec ->
-                            existingExpenses?.find { it.id.toString() == rec.id || it.notificationKey == rec.id }
-                        })
-
-                    if (existing == null) {
-                        // Fallback: insert as new if previous record not located
-                        insertNewCandidate(candidate, result, dao, userRules, merchantAliases)
-                    } else if (existing.source == "MANUAL") {
-                        // Protect user's manual expense: never overwrite manual expense
-                        SecureLogger.i(TAG, "Protecting manual expense id=${existing.id}; skipping overwrite by notification")
-                        ExpensePersistenceResult.SkippedDuplicate(existing, "Protected manual expense cannot be overwritten", matchResult = candidate.accountMatchResult)
-                    } else {
-                        val isNowSuccess = candidate.status == TransactionStatus.SUCCESS
-                        val newAmount = if (existing.amount <= 0.0 && (candidate.amount ?: 0.0) > 0.0) {
-                            candidate.amount!!
-                        } else {
-                            existing.amount
-                        }
-                        val newMerchant = if (isPlaceholderMerchant(existing.merchant) && !isPlaceholderMerchant(candidate.merchant)) {
-                            candidate.merchant!!
-                        } else {
-                            existing.merchant
-                        }
-                        val newNote = enrichNote(existing.note, candidate, "Status: ${candidate.status ?: "SUCCESS"}")
-
-                        val newAccountId = existing.accountId ?: candidateAccountId
-                        val newAccountSuffix = existing.accountSuffix ?: candidateAccountSuffix
-
-                        val updated = existing.copy(
-                            amount = newAmount,
-                            merchant = newMerchant,
-                            isPending = if (isNowSuccess) false else existing.isPending,
-                            note = newNote,
-                            rawText = candidate.rawContent ?: existing.rawText,
-                            accountId = newAccountId,
-                            accountSuffix = newAccountSuffix
-                        )
-                        dao.updateCaptured(updated, TransactionEvidence.from(candidate))
-                        SecureLogger.d(TAG, "Updated existing transaction id=${updated.id} to isPending=${updated.isPending}")
-                        ExpensePersistenceResult.Updated(updated, existing, result.reason, matchResult = candidate.accountMatchResult)
-                    }
-                }
-
-                DedupDecision.CORRELATED -> {
-                    // Cross-source correlation! (e.g. Bank SMS confirms earlier notification)
-                    // Exactly ONE logical Expense is maintained. No duplicate row inserted!
-                    val existing = existingByKey
-                        ?: (result.matchedRecordId?.let { id ->
-                            existingExpenses?.find { it.id.toString() == id || it.notificationKey == id }
-                        })
-                        ?: (result.matchedRecord?.let { rec ->
-                            existingExpenses?.find { it.id.toString() == rec.id || it.notificationKey == rec.id }
-                        })
-
-                    if (existing == null) {
-                        insertNewCandidate(candidate, result, dao, userRules, merchantAliases)
-                    } else if (existing.source == "MANUAL") {
-                        // Protect user's manual expense: never overwrite or modify manual expense fields
-                        SecureLogger.i(TAG, "Protecting manual expense id=${existing.id}; preserving all user manual fields")
-                        ExpensePersistenceResult.SkippedDuplicate(existing, "Protected manual expense preserved without modification", matchResult = candidate.accountMatchResult)
-                    } else {
-                        val isNowSuccess = candidate.status == TransactionStatus.SUCCESS
-                        val correlationDesc = "Correlated (${result.strategy}): ${result.correlationEvidence ?: result.reason}"
-                        val newNote = enrichNote(existing.note, candidate, correlationDesc)
-
-                        // If correlated record confirms a pending transaction, mark it successful
-                        val newIsPending = if (isNowSuccess && existing.isPending) false else existing.isPending
-
-                        val newAccountId = existing.accountId ?: candidateAccountId
-                        val newAccountSuffix = existing.accountSuffix ?: candidateAccountSuffix
-
-                        val newMerchant = if (isPlaceholderMerchant(existing.merchant) && !isPlaceholderMerchant(candidate.merchant)) {
-                            candidate.merchant!!
-                        } else {
-                            existing.merchant
-                        }
-
-                        val enriched = existing.copy(
-                            merchant = newMerchant,
-                            isPending = newIsPending,
-                            note = newNote,
-                            accountId = newAccountId,
-                            accountSuffix = newAccountSuffix
-                        )
-                        dao.updateCaptured(enriched, TransactionEvidence.from(candidate))
-                        SecureLogger.d(TAG, "Correlated transaction id=${enriched.id}, enriched note. Row count preserved.")
-                        ExpensePersistenceResult.Enriched(enriched, correlationDesc, matchResult = candidate.accountMatchResult)
-                    }
-                }
-
-                DedupDecision.NEEDS_REVIEW -> {
-                    // Conflicting signals or ambiguous candidate -> Routes to Pending Expenses!
-                    val amount = candidate.amount
-                    if (amount == null || amount <= 0.0 || amount.isNaN() || amount.isInfinite()) {
-                        return@withLock ExpensePersistenceResult.Rejected("Cannot insert review transaction with invalid amount: $amount")
-                    }
-                    if (existingByKey != null) {
-                        return@withLock ExpensePersistenceResult.SkippedDuplicate(existingByKey, "Already recorded", matchResult = candidate.accountMatchResult)
-                    }
-
-                    val reviewExpense = mapToExpense(
-                        candidate = candidate,
-                        isPending = true,
-                        extraNote = "Needs Review: ${result.reason}",
-                        relationshipType = result.relationshipType,
-                        relationshipId = result.relationshipId,
-                        userRules = userRules,
-                        merchantAliases = merchantAliases
-                    )
-                    val saved = dao.insertCaptured(reviewExpense, TransactionEvidence.from(candidate))
-                    SecureLogger.d(TAG, "Inserted pending review expense id=${saved.id}, reason=${result.reason}")
-                    ExpensePersistenceResult.ReviewPending(saved, result.reason, matchResult = candidate.accountMatchResult)
-                }
-
-                DedupDecision.NEW_TRANSACTION -> {
-                    // Idempotency check: if key already exists, do not duplicate
-                    if (existingByKey != null) {
-                        DiagnosticEventManager.logEvent(
-                            DiagnosticCategory.DUPLICATE_SKIPPED,
-                            packageName = candidate.packageName,
-                            reason = "idempotency_duplicate_key"
-                        )
-                        SecureLogger.d(TAG, "Candidate with key=$key already exists in DB. Skipping duplicate insert.")
-                        return@withLock ExpensePersistenceResult.SkippedDuplicate(existingByKey, "Already recorded with key $key", matchResult = candidate.accountMatchResult)
-                    }
-
-                    insertNewCandidate(candidate, result, dao, userRules, merchantAliases)
+                    dao.updateCaptured(updated, TransactionEvidence.from(candidate))
+                    SecureLogger.d(TAG, "Updated existing transaction id=${updated.id} to isPending=${updated.isPending}")
+                    ExpensePersistenceResult.Updated(updated, existing, result.reason, matchResult = candidate.accountMatchResult)
                 }
             }
-        } catch (e: Exception) {
-            DiagnosticEventManager.logEvent(
-                DiagnosticCategory.PERSISTENCE_FAILED,
-                packageName = result.candidate.candidate.packageName,
-                reason = "db_write_error"
-            )
-            SecureLogger.e(TAG, "Database failure safely handled in processDedupResult", e)
-            ExpensePersistenceResult.Error(e, e.message ?: "Database write failure")
+
+            DedupDecision.CORRELATED -> {
+                // Cross-source correlation! (e.g. Bank SMS confirms earlier notification)
+                // Exactly ONE logical Expense is maintained. No duplicate row inserted!
+                val existing = matched
+
+                if (existing == null) {
+                    insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases)
+                } else if (existing.source == "MANUAL") {
+                    // Protect user's manual expense: never overwrite or modify manual expense fields
+                    SecureLogger.i(TAG, "Protecting manual expense id=${existing.id}; preserving all user manual fields")
+                    ExpensePersistenceResult.SkippedDuplicate(existing, "Protected manual expense preserved without modification", matchResult = candidate.accountMatchResult)
+                } else {
+                    val isNowSuccess = candidate.status == TransactionStatus.SUCCESS
+                    val correlationDesc = "Correlated (${result.strategy}): ${result.correlationEvidence ?: result.reason}"
+                    val newNote = enrichNote(existing.note, candidate, correlationDesc)
+
+                    // If correlated record confirms a pending transaction, mark it successful
+                    val newIsPending = if (isNowSuccess && existing.isPending) false else existing.isPending
+
+                    val newAccountId = existing.accountId ?: candidateAccountId
+                    val newAccountSuffix = existing.accountSuffix ?: candidateAccountSuffix
+
+                    val newMerchant = if (isPlaceholderMerchant(existing.merchant) && !isPlaceholderMerchant(candidate.merchant)) {
+                        candidate.merchant!!
+                    } else {
+                        existing.merchant
+                    }
+
+                    val enriched = existing.copy(
+                        merchant = newMerchant,
+                        isPending = newIsPending,
+                        note = newNote,
+                        accountId = newAccountId,
+                        accountSuffix = newAccountSuffix
+                    )
+                    dao.updateCaptured(enriched, TransactionEvidence.from(candidate))
+                    SecureLogger.d(TAG, "Correlated transaction id=${enriched.id}, enriched note. Row count preserved.")
+                    ExpensePersistenceResult.Enriched(enriched, correlationDesc, matchResult = candidate.accountMatchResult)
+                }
+            }
+
+            DedupDecision.NEEDS_REVIEW -> {
+                // Conflicting signals or ambiguous candidate -> Routes to Pending Expenses!
+                val amount = candidate.amount
+                if (amount == null || amount <= 0.0 || amount.isNaN() || amount.isInfinite()) {
+                    return ExpensePersistenceResult.Rejected("Cannot insert review transaction with invalid amount: $amount")
+                }
+
+                val reviewExpense = mapToExpense(
+                    candidate = candidate,
+                    isPending = true,
+                    extraNote = "Needs Review: ${result.reason}",
+                    relationshipType = result.relationshipType,
+                    relationshipId = result.relationshipId,
+                    userRules = userRules,
+                    merchantAliases = merchantAliases
+                )
+                val saved = dao.insertCaptured(reviewExpense.copy(notificationKey = storageKey), TransactionEvidence.from(candidate))
+                SecureLogger.d(TAG, "Inserted pending review expense id=${saved.id}, reason=${result.reason}")
+                ExpensePersistenceResult.ReviewPending(saved, result.reason, matchResult = candidate.accountMatchResult)
+            }
+
+            DedupDecision.NEW_TRANSACTION -> {
+
+                insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases)
+            }
         }
     }
 
@@ -685,6 +627,7 @@ object TransactionPersistenceManager {
         candidate: StructuredTransactionCandidate,
         result: TransactionDeduplicationResult,
         dao: ExpenseDao,
+        storageKey: String,
         userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>? = null,
         merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>? = null
     ): ExpensePersistenceResult {
@@ -705,7 +648,7 @@ object TransactionPersistenceManager {
             merchantAliases = merchantAliases
         )
 
-        val saved = dao.insertCaptured(expense, TransactionEvidence.from(candidate), result.matchedRecordId)
+        val saved = dao.insertCaptured(expense.copy(notificationKey = storageKey), TransactionEvidence.from(candidate), result.matchedRecordId)
 
         DiagnosticEventManager.logEvent(
             DiagnosticCategory.TRANSACTION_PERSISTED,

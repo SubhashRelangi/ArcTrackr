@@ -211,6 +211,10 @@ open class FakeExpenseDao : ExpenseDao {
         if (key.isBlank()) null else expenses.find { it.notificationKey == key }
     }
 
+    override suspend fun findSourcePayments(key: String): List<Expense> = synchronized(lock) {
+        expenses.filter { it.notificationKey == key || it.notificationKey.startsWith("$key#arc:") }
+    }
+
     override suspend fun findByNotificationKey(key: String): List<Expense> = synchronized(lock) {
         if (key.isBlank()) emptyList() else expenses.filter { it.notificationKey == key }
     }
