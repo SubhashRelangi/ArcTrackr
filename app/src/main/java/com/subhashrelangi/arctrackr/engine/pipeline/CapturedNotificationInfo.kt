@@ -20,6 +20,7 @@ data class NotificationContent(
  * Preserves individual fields separately without concatenation, interpretation,
  * or financial transaction parsing.
  */
+@androidx.annotation.Keep
 data class CapturedNotificationInfo(
     val packageName: String,
     val notificationKey: String,

@@ -1,6 +1,5 @@
 package com.subhashrelangi.arctrackr.service
 import com.subhashrelangi.arctrackr.engine.ingestion.*
-import com.subhashrelangi.arctrackr.engine.persistence.*
 
 import android.app.Notification
 import android.content.ComponentName
@@ -14,7 +13,6 @@ import com.subhashrelangi.arctrackr.security.SecureLogger
 import com.subhashrelangi.arctrackr.settings.MonitoringSettingsRepository
 import com.subhashrelangi.arctrackr.engine.pipeline.CapturedNotificationInfo
 import com.subhashrelangi.arctrackr.engine.pipeline.NotificationContent
-import kotlinx.coroutines.launch
 import java.util.Collections
 
 /**
@@ -24,9 +22,6 @@ import java.util.Collections
  * Does not parse transactions, classify data, or alter persistent databases.
  */
 class NotificationReaderService : NotificationListenerService() {
-
-    private val serviceJob = kotlinx.coroutines.SupervisorJob()
-    private val serviceScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + serviceJob)
 
     companion object {
         private const val TAG = "NotificationReader"
@@ -257,10 +252,18 @@ class NotificationReaderService : NotificationListenerService() {
         _connectionState.value = true
         DiagnosticEventManager.logEvent(DiagnosticCategory.LISTENER_CONNECTED)
         SecureLogger.d(TAG, "NotificationReaderService connected.")
+        // Only recover an observed disconnect gap. Never import an initial notification backlog.
+        val since = applicationContext?.let { NotificationRecovery.reconnect(it) } ?: return
+        val until = System.currentTimeMillis()
+        runCatching { getActiveNotifications() }.getOrNull()
+            ?.filter { it.postTime in since..until }
+            ?.sortedBy { it.postTime }
+            ?.forEach { handleNotification(it) }
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        if (isConnected) applicationContext?.let { NotificationRecovery.disconnected(it) }
         isConnected = false
         _connectionState.value = false
         DiagnosticEventManager.logEvent(DiagnosticCategory.LISTENER_DISCONNECTED)
@@ -274,7 +277,7 @@ class NotificationReaderService : NotificationListenerService() {
 
     override fun onDestroy() {
         super.onDestroy()
-        serviceJob.cancel()
+        if (isConnected) applicationContext?.let { NotificationRecovery.disconnected(it) }
         isConnected = false
         _connectionState.value = false
         DiagnosticEventManager.logEvent(DiagnosticCategory.LISTENER_DISCONNECTED)
@@ -360,13 +363,7 @@ class NotificationReaderService : NotificationListenerService() {
 
             // Step 8: Trigger end-to-end transaction pipeline safely on background IO thread
             if (!isGroupSummary) {
-                serviceScope.launch {
-                    try {
-                        TransactionPersistenceManager.processCapturedNotification(applicationContext, captured)
-                    } catch (e: Exception) {
-                        SecureLogger.e(TAG, "Safe catch: pipeline failure in NotificationReaderService", e)
-                    }
-                }
+                applicationContext?.let { NotificationRecovery.refresh(it, captured) }
             } else {
                 DiagnosticEventManager.logEvent(
                     DiagnosticCategory.NOTIFICATION_IGNORED,

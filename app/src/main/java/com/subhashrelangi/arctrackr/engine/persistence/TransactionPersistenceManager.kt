@@ -120,6 +120,10 @@ object TransactionPersistenceManager {
         merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>? = null
     ): ExpensePersistenceResult {
         val results = processCapturedNotificationAll(captured, dao, accountMatcher, userRules, merchantAliases)
+        return primaryResult(results)
+    }
+
+    private fun primaryResult(results: List<ExpensePersistenceResult>): ExpensePersistenceResult {
         return results.firstOrNull { it is ExpensePersistenceResult.Inserted || it is ExpensePersistenceResult.ReviewPending || it is ExpensePersistenceResult.Updated || it is ExpensePersistenceResult.Enriched }
             ?: results.firstOrNull()
             ?: ExpensePersistenceResult.IgnoredNonFinancial("No transactions processed")
@@ -243,26 +247,27 @@ object TransactionPersistenceManager {
         captured: CapturedNotificationInfo,
         database: AppDatabase = AppDatabase.getDatabase(context)
     ): ExpensePersistenceResult {
-        ensureInitialized(database)
-        val result = processCapturedNotification(captured, database.expenseDao(), matcher)
-        if (result is ExpensePersistenceResult.Inserted && !result.isPending) {
-            BudgetAlertTrigger.onTransactionCommitted(context, result.expense)
+        return primaryResult(processCapturedNotificationAll(context, captured, database))
+    }
+
+    internal suspend fun dispatchCommitted(
+        results: List<ExpensePersistenceResult>,
+        notify: suspend (Expense) -> Unit
+    ) {
+        for (result in results) {
+            if (result is ExpensePersistenceResult.Inserted && !result.isPending) notify(result.expense)
         }
-        return result
     }
 
     suspend fun processCapturedNotificationAll(
         context: Context,
         captured: CapturedNotificationInfo,
-        database: AppDatabase = AppDatabase.getDatabase(context)
+        database: AppDatabase = AppDatabase.getDatabase(context),
+        mayPersist: () -> Boolean = { true }
     ): List<ExpensePersistenceResult> {
         ensureInitialized(database)
-        val results = processCapturedNotificationAll(captured, database.expenseDao(), matcher)
-        for (result in results) {
-            if (result is ExpensePersistenceResult.Inserted && !result.isPending) {
-                BudgetAlertTrigger.onTransactionCommitted(context, result.expense)
-            }
-        }
+        val results = processCapturedNotificationAll(captured, database.expenseDao(), matcher, mayPersist = mayPersist)
+        dispatchCommitted(results) { BudgetAlertTrigger.onTransactionCommitted(context, it) }
         return results
     }
 

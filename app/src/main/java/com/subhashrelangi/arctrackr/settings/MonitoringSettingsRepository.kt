@@ -291,7 +291,9 @@ interface MonitoringSettingsRepository {
                     }
                 } catch (_: Exception) {}
 
-                val instance = SharedPreferencesMonitoringSettingsRepository(prefs) {
+                val instance = SharedPreferencesMonitoringSettingsRepository(prefs, notificationChanged = {
+                    com.subhashrelangi.arctrackr.engine.ingestion.NotificationRecovery.settingsChanged(appContext)
+                }) {
                     com.subhashrelangi.arctrackr.engine.ingestion.SmsSyncJobs.refresh(appContext)
                 }
                 INSTANCE = instance
@@ -376,6 +378,7 @@ object SupportedAppSerializer {
  */
 class SharedPreferencesMonitoringSettingsRepository(
     private val prefs: SharedPreferences,
+    private val notificationChanged: () -> Unit = {},
     private val trackingChanged: () -> Unit = {}
 ) : MonitoringSettingsRepository {
 
@@ -418,6 +421,7 @@ class SharedPreferencesMonitoringSettingsRepository(
         prefs.edit()
             .putBoolean(MonitoringSettingsRepository.KEY_NOTIFICATION_TRACKING_ENABLED, enabled)
             .commit()
+        notificationChanged()
     }
 
     override fun isSmsTrackingEnabled(): Boolean = synchronized(lock) {
@@ -447,6 +451,7 @@ class SharedPreferencesMonitoringSettingsRepository(
             edit.commit()
         }
         trackingChanged()
+        notificationChanged()
     }
 
     override fun setAppEnabled(packageName: String, enabled: Boolean): Unit = synchronized(lock) {
@@ -459,12 +464,14 @@ class SharedPreferencesMonitoringSettingsRepository(
         prefs.edit()
             .putStringSet(MonitoringSettingsRepository.KEY_ENABLED_PACKAGES, currentPackages)
             .apply()
+        notificationChanged()
     }
 
     override fun setEnabledPackages(packages: Set<String>): Unit = synchronized(lock) {
         prefs.edit()
             .putStringSet(MonitoringSettingsRepository.KEY_ENABLED_PACKAGES, packages.toSet())
             .apply()
+        notificationChanged()
     }
 
     override fun getUserAddedApps(): List<SupportedApp> = synchronized(lock) {
@@ -559,7 +566,7 @@ class SharedPreferencesMonitoringSettingsRepository(
             prefs.edit()
                 .putStringSet(MonitoringSettingsRepository.KEY_USER_ADDED_APPS, serializedSet)
                 .putStringSet(MonitoringSettingsRepository.KEY_ENABLED_PACKAGES, currentPackages)
-                .commit()
+                .commit().also { if (it) notificationChanged() }
         } catch (e: Throwable) {
             false
         }
@@ -709,6 +716,7 @@ class SharedPreferencesMonitoringSettingsRepository(
             .remove(MonitoringSettingsRepository.KEY_USER_ADDED_APPS)
             .apply()
         trackingChanged()
+        notificationChanged()
     }
 }
 
