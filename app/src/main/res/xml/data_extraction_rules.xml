@@ -7,6 +7,7 @@
 <data-extraction-rules>
     <cloud-backup>
         <!-- Exclude all SQLite databases and sidecars from unencrypted Google Cloud backup -->
+        <exclude domain="sharedpref" path="sms_sync.xml" />
         <exclude domain="database" path="." />
         <exclude domain="database" path="arctrackr_database" />
         <exclude domain="root" path="databases" />
@@ -19,6 +20,7 @@
     <device-transfer>
         <!-- Exclude all SQLite databases and sidecars from unencrypted device-to-device migration -->
         <!-- Financial data must be moved using password-protected AES-256-GCM encrypted backups -->
+        <exclude domain="sharedpref" path="sms_sync.xml" />
         <exclude domain="database" path="." />
         <exclude domain="database" path="arctrackr_database" />
         <exclude domain="root" path="databases" />

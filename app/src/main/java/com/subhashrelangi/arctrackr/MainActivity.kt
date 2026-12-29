@@ -244,6 +244,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.subhashrelangi.arctrackr.engine.ingestion.SmsSyncJobs.refresh(this)
         val privacyManager = com.subhashrelangi.arctrackr.security.PrivacySettingsManager.getInstance(this)
         if (!BuildConfig.DEBUG && privacyManager.isScreenSecurityEnabled()) {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)

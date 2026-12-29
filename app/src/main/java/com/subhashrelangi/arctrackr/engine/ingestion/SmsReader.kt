@@ -206,7 +206,7 @@ class AndroidSmsReader(
             val subIdIndex = c.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID)
 
             while (c.moveToNext()) {
-                try {
+                val record = try {
                     if (idIndex < 0 || c.isNull(idIndex)) {
                         SecureLogger.w(TAG, "Skipping SMS row: missing _id column or null id")
                         continue
@@ -250,7 +250,7 @@ class AndroidSmsReader(
                         null
                     }
 
-                    val record = SmsRecord(
+                    SmsRecord(
                         id = id,
                         address = address,
                         body = body,
@@ -260,15 +260,18 @@ class AndroidSmsReader(
                         subscriptionId = subscriptionId
                     )
 
-                    totalRead++
-                    val shouldContinue = onRecord(record)
-                    if (!shouldContinue) {
-                        SecureLogger.d(TAG, "SMS reading halted early by caller after $totalRead records")
-                        break
-                    }
+                } catch (e: SecurityException) {
+                    return SmsReadResult.PermissionRequired
                 } catch (e: Exception) {
-                    // Privacy: Never log raw SMS body!
-                    SecureLogger.w(TAG, "Skipping malformed SMS row: ${e.javaClass.simpleName}", e)
+                    SecureLogger.w(TAG, "Skipping malformed SMS row: ${e.javaClass.simpleName}")
+                    continue
+                }
+
+                // A consumer failure must not be treated as a malformed provider row.
+                totalRead++
+                if (!onRecord(record)) {
+                    SecureLogger.d(TAG, "SMS reading halted early by caller after $totalRead records")
+                    break
                 }
             }
         }

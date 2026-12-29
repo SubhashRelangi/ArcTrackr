@@ -177,7 +177,7 @@ class HistoricalSmsImportManager(
 
         val scannedItems = mutableListOf<ScannedTransactionItem>()
         val claimedRecordIds = mutableSetOf<String>()
-        val inScanSeenRecords = mutableListOf<TransactionRecord>()
+        val inScanSeenRecords = SmsPreviewIndex()
         val tombstonedKeys = dao.getAllTombstonedSmsSourceKeys().toSet()
         val totalEstimatedMessages = smsReader.getMessageCount(startTimeMillis, endTimeMillis)
         dispatchScanProgress(0, totalEstimatedMessages, 0, 0, 0, progressCallback)
@@ -246,7 +246,7 @@ class HistoricalSmsImportManager(
                 }
 
                 // Combine DB records with prior in-scan candidates to prevent intra-scan duplicates
-                val candidatePool = existingRecordsFromDb + inScanSeenRecords
+                val candidatePool = existingRecordsFromDb + inScanSeenRecords.candidates(candidate)
 
                 val dedupResult = TransactionDeduplicator.evaluate(validated, candidatePool, claimedRecordIds)
                 if (dedupResult.matchedRecordId != null) {

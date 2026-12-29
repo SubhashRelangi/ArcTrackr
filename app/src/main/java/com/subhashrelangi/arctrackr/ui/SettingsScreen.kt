@@ -3,6 +3,10 @@ package com.subhashrelangi.arctrackr.ui
 import com.subhashrelangi.arctrackr.ui.core.ArcFloatingAddExpenseButton
 import com.subhashrelangi.arctrackr.ui.core.ArcModalBottomSheet
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.subhashrelangi.arctrackr.engine.ingestion.SmsPermissionHelper
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -145,8 +149,16 @@ fun SettingsScreen(
     var userPrefGlobalEnabled by remember {
         mutableStateOf(settingsRepo.getSettings().globalEnabled)
     }
-    var smsTracking by remember {
-        mutableStateOf(settingsRepo.isSmsTrackingEnabled())
+    fun smsEnabled() = settingsRepo.isSmsTrackingEnabled() && settingsRepo.smsTrackingSince() > 0 &&
+        SmsPermissionHelper.isSmsPermissionGranted(context)
+    var smsTracking by remember { mutableStateOf(smsEnabled()) }
+    fun changeSmsTracking(enabled: Boolean) {
+        settingsRepo.setSmsTrackingEnabled(enabled)
+        smsTracking = smsEnabled()
+    }
+    val requestSms = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        changeSmsTracking(granted)
+        if (!granted) Toast.makeText(context, "SMS tracking is off. Allow SMS access in app settings to enable it.", Toast.LENGTH_LONG).show()
     }
     var notifTracking by remember {
         mutableStateOf(settingsRepo.isNotificationTrackingEnabled())
@@ -156,7 +168,7 @@ fun SettingsScreen(
     val appLockEnabled by privacyManager.appLockFlow.collectAsState()
 
     val effectiveListenerBound = isServiceConnected || isListenerConnected
-    val effectiveAutoTracking = userPrefGlobalEnabled && hasNotifAccess && effectiveListenerBound
+    val effectiveAutoTracking = userPrefGlobalEnabled && (smsTracking || (hasNotifAccess && effectiveListenerBound))
     val effectiveNotifTracking = notifTracking && hasNotifAccess && effectiveListenerBound
 
     val notifRepo = remember { NotificationSettingsRepository.getInstance(context) }
@@ -176,7 +188,7 @@ fun SettingsScreen(
                 hasNotifAccess = granted
                 isListenerConnected = NotificationReaderService.isConnected
                 userPrefGlobalEnabled = settingsRepo.getSettings().globalEnabled
-                smsTracking = settingsRepo.isSmsTrackingEnabled()
+                smsTracking = smsEnabled()
                 notifTracking = settingsRepo.isNotificationTrackingEnabled()
                 if (pendingPermissionAction == "AUTO_TRACKING") {
                     pendingPermissionAction = null
@@ -537,7 +549,7 @@ fun SettingsScreen(
                                         .padding(horizontal = 6.dp, vertical = 1.dp)
                                 ) {
                                     Text(
-                                        text = if (effectiveAutoTracking) "Active • Service Bound" else "Inactive • Disconnected",
+                                        text = if (effectiveAutoTracking) "Active" else "Inactive",
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = if (effectiveAutoTracking) (if (ArcColors.isDark) Color(0xFF34D399) else Color(0xFF15803D)) else ArcColors.TextSecondary
@@ -546,7 +558,7 @@ fun SettingsScreen(
                             }
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = "Real-time local event listener pipeline active in memory.",
+                                text = "Track payments locally from your enabled sources.",
                                 fontSize = 11.5.sp,
                                 color = ArcColors.TextSecondary
                             )
@@ -558,7 +570,7 @@ fun SettingsScreen(
                             checked = effectiveAutoTracking,
                             onCheckedChange = { isEnabled ->
                                 if (isEnabled) {
-                                    if (!NotificationPermissionHelper.isNotificationAccessGranted(context)) {
+                                    if (!smsTracking && !NotificationPermissionHelper.isNotificationAccessGranted(context)) {
                                         pendingPermissionAction = "AUTO_TRACKING"
                                         NotificationPermissionHelper.openNotificationAccessSettings(context)
                                     } else {
@@ -669,12 +681,17 @@ fun SettingsScreen(
                         SettingsSwitchRowItem(
                             icon = Icons.Outlined.Chat,
                             title = "SMS Messages",
-                            subtitle = "Read incoming bank transaction notifications locally",
+                            subtitle = if (smsTracking && !userPrefGlobalEnabled) "Paused until automatic tracking resumes"
+                                else "Read new transaction SMS on this device, including in the background. Older messages require a manual import.",
+                            subtitleLines = 4,
                             checked = smsTracking,
-                            enabled = effectiveAutoTracking,
-                            onCheckedChange = { isEnabled ->
-                                smsTracking = isEnabled
-                                settingsRepo.setSmsTrackingEnabled(isEnabled)
+                            enabled = !settingsRepo.isDemoMode(),
+                            onCheckedChange = { enabled ->
+                                if (enabled && !SmsPermissionHelper.isSmsPermissionGranted(context)) {
+                                    requestSms.launch(Manifest.permission.READ_SMS)
+                                } else {
+                                    changeSmsTracking(enabled)
+                                }
                             }
                         )
                     }
@@ -1841,6 +1858,7 @@ private fun SettingsSwitchRowItem(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     isLast: Boolean = false,
+    subtitleLines: Int = 1,
     enabled: Boolean = true
 ) {
     val alpha = if (enabled) 1f else 0.38f
@@ -1881,7 +1899,7 @@ private fun SettingsSwitchRowItem(
                     text = subtitle,
                     fontSize = 11.5.sp,
                     color = ArcColors.TextMuted,
-                    maxLines = 1,
+                    maxLines = subtitleLines,
                     overflow = TextOverflow.Ellipsis
                 )
             }

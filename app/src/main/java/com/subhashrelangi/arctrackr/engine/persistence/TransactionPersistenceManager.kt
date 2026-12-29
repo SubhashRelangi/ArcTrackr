@@ -5,6 +5,7 @@ import com.subhashrelangi.arctrackr.engine.ingestion.DiagnosticCategory
 import com.subhashrelangi.arctrackr.engine.pipeline.*
 
 import android.content.Context
+import com.subhashrelangi.arctrackr.utils.IgnoreRule
 import com.subhashrelangi.arctrackr.data.AppDatabase
 import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.data.ExpenseDao
@@ -132,10 +133,12 @@ object TransactionPersistenceManager {
         dao: ExpenseDao,
         accountMatcher: KnownFinancialAccountMatcher? = matcher,
         userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>? = null,
-        merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>? = null
+        merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>? = null,
+        ignoreRules: List<IgnoreRule> = emptyList(),
+        mayPersist: () -> Boolean = { true }
     ): List<ExpensePersistenceResult> {
         return try {
-            val candidates = when (val analysis = TransactionAnalysis.analyze(captured, TransactionAnalysis.Mode.DIRECT)) {
+            val candidates = when (val analysis = TransactionAnalysis.analyze(captured, TransactionAnalysis.Mode.DIRECT, ignoreRules)) {
                 is TransactionAnalysis.Candidates -> analysis.items
                 is TransactionAnalysis.Ignored -> {
                     SecureLogger.d(TAG, "Notification ${captured.notificationKey} ignored: ${analysis.reason}")
@@ -215,12 +218,15 @@ object TransactionPersistenceManager {
                     dao = dao,
                     claimedRecordIds = claimedRecordIds,
                     userRules = activeRules,
-                    merchantAliases = activeAliases
+                    merchantAliases = activeAliases,
+                    mayPersist = mayPersist
                 )
                 results.add(res)
             }
 
             results
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             SecureLogger.e(TAG, "Unhandled error in processCapturedNotificationAll", e)
             val res = ExpensePersistenceResult.Error(e, e.message ?: "Pipeline processing error")
@@ -275,10 +281,15 @@ object TransactionPersistenceManager {
     suspend fun processSourceEvent(
         context: Context,
         event: TransactionSourceEvent,
-        database: AppDatabase = AppDatabase.getDatabase(context)
+        database: AppDatabase = AppDatabase.getDatabase(context),
+        ignoreRules: List<IgnoreRule> = emptyList(),
+        mayPersist: () -> Boolean = { true }
     ): List<ExpensePersistenceResult> {
         ensureInitialized(database)
-        val results = processSourceEvent(event, database.expenseDao())
+        val results = processCapturedNotificationAll(
+            event.toCapturedNotificationInfo(), database.expenseDao(),
+            ignoreRules = ignoreRules, mayPersist = mayPersist
+        )
         for (result in results) {
             if (result is ExpensePersistenceResult.Inserted && !result.isPending) {
                 BudgetAlertTrigger.onTransactionCommitted(context, result.expense)
@@ -339,7 +350,8 @@ object TransactionPersistenceManager {
         dao: ExpenseDao,
         claimedRecordIds: MutableSet<String>? = null,
         userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>? = null,
-        merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>? = null
+        merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>? = null,
+        mayPersist: () -> Boolean = { true }
     ): ExpensePersistenceResult {
         if (validated.isRejected) {
             val reason = validated.rejectionReasons.joinToString("; ").ifBlank { "Validation rejected" }
@@ -373,6 +385,9 @@ object TransactionPersistenceManager {
                     val expenses = findTargetedCandidates(validated, dao)
                     val records = recordsForMatching(expenses, dao)
                     val decision = TransactionDeduplicator.evaluate(validated, records, claimedRecordIds.orEmpty())
+                    if (!mayPersist()) {
+                        return@withLedgerTransaction ExpensePersistenceResult.Rejected("Source tracking was disabled")
+                    }
                     matchedId = decision.matchedRecordId
                     applyDecision(decision, dao, expenses, rules, aliases)
                 }

@@ -11,6 +11,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
         if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            com.subhashrelangi.arctrackr.engine.ingestion.SmsSyncJobs.refresh(context)
             NotificationChannelManager.createAllChannels(context)
             DailyNotificationScheduler.scheduleAll(context)
             com.subhashrelangi.arctrackr.service.NotificationReaderService.ensureListenerConnected(context)

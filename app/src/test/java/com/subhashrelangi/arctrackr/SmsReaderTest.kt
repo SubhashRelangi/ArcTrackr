@@ -472,6 +472,18 @@ class SmsReaderTest {
     // =========================================================================
 
     @Test
+    fun consumerFailureClosesCursorAndDoesNotReportSuccessfulScan() {
+        var closed = false
+        val cursor = createFakeCursor(AndroidSmsReader.PROJECTION,
+            listOf(arrayOf<Any?>(1L, "BANK", "Test body", 1000L, 1, 1, null)),
+            onClose = { closed = true })
+        val reader = AndroidSmsReader(dummyContext, { true }) { _, _, _, _, _ -> cursor }
+        val failure = runCatching { reader.readSms(0L, 2000L) { error("consumer failed") } }
+        assertTrue(failure.exceptionOrNull() is IllegalStateException)
+        assertTrue(closed)
+    }
+
+    @Test
     fun test13_streamingEarlyStop_stopsImmediatelyWhenCallbackReturnsFalse() {
         var cursorClosed = false
         val columns = AndroidSmsReader.PROJECTION

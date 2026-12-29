@@ -132,6 +132,9 @@ interface MonitoringSettingsRepository {
      */
     fun setSmsTrackingEnabled(enabled: Boolean) {}
 
+    /** A historical read grant or the legacy default-on switch is not an opt-in. */
+    fun smsTrackingSince(): Long = 0L
+
     /**
      * Returns whether the initial historical SMS import has been completed.
      */
@@ -244,6 +247,7 @@ interface MonitoringSettingsRepository {
         const val KEY_USER_ADDED_APPS = "user_added_apps"
         const val LEGACY_KEY_AUTO_TRACKING = "isAutoTrackingEnabled"
         const val KEY_NOTIFICATION_TRACKING_ENABLED = "isNotificationTrackingEnabled"
+        const val KEY_SMS_TRACKING_SINCE = "sms_tracking_since"
         const val KEY_SMS_TRACKING_ENABLED = "isSmsTrackingEnabled"
         const val KEY_INITIAL_SMS_IMPORT_COMPLETED = "initial_sms_import_completed"
         const val KEY_INITIAL_ONBOARDING_COMPLETED = "initial_onboarding_completed"
@@ -279,6 +283,7 @@ interface MonitoringSettingsRepository {
                     if (recordedInstallTime != currentInstallTime) {
                         prefs.edit {
                             putLong("last_recorded_install_time", currentInstallTime)
+                            remove(KEY_SMS_TRACKING_SINCE)
                             putBoolean(KEY_INITIAL_ONBOARDING_COMPLETED, false)
                             putBoolean(KEY_IS_DEMO_MODE, false)
                             putBoolean(KEY_SETUP_IN_PROGRESS, false)
@@ -286,7 +291,9 @@ interface MonitoringSettingsRepository {
                     }
                 } catch (_: Exception) {}
 
-                val instance = SharedPreferencesMonitoringSettingsRepository(prefs)
+                val instance = SharedPreferencesMonitoringSettingsRepository(prefs) {
+                    com.subhashrelangi.arctrackr.engine.ingestion.SmsSyncJobs.refresh(appContext)
+                }
                 INSTANCE = instance
                 instance
             }
@@ -368,7 +375,8 @@ object SupportedAppSerializer {
  * Preserves existing settings, provides backward compatibility, and persists user-added apps.
  */
 class SharedPreferencesMonitoringSettingsRepository(
-    private val prefs: SharedPreferences
+    private val prefs: SharedPreferences,
+    private val trackingChanged: () -> Unit = {}
 ) : MonitoringSettingsRepository {
 
     private val lock = Any()
@@ -416,17 +424,29 @@ class SharedPreferencesMonitoringSettingsRepository(
         prefs.getBoolean(MonitoringSettingsRepository.KEY_SMS_TRACKING_ENABLED, true)
     }
 
-    override fun setSmsTrackingEnabled(enabled: Boolean): Unit = synchronized(lock) {
-        prefs.edit()
-            .putBoolean(MonitoringSettingsRepository.KEY_SMS_TRACKING_ENABLED, enabled)
-            .commit()
+    override fun smsTrackingSince(): Long =
+        prefs.getLong(MonitoringSettingsRepository.KEY_SMS_TRACKING_SINCE, 0L)
+
+    override fun setSmsTrackingEnabled(enabled: Boolean) {
+        synchronized(lock) {
+            prefs.edit()
+                .putBoolean(MonitoringSettingsRepository.KEY_SMS_TRACKING_ENABLED, enabled)
+                .putLong(MonitoringSettingsRepository.KEY_SMS_TRACKING_SINCE, if (enabled) System.currentTimeMillis() else 0L)
+                .commit()
+        }
+        trackingChanged()
     }
 
-    override fun setGlobalEnabled(enabled: Boolean): Unit = synchronized(lock) {
-        prefs.edit()
-            .putBoolean(MonitoringSettingsRepository.KEY_GLOBAL_ENABLED, enabled)
-            .putBoolean(MonitoringSettingsRepository.LEGACY_KEY_AUTO_TRACKING, enabled)
-            .commit()
+    override fun setGlobalEnabled(enabled: Boolean) {
+        synchronized(lock) {
+            val resumeSms = enabled && !getSettings().globalEnabled && smsTrackingSince() > 0
+            val edit = prefs.edit()
+                .putBoolean(MonitoringSettingsRepository.KEY_GLOBAL_ENABLED, enabled)
+                .putBoolean(MonitoringSettingsRepository.LEGACY_KEY_AUTO_TRACKING, enabled)
+            if (resumeSms) edit.putLong(MonitoringSettingsRepository.KEY_SMS_TRACKING_SINCE, System.currentTimeMillis())
+            edit.commit()
+        }
+        trackingChanged()
     }
 
     override fun setAppEnabled(packageName: String, enabled: Boolean): Unit = synchronized(lock) {
@@ -681,12 +701,14 @@ class SharedPreferencesMonitoringSettingsRepository(
             .putBoolean(MonitoringSettingsRepository.KEY_GLOBAL_ENABLED, true)
             .putBoolean(MonitoringSettingsRepository.LEGACY_KEY_AUTO_TRACKING, true)
             .putBoolean(MonitoringSettingsRepository.KEY_NOTIFICATION_TRACKING_ENABLED, true)
+            .remove(MonitoringSettingsRepository.KEY_SMS_TRACKING_SINCE)
             .putBoolean(MonitoringSettingsRepository.KEY_SMS_TRACKING_ENABLED, true)
             .putBoolean(MonitoringSettingsRepository.KEY_INITIAL_SMS_IMPORT_COMPLETED, wasInitialCompleted)
             .putBoolean(MonitoringSettingsRepository.KEY_IS_DEMO_MODE, false)
             .putStringSet(MonitoringSettingsRepository.KEY_ENABLED_PACKAGES, AppCatalog.defaultEnabledPackages)
             .remove(MonitoringSettingsRepository.KEY_USER_ADDED_APPS)
             .apply()
+        trackingChanged()
     }
 }
 
@@ -704,6 +726,8 @@ class InMemoryMonitoringSettingsRepository(
     private var globalEnabled: Boolean = initialGlobalEnabled
     private var isNotificationTracking: Boolean = initialNotificationTrackingEnabled
     private var isSmsTracking: Boolean = initialSmsTrackingEnabled
+    private var since = 0L
+    override fun smsTrackingSince() = synchronized(lock) { since }
     private val enabledPackages: MutableSet<String> = initialEnabledPackages.toMutableSet()
     private val userAddedApps: MutableList<SupportedApp> = mutableListOf()
 
@@ -729,9 +753,11 @@ class InMemoryMonitoringSettingsRepository(
 
     override fun setSmsTrackingEnabled(enabled: Boolean): Unit = synchronized(lock) {
         isSmsTracking = enabled
+        since = if (enabled) System.currentTimeMillis() else 0L
     }
 
     override fun setGlobalEnabled(enabled: Boolean): Unit = synchronized(lock) {
+        if (enabled && !globalEnabled && since > 0) since = System.currentTimeMillis()
         globalEnabled = enabled
     }
 
@@ -912,6 +938,7 @@ class InMemoryMonitoringSettingsRepository(
         globalEnabled = true
         isNotificationTracking = true
         isSmsTracking = true
+        since = 0L
         isDemoMode = false
         // initialSmsImportCompleted is preserved as onboarding state is first-time only
         enabledPackages.clear()

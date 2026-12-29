@@ -436,7 +436,7 @@ object TransactionDeduplicator {
     /**
      * Extracts all candidate reference strings for reference-based matching.
      */
-    private fun extractReferenceSet(c: StructuredTransactionCandidate): Set<String> {
+    internal fun extractReferenceSet(c: StructuredTransactionCandidate): Set<String> {
         val set = mutableSetOf<String>()
         c.referenceId?.trim()?.let { if (it.length >= 4) set.add(it) }
         c.upiTransactionId?.trim()?.let { if (it.length >= 4) set.add(it) }
@@ -448,7 +448,7 @@ object TransactionDeduplicator {
     /**
      * Extracts all reference strings from a [TransactionRecord].
      */
-    private fun extractReferenceSet(r: TransactionRecord): Set<String> {
+    internal fun extractReferenceSet(r: TransactionRecord): Set<String> {
         val set = mutableSetOf<String>()
         for (event in r.evidence) {
             listOfNotNull(event.referenceId, event.utr, event.rrn, event.upiTransactionId)

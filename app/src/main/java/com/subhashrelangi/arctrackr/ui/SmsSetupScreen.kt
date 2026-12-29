@@ -531,10 +531,8 @@ fun SmsSetupScreen(
 
     // Permission launcher for SMS
     val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val granted = permissions[Manifest.permission.READ_SMS] == true ||
-                permissions[Manifest.permission.RECEIVE_SMS] == true
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
         hasSmsPermission = granted
         if (granted) {
             SmsPermissionHelper.setInitialImportCompleted(context, true)
@@ -930,12 +928,7 @@ fun SmsSetupScreen(
                             enabled = !isScanning,
                             onClick = {
                                 if (!hasSmsPermission) {
-                                    permissionLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.READ_SMS,
-                                            Manifest.permission.RECEIVE_SMS
-                                        )
-                                    )
+                                    permissionLauncher.launch(Manifest.permission.READ_SMS)
                                 } else {
                                     startScan()
                                 }
