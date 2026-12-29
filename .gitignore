@@ -13,6 +13,7 @@ local.properties
 .kotlin/
 referenceImages/
 .vscode/
+ARCMIND_ENGINE_AUDIT.md
 /*.png
 # Android release signing
 *.jks
