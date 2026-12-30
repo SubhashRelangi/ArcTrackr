@@ -45,7 +45,10 @@ import com.subhashrelangi.arctrackr.engine.pipeline.DedupDecision
 import com.subhashrelangi.arctrackr.engine.account.FinancialAccountGroup
 import com.subhashrelangi.arctrackr.engine.account.FinancialAccountGrouper
 import com.subhashrelangi.arctrackr.ui.theme.ArcColors
+import com.subhashrelangi.arctrackr.engine.ingestion.HistoricalImportCoordinator
+import com.subhashrelangi.arctrackr.engine.ingestion.HistoricalImportEngine
 import com.subhashrelangi.arctrackr.engine.ingestion.HistoricalSmsImportManager
+import com.subhashrelangi.arctrackr.engine.ingestion.StartImportOutcome
 import com.subhashrelangi.arctrackr.engine.account.InstrumentType
 import com.subhashrelangi.arctrackr.engine.account.ScannedTransactionItem
 import com.subhashrelangi.arctrackr.engine.ingestion.SmsImportResult
@@ -125,6 +128,10 @@ fun SettingsSmsImportScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settingsRepo = remember { MonitoringSettingsRepository.getInstance(context) }
+    val importEngine = remember { HistoricalImportCoordinator.getEngine(context) }
+    val coordinatorSnapshot by importEngine.state.collectAsState()
+    var activeImportSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showCancelImportDialog by remember { mutableStateOf(false) }
     val importManager = remember { HistoricalSmsImportManager.create(context) }
 
     // Sequential stage state
@@ -163,8 +170,13 @@ fun SettingsSmsImportScreen(
     var expandedGroupIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isImporting by remember { mutableStateOf(false) }
 
-    // Completion state
-    var importResultSuccess by remember { mutableStateOf<SmsImportResult.Success?>(null) }
+    LaunchedEffect(Unit) {
+        val latest = importEngine.refreshLatest()
+        if (latest != null && (latest.isActive || latest.session.stateEnum == com.subhashrelangi.arctrackr.data.HistoricalImportState.PARTIAL)) {
+            activeImportSessionId = latest.sessionId
+            currentStage = SmsImportStage.COMPLETE
+        }
+    }
 
     // Date formatters
     val fullDateFormat = remember { SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH) }
@@ -297,51 +309,24 @@ fun SettingsSmsImportScreen(
                 } else if (result is SmsScanResult.Cancelled) {
                     currentStage = SmsImportStage.TIME_SELECTION
                 } else {
-                    scanResultSuccess = SmsScanResult.Success(
-                        startTimeMillis = startDateMillis,
-                        endTimeMillis = endDateMillis,
-                        messagesScanned = messagesScannedCount,
-                        financialMessages = financialMessagesCount,
-                        nonFinancialMessages = 0,
-                        noiseMessages = 0,
-                        transactionCandidatesCount = 0,
-                        newTransactionsCount = 0,
-                        duplicatesCount = 0,
-                        correlationsCount = 0,
-                        pendingReviewCount = 0,
-                        rejectedCount = 0,
-                        totalDebitAmount = 0.0,
-                        totalCreditAmount = 0.0,
-                        scannedItems = emptyList(),
-                        accountGroups = emptyList()
-                    )
-                    selectedItemIds = emptySet()
-                    currentStage = SmsImportStage.REVIEW
+                    val errorMsg = when (result) {
+                        is SmsScanResult.PermissionRequired -> "SMS permission is required to scan your inbox."
+                        is SmsScanResult.Failure -> "Scan failed: ${result.message}"
+                        else -> "Scan could not be completed."
+                    }
+                    Toast.makeText(context, errorMsg, Toast.LENGTH_LONG).show()
+                    currentStage = SmsImportStage.TIME_SELECTION
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) {
-                    return@launch
+                    throw e
                 }
-                scanResultSuccess = SmsScanResult.Success(
-                    startTimeMillis = startDateMillis,
-                    endTimeMillis = endDateMillis,
-                    messagesScanned = messagesScannedCount,
-                    financialMessages = 0,
-                    nonFinancialMessages = 0,
-                    noiseMessages = 0,
-                    transactionCandidatesCount = 0,
-                    newTransactionsCount = 0,
-                    duplicatesCount = 0,
-                    correlationsCount = 0,
-                    pendingReviewCount = 0,
-                    rejectedCount = 0,
-                    totalDebitAmount = 0.0,
-                    totalCreditAmount = 0.0,
-                    scannedItems = emptyList(),
-                    accountGroups = emptyList()
-                )
-                selectedItemIds = emptySet()
-                currentStage = SmsImportStage.REVIEW
+                Toast.makeText(
+                    context,
+                    "Scan failed: ${e.message ?: e.javaClass.simpleName}",
+                    Toast.LENGTH_LONG
+                ).show()
+                currentStage = SmsImportStage.TIME_SELECTION
             }
         }
     }
@@ -366,37 +351,48 @@ fun SettingsSmsImportScreen(
         }
     }
 
-    // Execute real backend import reconciliation
+    // Execute real backend import reconciliation via process-scoped coordinator
     fun executeImport() {
-        if (isImporting) return
+        if (isImporting || coordinatorSnapshot?.isActive == true) return
         val res = scanResultSuccess ?: return
+        if (selectedItemIds.isEmpty()) {
+            Toast.makeText(context, "Select at least one transaction to import.", Toast.LENGTH_SHORT).show()
+            return
+        }
         isImporting = true
 
         scope.launch {
             try {
-                val realResult = withContext(Dispatchers.IO) {
-                    importManager.importTransactions(
+                val outcome = withContext(Dispatchers.IO) {
+                    importEngine.startImport(
                         scanResult = res,
                         selectedGroupIds = null,
-                        selectedItemIds = selectedItemIds
+                        selectedItemIds = selectedItemIds,
+                        origin = HistoricalImportEngine.ORIGIN_SETTINGS,
+                        launchAsync = true
                     )
                 }
-                if (realResult is SmsImportResult.Success) {
-                    importResultSuccess = realResult
-                    settingsRepo.setInitialSmsImportCompleted(true)
-                    SmsPermissionHelper.setInitialImportCompleted(context, true)
-                    isImporting = false
-                    currentStage = SmsImportStage.COMPLETE
-                } else if (realResult is SmsImportResult.Failure) {
-                    isImporting = false
-                    Toast.makeText(context, "Import failed: ${realResult.message}", Toast.LENGTH_SHORT).show()
-                } else {
-                    isImporting = false
-                    currentStage = SmsImportStage.TIME_SELECTION
+                when (outcome) {
+                    is StartImportOutcome.Started -> {
+                        activeImportSessionId = outcome.sessionId
+                        settingsRepo.setInitialSmsImportCompleted(true)
+                        SmsPermissionHelper.setInitialImportCompleted(context, true)
+                        currentStage = SmsImportStage.COMPLETE
+                    }
+                    is StartImportOutcome.AlreadyRunning -> {
+                        activeImportSessionId = outcome.sessionId
+                        currentStage = SmsImportStage.COMPLETE
+                    }
+                    is StartImportOutcome.Rejected -> {
+                        Toast.makeText(context, outcome.reason, Toast.LENGTH_SHORT).show()
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                isImporting = false
                 Toast.makeText(context, "Import failed: ${e.message}", Toast.LENGTH_SHORT).show()
+            } finally {
+                isImporting = false
             }
         }
     }
@@ -622,41 +618,7 @@ fun SettingsSmsImportScreen(
                         }
 
                         SmsImportStage.COMPLETE -> {
-                            Button(
-                                onClick = onNavigateToLedger,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp),
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ArcColors.Primary,
-                                    contentColor = Color.White
-                                )
-                            ) {
-                                Text(
-                                    text = "View in Ledger",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-
-                            OutlinedButton(
-                                onClick = onNavigateBack,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp),
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = Color(0xFF334155)
-                                )
-                            ) {
-                                Text(
-                                    text = "Return to Settings",
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
+                            // Action buttons are rendered inside HistoricalImportProgressView / HistoricalImportSummaryView.
                         }
                     }
                 }
@@ -1421,113 +1383,55 @@ fun SettingsSmsImportScreen(
                 // COMPLETE STAGE: Celebratory Ingestion Finished
                 // ====================================================
                 SmsImportStage.COMPLETE -> {
-                    val res = importResultSuccess
-                    val inserted = res?.insertedCount ?: 0
-                    val totalVol = (res?.totalAmountImported ?: 0.0) + (res?.totalIncomeImported ?: 0.0)
-                    val duplicatesSkipped = res?.duplicatesSkippedCount ?: 0
-
-                    val formattedVolume = if (totalVol % 1.0 == 0.0) {
-                        String.format(Locale.ENGLISH, "₹%,.0f", totalVol)
-                    } else {
-                        String.format(Locale.ENGLISH, "₹%,.2f", totalVol)
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = 16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(86.dp)
-                                .background(if (ArcColors.isDark) Color(0xFF064E3B) else Color(0xFFE8F5E9), CircleShape)
-                                .border(2.dp, if (ArcColors.isDark) Color(0xFF059669) else Color(0xFFA7F3D0), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = "Success",
-                                tint = ArcColors.Primary,
-                                modifier = Modifier.size(52.dp)
+                    val snap = coordinatorSnapshot
+                    if (snap != null && (activeImportSessionId == null || snap.sessionId == activeImportSessionId)) {
+                        if (snap.isActive) {
+                            HistoricalImportProgressView(
+                                snapshot = snap,
+                                onContinueToApp = onNavigateBack,
+                                onOpenReview = onNavigateToLedger,
+                                onRequestCancel = { showCancelImportDialog = true }
+                            )
+                        } else {
+                            HistoricalImportSummaryView(
+                                snapshot = snap,
+                                onViewTransactions = onNavigateToLedger,
+                                onOpenReview = onNavigateToLedger,
+                                onRetryFailed = if (snap.failedCount > 0) {
+                                    {
+                                        scope.launch(Dispatchers.IO) {
+                                            importEngine.retryFailed(snap.sessionId, launchAsync = true)
+                                        }
+                                    }
+                                } else null,
+                                onResumeSession = if (snap.unprocessedCount > 0) {
+                                    {
+                                        scope.launch(Dispatchers.IO) {
+                                            importEngine.resumeSession(snap.sessionId, launchAsync = true)
+                                        }
+                                    }
+                                } else null,
+                                onDone = onNavigateBack
                             )
                         }
-
-                        Spacer(modifier = Modifier.height(20.dp))
-
-                        Text(
-                            text = "Historical Ledger Ingested!",
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = ArcColors.TextPrimary,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        Text(
-                            text = "$inserted transactions parsed and cryptographically sealed into your local SQLite vault with zero cloud telemetry.",
-                            fontSize = 13.sp,
-                            color = ArcColors.TextSecondary,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 18.sp,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        // Breakdown Summary Card
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
-                            color = cardBg,
-                            border = BorderStroke(1.dp, cardBorder)
+                        if (showCancelImportDialog) {
+                            HistoricalImportCancelDialog(
+                                committedCount = snap.insertedCount + snap.updatedCount + snap.enrichedCount + snap.pendingReviewCount,
+                                onConfirmCancel = {
+                                    showCancelImportDialog = false
+                                    scope.launch(Dispatchers.IO) {
+                                        importEngine.cancelImport(snap.sessionId)
+                                    }
+                                },
+                                onDismiss = { showCancelImportDialog = false }
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(text = "Total Transactions Processed", fontSize = 13.sp, color = slateSub)
-                                    Text(text = "$inserted records", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = slateTitle)
-                                }
-
-                                HorizontalDivider(color = cardBorder)
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(text = "Total Cumulative Volume", fontSize = 13.sp, color = slateSub)
-                                    Text(text = formattedVolume, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = ArcColors.Primary)
-                                }
-
-                                HorizontalDivider(color = cardBorder)
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(text = "Duplicates Prevented", fontSize = 13.sp, color = slateSub)
-                                    Text(text = "$duplicatesSkipped skipped", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = slateTitle)
-                                }
-
-                                HorizontalDivider(color = cardBorder)
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(text = "Privacy Guarantee", fontSize = 13.sp, color = slateSub)
-                                    Text(text = "100% On-Device", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ArcColors.Primary)
-                                }
-                            }
+                            CircularProgressIndicator(color = ArcColors.Primary)
                         }
                     }
                 }

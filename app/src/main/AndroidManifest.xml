@@ -50,6 +50,11 @@
             android:exported="true" />
 
         <service
+            android:name=".engine.ingestion.HistoricalImportRecoveryJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+
+        <service
             android:name=".service.NotificationReaderService"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"

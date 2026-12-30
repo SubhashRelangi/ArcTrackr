@@ -21,9 +21,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MerchantAlias::class,
         Budget::class,
         BudgetAlertState::class,
-        DeletedTransactionTombstone::class
+        DeletedTransactionTombstone::class,
+        HistoricalImportSession::class,
+        HistoricalImportItem::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = true
 )
 @TypeConverters(KnownFinancialAccountConverters::class)
@@ -35,9 +37,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun userCategoryRuleDao(): UserCategoryRuleDao
     abstract fun merchantAliasDao(): MerchantAliasDao
     abstract fun budgetDao(): BudgetDao
+    abstract fun historicalImportDao(): HistoricalImportDao
 
     companion object {
-        const val DATABASE_VERSION = 10
+        const val DATABASE_VERSION = 11
 
         @Volatile
         private var INSTANCE: AppDatabase? = null
@@ -274,6 +277,64 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `historical_import_sessions` (
+                        `sessionId` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `startTimeMillis` INTEGER NOT NULL,
+                        `endTimeMillis` INTEGER NOT NULL,
+                        `origin` TEXT NOT NULL,
+                        `state` TEXT NOT NULL,
+                        `totalSelected` INTEGER NOT NULL,
+                        `insertedCount` INTEGER NOT NULL,
+                        `updatedCount` INTEGER NOT NULL,
+                        `enrichedCount` INTEGER NOT NULL,
+                        `duplicateCount` INTEGER NOT NULL,
+                        `pendingReviewCount` INTEGER NOT NULL,
+                        `rejectedCount` INTEGER NOT NULL,
+                        `failedCount` INTEGER NOT NULL,
+                        `unprocessedCount` INTEGER NOT NULL,
+                        `totalAmountImported` REAL NOT NULL,
+                        `totalIncomeImported` REAL NOT NULL,
+                        `discoveryMessagesScanned` INTEGER NOT NULL,
+                        `discoveryFinancialMessages` INTEGER NOT NULL,
+                        `lastErrorCategory` TEXT,
+                        `cancellationReason` TEXT,
+                        `completedAt` INTEGER,
+                        PRIMARY KEY(`sessionId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_historical_import_sessions_state` ON `historical_import_sessions` (`state`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_historical_import_sessions_updatedAt` ON `historical_import_sessions` (`updatedAt`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `historical_import_items` (
+                        `sessionId` TEXT NOT NULL,
+                        `candidateKey` TEXT NOT NULL,
+                        `ordinal` INTEGER NOT NULL,
+                        `smsId` TEXT NOT NULL,
+                        `smsDateMillis` INTEGER NOT NULL,
+                        `groupId` TEXT NOT NULL,
+                        `isReturn` INTEGER NOT NULL,
+                        `outcome` TEXT NOT NULL,
+                        `expenseId` INTEGER,
+                        `errorCategory` TEXT,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`sessionId`, `candidateKey`),
+                        FOREIGN KEY(`sessionId`) REFERENCES `historical_import_sessions`(`sessionId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_historical_import_items_sessionId_outcome` ON `historical_import_items` (`sessionId`, `outcome`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_historical_import_items_sessionId_ordinal` ON `historical_import_items` (`sessionId`, `ordinal`)")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -281,7 +342,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "arctrackr_database"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                 .build()
                 INSTANCE = instance
                 instance

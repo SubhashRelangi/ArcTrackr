@@ -396,7 +396,9 @@ object TransactionPersistenceManager {
         userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>? = null,
         merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>? = null,
         availableCategoryIds: Set<String>? = null,
-        mayPersist: () -> Boolean = { true }
+        mayPersist: () -> Boolean = { true },
+        bankNoteName: String? = null,
+        onCommitted: (suspend (ExpensePersistenceResult) -> Unit)? = null
     ): ExpensePersistenceResult {
         if (validated.isRejected) {
             val reason = validated.rejectionReasons.joinToString("; ").ifBlank { "Validation rejected" }
@@ -431,21 +433,30 @@ object TransactionPersistenceManager {
                 val saved = dao.withLedgerTransaction {
                     if (key.isNotBlank() && (dao.isSourceKeyTombstoned(key) ||
                             ('#' in key && dao.isSourceKeyTombstoned(key.substringBefore('#'))))) {
-                        return@withLedgerTransaction ExpensePersistenceResult.SkippedDuplicate(
+                        val skipped = ExpensePersistenceResult.SkippedDuplicate(
                             mapToExpense(candidate, false, userRules = rules, merchantAliases = aliases, availableCategoryIds = activeCategoryIds),
                             "Transaction source was previously deleted by user", candidate.accountMatchResult
                         )
+                        onCommitted?.invoke(skipped)
+                        return@withLedgerTransaction skipped
                     }
                     val expenses = findTargetedCandidates(validated, dao)
                     val records = recordsForMatching(expenses, dao)
                     val decision = TransactionDeduplicator.evaluate(validated, records, claimedRecordIds.orEmpty())
                     if (!mayPersist()) {
-                        return@withLedgerTransaction ExpensePersistenceResult.Rejected("Source tracking was disabled")
+                        val blocked = ExpensePersistenceResult.Rejected("Source tracking was disabled")
+                        onCommitted?.invoke(blocked)
+                        return@withLedgerTransaction blocked
                     }
                     matchedId = decision.matchedRecordId
                     val original = if (candidate.returnType != null && !decision.needsReview)
                         PaymentReturnLinker.original(candidate, expenses, records) else null
-                    applyDecision(decision, dao, expenses, rules, aliases, activeCategoryIds, original)
+                    val rawOutcome = applyDecision(decision, dao, expenses, rules, aliases, activeCategoryIds, original)
+                    val outcome = if (!bankNoteName.isNullOrBlank()) {
+                        attachBankNoteIfMissing(rawOutcome, bankNoteName, dao)
+                    } else rawOutcome
+                    onCommitted?.invoke(outcome)
+                    outcome
                 }
                 matchedId?.let { claimedRecordIds?.add(it) }
                 saved
@@ -463,6 +474,35 @@ object TransactionPersistenceManager {
         }
         persistenceListener?.invoke(result)
         return result
+    }
+
+    private suspend fun attachBankNoteIfMissing(
+        result: ExpensePersistenceResult,
+        institutionName: String,
+        dao: ExpenseDao
+    ): ExpensePersistenceResult {
+        val bankToken = "Bank: $institutionName"
+        return when (result) {
+            is ExpensePersistenceResult.Inserted -> {
+                val currentNote = result.expense.note
+                if (currentNote == null || !currentNote.contains(bankToken)) {
+                    val enrichedNote = if (currentNote.isNullOrBlank()) bankToken else "$bankToken | $currentNote"
+                    val enriched = result.expense.copy(note = enrichedNote)
+                    dao.update(enriched)
+                    result.copy(expense = enriched)
+                } else result
+            }
+            is ExpensePersistenceResult.ReviewPending -> {
+                val currentNote = result.expense.note
+                if (currentNote == null || !currentNote.contains(bankToken)) {
+                    val enrichedNote = if (currentNote.isNullOrBlank()) bankToken else "$bankToken | $currentNote"
+                    val enriched = result.expense.copy(note = enrichedNote)
+                    dao.update(enriched)
+                    result.copy(expense = enriched)
+                } else result
+            }
+            else -> result
+        }
     }
 
     internal suspend fun recordsForMatching(

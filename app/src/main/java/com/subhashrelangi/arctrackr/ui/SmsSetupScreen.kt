@@ -79,6 +79,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -120,7 +121,10 @@ import com.subhashrelangi.arctrackr.engine.pipeline.EvidenceLevel
 import com.subhashrelangi.arctrackr.engine.account.FinancialAccountGroup
 import com.subhashrelangi.arctrackr.engine.account.FinancialAccountGrouper
 import com.subhashrelangi.arctrackr.engine.account.FinancialAccountIdentity
+import com.subhashrelangi.arctrackr.engine.ingestion.HistoricalImportCoordinator
+import com.subhashrelangi.arctrackr.engine.ingestion.HistoricalImportEngine
 import com.subhashrelangi.arctrackr.engine.ingestion.HistoricalSmsImportManager
+import com.subhashrelangi.arctrackr.engine.ingestion.StartImportOutcome
 import com.subhashrelangi.arctrackr.engine.account.IdentityConfidence
 import com.subhashrelangi.arctrackr.engine.account.InstrumentType
 import com.subhashrelangi.arctrackr.engine.pipeline.MatchStrategy
@@ -271,9 +275,21 @@ fun SmsSetupScreen(
     var viewingAccountGroup by remember { mutableStateOf<FinancialAccountGroup?>(null) }
     var isImporting by remember { mutableStateOf(false) }
 
-    // Import Complete states (Stage 3 of 3)
+    // Import Complete states (Stage 3 of 3) — strictly driven by durable coordinator state
+    val importEngine = remember { HistoricalImportCoordinator.getEngine(context) }
+    val coordinatorSnapshot by importEngine.state.collectAsState()
+    var activeImportSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showCancelImportDialog by remember { mutableStateOf(false) }
     var showImportComplete by rememberSaveable { mutableStateOf(false) }
-    var importResultSuccess by remember { mutableStateOf<SmsImportResult.Success?>(null) }
+    var scanErrorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val latest = importEngine.refreshLatest()
+        if (latest != null && (latest.isActive || latest.session.stateEnum == com.subhashrelangi.arctrackr.data.HistoricalImportState.PARTIAL)) {
+            activeImportSessionId = latest.sessionId
+            showImportComplete = true
+        }
+    }
 
     // Helper to update date range when option selected
     fun selectOption(index: Int) {
@@ -382,26 +398,18 @@ fun SmsSetupScreen(
                     isScanning = false
                     return@launch
                 } else {
-                    SmsScanResult.Success(
-                        startTimeMillis = startDateMillis,
-                        endTimeMillis = endDateMillis,
-                        messagesScanned = messagesScannedCount,
-                        financialMessages = financialMessagesCount,
-                        nonFinancialMessages = 0,
-                        noiseMessages = 0,
-                        transactionCandidatesCount = 0,
-                        newTransactionsCount = 0,
-                        duplicatesCount = 0,
-                        correlationsCount = 0,
-                        pendingReviewCount = 0,
-                        rejectedCount = 0,
-                        totalDebitAmount = 0.0,
-                        totalCreditAmount = 0.0,
-                        scannedItems = emptyList(),
-                        accountGroups = emptyList()
-                    )
+                    val errorMsg = when (scanResult) {
+                        is SmsScanResult.PermissionRequired -> "SMS permission is required to scan your inbox."
+                        is SmsScanResult.Failure -> "Scan failed: ${scanResult.message}"
+                        else -> "Scan could not be completed."
+                    }
+                    scanErrorMessage = errorMsg
+                    isScanning = false
+                    android.widget.Toast.makeText(context, errorMsg, android.widget.Toast.LENGTH_LONG).show()
+                    return@launch
                 }
 
+                scanErrorMessage = null
                 scanResultSuccess = resultSuccess
                 val allItemIds = resultSuccess.scannedItems.map { it.sourceEvent.sourceId }.toSet()
                 selectedTransactionIds = allItemIds
@@ -410,31 +418,12 @@ fun SmsSetupScreen(
                 showScanResult = true
             } catch (e: Exception) {
                 if (e is CancellationException) {
-                    return@launch
+                    throw e
                 }
-                val fallback = SmsScanResult.Success(
-                    startTimeMillis = startDateMillis,
-                    endTimeMillis = endDateMillis,
-                    messagesScanned = messagesScannedCount,
-                    financialMessages = 0,
-                    nonFinancialMessages = 0,
-                    noiseMessages = 0,
-                    transactionCandidatesCount = 0,
-                    newTransactionsCount = 0,
-                    duplicatesCount = 0,
-                    correlationsCount = 0,
-                    pendingReviewCount = 0,
-                    rejectedCount = 0,
-                    totalDebitAmount = 0.0,
-                    totalCreditAmount = 0.0,
-                    scannedItems = emptyList(),
-                    accountGroups = emptyList()
-                )
-                scanResultSuccess = fallback
-                selectedTransactionIds = emptySet()
-                selectedGroupIds = emptySet()
+                val errorMsg = "Scan failed: ${e.message ?: e.javaClass.simpleName}"
+                scanErrorMessage = errorMsg
                 isScanning = false
-                showScanResult = true
+                android.widget.Toast.makeText(context, errorMsg, android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -467,58 +456,60 @@ fun SmsSetupScreen(
     }
 
     fun importSelectedTransactions() {
-        if (isImporting) return
+        if (isImporting || coordinatorSnapshot?.isActive == true) return
+        val res = scanResultSuccess ?: return
+        val selectedCount = res.scannedItems.count { item ->
+            val groupMatch = selectedGroupIds.contains(AccountIdentityExtractor.generateGroupId(item.accountIdentity))
+            val itemMatch = selectedTransactionIds.contains(item.sourceEvent.sourceId)
+            groupMatch && itemMatch
+        }
+        if (selectedCount == 0) {
+            android.widget.Toast.makeText(context, "Select at least one transaction to import.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         isImporting = true
 
-        val res = scanResultSuccess
-        val selectedItems = res?.scannedItems?.filter { selectedTransactionIds.contains(it.sourceEvent.sourceId) } ?: emptyList()
-        val reviewCount = if (selectedItems.isNotEmpty()) {
-            selectedItems.count { it.plannedDecision == DedupDecision.NEEDS_REVIEW }
-        } else {
-            res?.pendingReviewCount ?: 0
-        }
-        val duplicatesCount = res?.duplicatesCount ?: 0
-        val totalCount = if (selectedItems.isNotEmpty()) selectedItems.size else (res?.newTransactionsCount ?: 0)
-
-        // Immediately transition directly to Stage 3 (Import Complete) without flashing the scan screen!
-        importResultSuccess = SmsImportResult.Success(
-            totalProcessed = totalCount,
-            insertedCount = totalCount,
-            updatedCount = 0,
-            enrichedCount = 0,
-            duplicatesSkippedCount = duplicatesCount,
-            reviewPendingCount = reviewCount,
-            rejectedCount = 0,
-            errorCount = 0,
-            totalAmountImported = res?.totalDebitAmount ?: 0.0,
-            totalIncomeImported = res?.totalCreditAmount ?: 0.0,
-            persistenceResults = emptyList()
-        )
-        showScanResult = false
-        isScanning = false
-        showImportComplete = true
-
+        // Submit to the process-scoped coordinator. Navigating away will NOT cancel this import.
         scope.launch {
             try {
-                if (res != null && res.scannedItems.isNotEmpty()) {
-                    val realResult = withContext(Dispatchers.IO) {
-                        importManager.importTransactions(
-                            scanResult = res,
-                            selectedGroupIds = selectedGroupIds,
-                            selectedItemIds = selectedTransactionIds
-                        )
+                val outcome = withContext(Dispatchers.IO) {
+                    importEngine.startImport(
+                        scanResult = res,
+                        selectedGroupIds = selectedGroupIds,
+                        selectedItemIds = selectedTransactionIds,
+                        origin = HistoricalImportEngine.ORIGIN_ONBOARDING,
+                        launchAsync = true
+                    )
+                }
+                when (outcome) {
+                    is StartImportOutcome.Started -> {
+                        activeImportSessionId = outcome.sessionId
+                        showScanResult = false
+                        isScanning = false
+                        showImportComplete = true
+                        settingsRepo.setSetupInProgress(false)
+                        settingsRepo.setDemoMode(false)
+                        settingsRepo.setInitialOnboardingCompleted(true)
+                        SmsPermissionHelper.setInitialImportCompleted(context, true)
                     }
-                    if (realResult is SmsImportResult.Success) {
-                        importResultSuccess = realResult
+                    is StartImportOutcome.AlreadyRunning -> {
+                        activeImportSessionId = outcome.sessionId
+                        showScanResult = false
+                        isScanning = false
+                        showImportComplete = true
+                    }
+                    is StartImportOutcome.Rejected -> {
+                        android.widget.Toast.makeText(context, outcome.reason, android.widget.Toast.LENGTH_SHORT).show()
                     }
                 }
-
-                settingsRepo.setSetupInProgress(false)
-                settingsRepo.setDemoMode(false)
-                settingsRepo.setInitialOnboardingCompleted(true)
-                SmsPermissionHelper.setInitialImportCompleted(context, true)
-            } catch (_: Exception) {
-                // Retain prepared import result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(
+                    context,
+                    "Could not start import: ${e.message ?: e.javaClass.simpleName}",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
             } finally {
                 isImporting = false
             }
@@ -683,14 +674,53 @@ fun SmsSetupScreen(
                     scanStatusText = scanStatusText,
                     onCancelScan = onCancelScan
                 )
-            } else if (showImportComplete && importResultSuccess != null) {
-                SmsImportCompleteContent(
-                    importResult = importResultSuccess!!,
-                    onReviewTransactions = {
-                        if (onNavigateToReview != null) onNavigateToReview() else onImportCompleted()
-                    },
-                    onGoToHome = onImportCompleted
-                )
+            } else if (showImportComplete && coordinatorSnapshot != null &&
+                (activeImportSessionId == null || coordinatorSnapshot?.sessionId == activeImportSessionId)
+            ) {
+                val snap = coordinatorSnapshot!!
+                if (snap.isActive) {
+                    HistoricalImportProgressView(
+                        snapshot = snap,
+                        onContinueToApp = onImportCompleted,
+                        onOpenReview = onNavigateToReview,
+                        onRequestCancel = { showCancelImportDialog = true }
+                    )
+                } else {
+                    HistoricalImportSummaryView(
+                        snapshot = snap,
+                        onViewTransactions = onImportCompleted,
+                        onOpenReview = {
+                            if (onNavigateToReview != null) onNavigateToReview() else onImportCompleted()
+                        },
+                        onRetryFailed = if (snap.failedCount > 0) {
+                            {
+                                scope.launch(Dispatchers.IO) {
+                                    importEngine.retryFailed(snap.sessionId, launchAsync = true)
+                                }
+                            }
+                        } else null,
+                        onResumeSession = if (snap.unprocessedCount > 0) {
+                            {
+                                scope.launch(Dispatchers.IO) {
+                                    importEngine.resumeSession(snap.sessionId, launchAsync = true)
+                                }
+                            }
+                        } else null,
+                        onDone = onImportCompleted
+                    )
+                }
+                if (showCancelImportDialog) {
+                    HistoricalImportCancelDialog(
+                        committedCount = snap.insertedCount + snap.updatedCount + snap.enrichedCount + snap.pendingReviewCount,
+                        onConfirmCancel = {
+                            showCancelImportDialog = false
+                            scope.launch(Dispatchers.IO) {
+                                importEngine.cancelImport(snap.sessionId)
+                            }
+                        },
+                        onDismiss = { showCancelImportDialog = false }
+                    )
+                }
             } else if (showScanResult && scanResultSuccess != null) {
                 SmsScanResultContent(
                     scanResult = scanResultSuccess!!,
