@@ -40,6 +40,24 @@ class AtomicBatchPendingApprovalDeviceTest {
     }
 
     @Test
+    fun approvalReturnsOnlyNewlySettledRowsAcrossSqlBatches() = runBlocking {
+        val dao = testDb.expenseDao()
+        val now = System.currentTimeMillis()
+        val settled = dao.insert(Expense(amount = 800.0, merchant = "Croma", dateMillis = now)).toInt()
+        val ids = dao.insertAll(List(1001) {
+            Expense(amount = 1.0, merchant = "Metro", dateMillis = now, isPending = true)
+        }).map { it.toInt() }
+        val selected = ids + listOf(ids.first(), settled, -1)
+        val approved = dao.approvePendingAndReturn(selected)
+        assertEquals(ids.size, approved.size)
+        assertEquals(ids.toSet(), approved.map { it.id }.toSet())
+        assertTrue(approved.none { it.isPending })
+        assertTrue(dao.getPendingExpensesList().isEmpty())
+        assertTrue(dao.approvePendingAndReturn(selected).isEmpty())
+        assertEquals(0, dao.approvePendingTransactions(listOf(settled)))
+    }
+
+    @Test
     fun testRealSqlite_batchApproval_updatesPendingStatusAtomically() = runBlocking {
         val dao = testDb.expenseDao()
         val now = System.currentTimeMillis()

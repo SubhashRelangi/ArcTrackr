@@ -98,7 +98,10 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE isPending = 1 ORDER BY dateMillis DESC")
     suspend fun getPendingExpensesList(): List<Expense>
 
-    @Query("UPDATE expenses SET isPending = 0 WHERE id IN (:ids)")
+    @Query("SELECT * FROM expenses WHERE id IN (:ids)")
+    suspend fun getExpensesByIds(ids: List<Int>): List<Expense>
+
+    @Query("UPDATE expenses SET isPending = 0 WHERE isPending = 1 AND id IN (:ids)")
     suspend fun updatePendingStatusByIds(ids: List<Int>): Int
 
     /**
@@ -113,7 +116,15 @@ interface ExpenseDao {
     @Transaction
     suspend fun approvePendingTransactions(ids: List<Int>): Int {
         if (ids.isEmpty()) return 0
-        return updatePendingStatusByIds(ids)
+        return ids.distinct().chunked(900).sumOf { updatePendingStatusByIds(it) }
+    }
+
+    /** Return only rows that actually changed, even when the review screen is stale. */
+    @Transaction
+    suspend fun approvePendingAndReturn(ids: List<Int>): List<Expense> {
+        val pending = ids.distinct().chunked(900).flatMap { getExpensesByIds(it) }.filter { it.isPending }
+        check(approvePendingTransactions(pending.map { it.id }) == pending.size)
+        return pending.map { it.copy(isPending = false) }
     }
 
     @Query("SELECT * FROM expenses WHERE id = :id LIMIT 1")

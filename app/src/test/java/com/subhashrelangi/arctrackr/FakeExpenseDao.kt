@@ -137,6 +137,11 @@ open class FakeExpenseDao : ExpenseDao {
         }
     }
 
+    override suspend fun getExpensesByIds(ids: List<Int>): List<Expense> = synchronized(lock) {
+        val selected = ids.toSet()
+        expenses.filter { it.id in selected }
+    }
+
     override suspend fun updatePendingStatusByIds(ids: List<Int>): Int = synchronized(lock) {
         if (failOnBatchUpdate || failOnUpdate) {
             throw RuntimeException("Simulated SQLite batch update failure")

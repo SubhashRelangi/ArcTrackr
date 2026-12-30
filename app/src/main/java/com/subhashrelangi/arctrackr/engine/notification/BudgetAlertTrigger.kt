@@ -1,6 +1,10 @@
 package com.subhashrelangi.arctrackr.engine.notification
 
-import com.subhashrelangi.arctrackr.data.forSpendingReport
+import com.subhashrelangi.arctrackr.data.externalActivity
+import com.subhashrelangi.arctrackr.data.ExpenseDao
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.subhashrelangi.arctrackr.data.totalAmount
 import android.content.Context
 import com.subhashrelangi.arctrackr.data.AppDatabase
@@ -40,47 +44,74 @@ object BudgetAlertTrigger {
         expense: Expense,
         dispatcher: CoroutineDispatcher = Dispatchers.IO,
         customNotifier: BudgetAlertNotifier? = null
+    ) = onTransactionsCommitted(context, listOf(expense), dispatcher, customNotifier)
+
+    private val alertMutex = Mutex()
+
+    suspend fun onTransactionsCommitted(
+        context: Context,
+        expenses: List<Expense>,
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        customNotifier: BudgetAlertNotifier? = null
     ) = withContext(dispatcher) {
-        if (!isEligibleForBudgetEvaluation(expense)) return@withContext
-
-        try {
-            val db = AppDatabase.getDatabase(context)
-            val settingsRepo = NotificationSettingsRepository.getInstance(context)
-            val prefs = settingsRepo.getPreferences()
-            if (!prefs.isNotificationsMasterEnabled) return@withContext
-
-            val notifier = customNotifier ?: AndroidBudgetAlertNotifier(context)
-            val budgetManager = BudgetManager(
-                budgetDao = db.budgetDao(),
-                expenseDao = db.expenseDao(),
-                categoryDao = db.transactionCategoryDao(),
-                alertNotifier = notifier
-            )
-
-            // 1. Evaluate Budget Envelopes & Overall Budgets
-            if (prefs.isBudgetAlertsEnabled) {
-                budgetManager.evaluateAllBudgets()
+        if (expenses.none(::isEligibleForBudgetEvaluation)) return@withContext
+        // Serialize threshold checks and the successful-delivery marker in this process.
+        alertMutex.withLock {
+            try {
+                evaluateBatch(context, expenses, customNotifier)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Notification failures must never undo a committed transaction.
             }
+        }
+    }
 
-            // 2. Evaluate Instant Daily Spend Limit
-            val dailyLimit = prefs.dailySpendLimit
-            if (dailyLimit != null && dailyLimit > 0.0) {
-                checkInstantDailyLimit(context, db, expense, dailyLimit)
-            }
+    private suspend fun evaluateBatch(
+        context: Context, expenses: List<Expense>, customNotifier: BudgetAlertNotifier?
+    ) {
+        val db = AppDatabase.getDatabase(context)
+        val settingsRepo = NotificationSettingsRepository.getInstance(context)
+        val prefs = settingsRepo.getPreferences()
+        if (!prefs.isNotificationsMasterEnabled) return
 
-            // 3. Evaluate ATM Cash Withdrawal Prompt
-            if (prefs.isAtmFollowUpEnabled && SmartPromptEvaluator.isAtmWithdrawal(expense)) {
-                val atmPayload = SmartPromptEvaluator.buildAtmCashPrompt(expense)
-                NotificationDeliveryHelper.deliverNotification(context, atmPayload)
-            }
+        // A later message in the same capture can have linked an earlier row as a transfer.
+        val committed = if (expenses.size == 1) expenses else expenses.map { it.id }
+            .distinct().chunked(900).flatMap { db.expenseDao().getExpensesByIds(it) }
+        val debits = committed.filter(::isEligibleForBudgetEvaluation)
+        if (debits.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val notifier = customNotifier ?: AndroidBudgetAlertNotifier(context)
+        val budgetManager = BudgetManager(
+            budgetDao = db.budgetDao(),
+            expenseDao = db.expenseDao(),
+            categoryDao = db.transactionCategoryDao(),
+            alertNotifier = notifier
+        )
 
-            // 4. Evaluate High-Value Transaction Alert
-            if (prefs.isHighValueAlertEnabled && SmartPromptEvaluator.isHighValueSpend(expense, prefs.highValueThreshold)) {
-                val highValuePayload = SmartPromptEvaluator.buildHighValueSpendPrompt(expense)
-                NotificationDeliveryHelper.deliverNotification(context, highValuePayload)
+        // 1. Evaluate Budget Envelopes & Overall Budgets
+        if (prefs.isBudgetAlertsEnabled) {
+            budgetManager.evaluateAllBudgets(now)
+        }
+
+        // 2. Evaluate Instant Daily Spend Limit
+        val dailyLimit = prefs.dailySpendLimit
+        if (dailyLimit != null && dailyLimit > 0.0) {
+            checkInstantDailyLimit(context, db.expenseDao(), committed, dailyLimit, now)
+        }
+
+        // Each prompt type has one notification ID. Avoid repeated buzzes during Complete All.
+        if (prefs.isAtmFollowUpEnabled) {
+            debits.filter(SmartPromptEvaluator::isAtmWithdrawal).maxByOrNull { it.dateMillis }?.let {
+                NotificationDeliveryHelper.deliverNotification(context, SmartPromptEvaluator.buildAtmCashPrompt(it))
             }
-        } catch (_: Exception) {
-            // Defensive: notification failures must never crash or roll back transactions
+        }
+        if (prefs.isHighValueAlertEnabled) {
+            debits.maxByOrNull { it.amount }?.takeIf {
+                SmartPromptEvaluator.isHighValueSpend(it, prefs.highValueThreshold)
+            }?.let {
+                NotificationDeliveryHelper.deliverNotification(context, SmartPromptEvaluator.buildHighValueSpendPrompt(it))
+            }
         }
     }
 
@@ -95,46 +126,31 @@ object BudgetAlertTrigger {
         return true
     }
 
-    /**
-     * Checks if the committed transaction caused today's total spending to cross the daily limit.
-     */
+    /** Compute both sides from one ledger snapshot, including any refunds approved in the batch. */
+    internal suspend fun dailyLimitAlert(
+        dao: ExpenseDao, committed: List<Expense>, dailyLimit: Double, now: Long
+    ): DailyDigestEvaluator.NotificationPayload? {
+        val (start, end) = DailyDigestEvaluator.calculateDayBounds(now)
+        if (committed.none { it.dateMillis in start..end && isEligibleForBudgetEvaluation(it) }) return null
+
+        val ids = committed.mapTo(mutableSetOf()) { it.id }
+        val spending = dao.getExpensesBetween(start, end).externalActivity().filter(::isEligibleForBudgetEvaluation)
+        return DailyDigestEvaluator.buildInstantDailyLimitAlert(
+            totalSpentBefore = spending.filterNot { it.id in ids }.totalAmount(),
+            totalSpentNow = spending.totalAmount(),
+            dailyLimitAmount = dailyLimit
+        )
+    }
+
     private suspend fun checkInstantDailyLimit(
-        context: Context,
-        db: AppDatabase,
-        newExpense: Expense,
-        dailyLimit: Double
+        context: Context, dao: ExpenseDao, committed: List<Expense>, dailyLimit: Double, now: Long
     ) {
-        val todayExpenses = db.expenseDao().getAllExpensesList()
-        val (startOfDay, endOfDay) = DailyDigestEvaluator.calculateDayBounds(System.currentTimeMillis())
-
-        if (newExpense.dateMillis !in startOfDay..endOfDay) return
-        val settledTodayDebits = todayExpenses.map { it.forSpendingReport() }.filter { exp ->
-            exp.dateMillis in startOfDay..endOfDay &&
-                exp.type.equals("Debit", ignoreCase = true) &&
-                !exp.isPending &&
-                !TransactionRelationshipType.isInternal(exp.relationshipType)
-        }
-
-        val totalSpentNow = settledTodayDebits.totalAmount()
-        // The newExpense is already inside db, so total before was totalNow - newExpense.amount
-        val totalSpentBefore = totalSpentNow - newExpense.amount
-
-        val todayDateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
         val sp = context.getSharedPreferences(PREFS_ALERTS_NAME, Context.MODE_PRIVATE)
-        val lastSentDate = sp.getString(KEY_LAST_DAILY_LIMIT_ALERT_DATE, null)
-
-        if (lastSentDate != todayDateStr) {
-            val alertPayload = DailyDigestEvaluator.buildInstantDailyLimitAlert(
-                totalSpentBefore = totalSpentBefore,
-                totalSpentNow = totalSpentNow,
-                dailyLimitAmount = dailyLimit
-            )
-            if (alertPayload != null) {
-                val delivered = NotificationDeliveryHelper.deliverNotification(context, alertPayload)
-                if (delivered) {
-                    sp.edit().putString(KEY_LAST_DAILY_LIMIT_ALERT_DATE, todayDateStr).apply()
-                }
-            }
+        if (sp.getString(KEY_LAST_DAILY_LIMIT_ALERT_DATE, null) == date) return
+        val payload = dailyLimitAlert(dao, committed, dailyLimit, now) ?: return
+        if (NotificationDeliveryHelper.deliverNotification(context, payload)) {
+            sp.edit().putString(KEY_LAST_DAILY_LIMIT_ALERT_DATE, date).apply()
         }
     }
 }

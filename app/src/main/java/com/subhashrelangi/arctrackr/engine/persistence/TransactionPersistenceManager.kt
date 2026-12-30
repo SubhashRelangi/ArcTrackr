@@ -254,11 +254,11 @@ object TransactionPersistenceManager {
 
     internal suspend fun dispatchCommitted(
         results: List<ExpensePersistenceResult>,
-        notify: suspend (Expense) -> Unit
+        notify: suspend (List<Expense>) -> Unit
     ) {
-        for (result in results) {
-            if (result is ExpensePersistenceResult.Inserted && !result.isPending) notify(result.expense)
-        }
+        val committed = results.filterIsInstance<ExpensePersistenceResult.Inserted>()
+            .filterNot { it.isPending }.map { it.expense }
+        if (committed.isNotEmpty()) notify(committed)
     }
 
     suspend fun processCapturedNotificationAll(
@@ -269,7 +269,7 @@ object TransactionPersistenceManager {
     ): List<ExpensePersistenceResult> {
         ensureInitialized(database)
         val results = processCapturedNotificationAll(captured, database.expenseDao(), matcher, mayPersist = mayPersist)
-        dispatchCommitted(results) { BudgetAlertTrigger.onTransactionCommitted(context, it) }
+        dispatchCommitted(results) { BudgetAlertTrigger.onTransactionsCommitted(context, it) }
         return results
     }
 
@@ -297,11 +297,7 @@ object TransactionPersistenceManager {
             event.toCapturedNotificationInfo(), database.expenseDao(),
             ignoreRules = ignoreRules, mayPersist = mayPersist
         )
-        for (result in results) {
-            if (result is ExpensePersistenceResult.Inserted && !result.isPending) {
-                BudgetAlertTrigger.onTransactionCommitted(context, result.expense)
-            }
-        }
+        dispatchCommitted(results) { BudgetAlertTrigger.onTransactionsCommitted(context, it) }
         return results
     }
 
@@ -315,7 +311,11 @@ object TransactionPersistenceManager {
         timestamp: Long,
         dao: ExpenseDao
     ): ExpensePersistenceResult {
-        val event = TransactionSourceEvent(
+        return primaryResult(processSourceEvent(smsEvent(smsId, sender, body, timestamp), dao))
+    }
+
+    private fun smsEvent(smsId: String, sender: String, body: String, timestamp: Long) =
+        TransactionSourceEvent(
             sourceType = TransactionSourceType.SMS_HISTORY,
             sourceId = "sms_$smsId",
             sender = sender,
@@ -324,11 +324,6 @@ object TransactionPersistenceManager {
             title = sender,
             category = "sms"
         )
-        val results = processSourceEvent(event, dao)
-        return results.firstOrNull { it is ExpensePersistenceResult.Inserted || it is ExpensePersistenceResult.ReviewPending || it is ExpensePersistenceResult.Updated || it is ExpensePersistenceResult.Enriched }
-            ?: results.firstOrNull()
-            ?: ExpensePersistenceResult.IgnoredNonFinancial("No transactions processed")
-    }
 
     /**
      * Pipeline entry point for historical SMS messages using Context/Database.
@@ -341,12 +336,7 @@ object TransactionPersistenceManager {
         timestamp: Long,
         database: AppDatabase = AppDatabase.getDatabase(context)
     ): ExpensePersistenceResult {
-        ensureInitialized(database)
-        val result = processSms(smsId, sender, body, timestamp, database.expenseDao())
-        if (result is ExpensePersistenceResult.Inserted && !result.isPending) {
-            BudgetAlertTrigger.onTransactionCommitted(context, result.expense)
-        }
-        return result
+        return primaryResult(processSourceEvent(context, smsEvent(smsId, sender, body, timestamp), database))
     }
 
     /**

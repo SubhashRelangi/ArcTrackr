@@ -1547,15 +1547,13 @@ fun ExpenseScreen() {
                     if (ids.isEmpty()) return@ArcConfirmationBottomSheet
                     scope.launch {
                         try {
-                            val updatedCount = withContext(Dispatchers.IO) {
-                                expenseDao.approvePendingTransactions(ids)
+                            val approved = withContext(Dispatchers.IO) {
+                                expenseDao.approvePendingAndReturn(ids)
                             }
-                            toComplete.firstOrNull()?.let {
-                                BudgetAlertTrigger.onTransactionCommitted(context, it.copy(isPending = false))
-                            }
+                            BudgetAlertTrigger.onTransactionsCommitted(context, approved)
                             refreshTrigger++
                             withContext(Dispatchers.Main) {
-                                Toast.makeText(context, "Completed all $updatedCount pending transactions", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Completed ${approved.size} pending transactions", Toast.LENGTH_SHORT).show()
                             }
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e

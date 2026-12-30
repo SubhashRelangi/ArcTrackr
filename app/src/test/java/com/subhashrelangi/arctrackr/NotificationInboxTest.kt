@@ -39,7 +39,7 @@ class NotificationInboxTest {
         suspend fun process(event: CapturedNotificationInfo): List<ExpensePersistenceResult> {
             assertEquals(payment, event)
             val results = TransactionPersistenceManager.processCapturedNotificationAll(event, dao)
-            TransactionPersistenceManager.dispatchCommitted(results) { alerts.add(it.amount) }
+            TransactionPersistenceManager.dispatchCommitted(results) { batch -> alerts.addAll(batch.map { it.amount }) }
             return results
         }
         process(payment) // Process died before acknowledging the file.
@@ -62,7 +62,7 @@ class NotificationInboxTest {
         val alerts = mutableListOf<Double>()
         suspend fun process(event: CapturedNotificationInfo): List<ExpensePersistenceResult> {
             val results = TransactionPersistenceManager.processCapturedNotificationAll(event, dao)
-            TransactionPersistenceManager.dispatchCommitted(results) { alerts.add(it.amount) }
+            TransactionPersistenceManager.dispatchCommitted(results) { batch -> alerts.addAll(batch.map { it.amount }) }
             return results
         }
         assertTrue(inbox().enqueue(payment))
