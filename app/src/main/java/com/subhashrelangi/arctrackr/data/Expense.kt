@@ -63,5 +63,10 @@ data class Expense(
 
 object TransactionRelationshipType {
     const val NONE = "NONE"
+    const val PURCHASE = "PURCHASE"
+    const val REFUND = "REFUND"
+    const val REVERSAL = "REVERSAL"
+
+    fun isReturn(type: String?) = type == REFUND || type == REVERSAL
     const val SELF_TRANSFER = "SELF_TRANSFER"
 }

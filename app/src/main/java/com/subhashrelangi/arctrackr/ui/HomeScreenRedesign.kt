@@ -1,5 +1,7 @@
 package com.subhashrelangi.arctrackr.ui
 
+import com.subhashrelangi.arctrackr.data.forSpendingReport
+import com.subhashrelangi.arctrackr.data.totalAmount
 import com.subhashrelangi.arctrackr.ui.core.ArcFloatingAddExpenseButton
 
 import androidx.compose.animation.AnimatedVisibility
@@ -190,8 +192,9 @@ fun HomeScreenRedesign(
     val hasTransactions = expenses.isNotEmpty()
 
     // Calculate aggregated amounts across all accounts
-    val totalIncome = expenses.filter { it.type.equals("Credit", ignoreCase = true) && !it.isPending }.sumOf { it.amount }
-    val totalSpent = expenses.filter { !it.type.equals("Credit", ignoreCase = true) && !it.isPending }.sumOf { it.amount }
+    val reporting = remember(expenses) { expenses.map { it.forSpendingReport() } }
+    val totalIncome = reporting.filter { it.type.equals("Credit", ignoreCase = true) && !it.isPending }.totalAmount()
+    val totalSpent = reporting.filter { !it.type.equals("Credit", ignoreCase = true) && !it.isPending }.totalAmount()
 
     // Build realistic physical wallet cards model list
     val walletCards: List<WalletCardModel> = remember(expenses, knownAccounts, isDemoMode) {
@@ -274,7 +277,7 @@ fun HomeScreenRedesign(
                 .mapValues { it.value.single().id }
 
             knownAccounts.mapIndexed { index, acct ->
-                val acctExpenses = expenses.filter {
+                val acctExpenses = reporting.filter {
                     if (!it.accountId.isNullOrBlank()) {
                         it.accountId == acct.id
                     } else {
@@ -282,8 +285,8 @@ fun HomeScreenRedesign(
                         !suffix.isNullOrBlank() && uniqueSuffixAccountIds[suffix] == acct.id
                     }
                 }
-                val inc = acctExpenses.filter { it.type.equals("Credit", true) && !it.isPending }.sumOf { it.amount }
-                val exp = acctExpenses.filter { !it.type.equals("Credit", true) && !it.isPending }.sumOf { it.amount }
+                val inc = acctExpenses.filter { it.type.equals("Credit", true) && !it.isPending }.totalAmount()
+                val exp = acctExpenses.filter { !it.type.equals("Credit", true) && !it.isPending }.totalAmount()
                 val net = inc - exp
                 val bName = acct.institutionName ?: acct.institutionId?.uppercase() ?: "Account"
                 val label = when (acct.instrumentType) {
@@ -310,7 +313,7 @@ fun HomeScreenRedesign(
                     incomeAmount = inc,
                     incomeFormatted = "+₹" + formatInrShort(inc),
                     expenseAmount = exp,
-                    expenseFormatted = "-₹" + formatInrShort(exp),
+                    expenseFormatted = (if (exp < 0) "+₹" else "-₹") + formatInrShort(kotlin.math.abs(exp)),
                     cardTypeLabel = label,
                     statusText = if (acctExpenses.isNotEmpty()) "Active" else null,
                     theme = themes[index % themes.size],
@@ -357,7 +360,7 @@ fun HomeScreenRedesign(
         heroTitle = "TOTAL LIQUID BALANCE"
         displayBalance = formatInrAmount(net)
         displayIncome = "+₹" + formatInrShort(totalIncome)
-        displaySpent = "-₹" + formatInrShort(totalSpent)
+        displaySpent = (if (totalSpent < 0) "+₹" else "-₹") + formatInrShort(kotlin.math.abs(totalSpent))
         displayReviewCount = realReviewCount
         displayReviewSubtitle = if (pendingExpenses.isNotEmpty()) {
             val sample = pendingExpenses.take(2).joinToString(", ") { it.merchant }
@@ -442,7 +445,7 @@ fun HomeScreenRedesign(
             list.map { exp ->
                 val isCred = exp.type.equals("Credit", ignoreCase = true)
                 val timeStr = formatTimestamp(exp.dateMillis)
-                val cat = exp.category ?: if (isCred) "Income" else "General"
+                val cat = exp.returnLabel ?: exp.category ?: if (isCred) "Income" else "General"
                 val linkedAcct = exp.accountId?.let { accountsById[it] }
                 val acct = when {
                     linkedAcct != null && linkedAcct.accountSuffix.isNotBlank() ->

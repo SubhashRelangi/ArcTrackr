@@ -1,5 +1,6 @@
 package com.subhashrelangi.arctrackr.engine.notification
 
+import com.subhashrelangi.arctrackr.data.forSpendingReport
 import com.subhashrelangi.arctrackr.data.totalAmount
 import com.subhashrelangi.arctrackr.data.BuiltInCategories
 import com.subhashrelangi.arctrackr.data.Expense
@@ -85,7 +86,7 @@ object DailyDigestEvaluator {
         val categoriesMap = (categories + BuiltInCategories.ALL).associateBy { it.id }
 
         // Filter settled debit transactions strictly occurring today
-        val todayDebits = expenses.filter { exp ->
+        val todayDebits = expenses.map { it.forSpendingReport() }.filter { exp ->
             exp.dateMillis in startOfDay..endOfDay &&
                 exp.type.equals("Debit", ignoreCase = true) &&
                 !exp.isPending &&

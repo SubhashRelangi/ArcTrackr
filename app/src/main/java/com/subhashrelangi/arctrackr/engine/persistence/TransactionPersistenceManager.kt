@@ -10,6 +10,7 @@ import com.subhashrelangi.arctrackr.data.AppDatabase
 import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.data.ExpenseDao
 import com.subhashrelangi.arctrackr.data.TransactionEvidence
+import com.subhashrelangi.arctrackr.data.isPaymentReturn
 import com.subhashrelangi.arctrackr.engine.account.*
 import com.subhashrelangi.arctrackr.engine.account.KnownFinancialAccountMatchResult
 import com.subhashrelangi.arctrackr.engine.category.*
@@ -365,6 +366,14 @@ object TransactionPersistenceManager {
             return res
         }
 
+        // Historical previews may contain ambiguous reversals. Never default them to a debit.
+        if (validated.candidate.status == TransactionStatus.REVERSED &&
+            validated.candidate.direction == TransactionDirection.UNKNOWN) {
+            val rejected = ExpensePersistenceResult.Rejected("Reversal lacks a confirmed direction")
+            persistenceListener?.invoke(rejected)
+            return rejected
+        }
+
         val amount = validated.candidate.amount
         if (amount == null || amount <= 0.0 || amount.isNaN() || amount.isInfinite()) {
             val res = ExpensePersistenceResult.Rejected("Transaction amount is absent, non-positive, or non-finite: $amount")
@@ -394,7 +403,9 @@ object TransactionPersistenceManager {
                         return@withLedgerTransaction ExpensePersistenceResult.Rejected("Source tracking was disabled")
                     }
                     matchedId = decision.matchedRecordId
-                    applyDecision(decision, dao, expenses, rules, aliases)
+                    val original = if (candidate.returnType != null && !decision.needsReview)
+                        PaymentReturnLinker.original(candidate, expenses, records) else null
+                    applyDecision(decision, dao, expenses, rules, aliases, original)
                 }
                 matchedId?.let { claimedRecordIds?.add(it) }
                 saved
@@ -427,6 +438,7 @@ object TransactionPersistenceManager {
      * 1. Exact notificationKey / source identity
      * 2. Time-window candidates within 48 hours (max window for reference or fingerprint correlation)
      * 3. Any active pending expenses
+     * 4. For returns, structured references outside the normal 48-hour window
      */
     suspend fun findTargetedCandidates(
         validated: ValidatedTransactionCandidate,
@@ -452,6 +464,12 @@ object TransactionPersistenceManager {
 
         val candidateMap = LinkedHashMap<Int, Expense>()
         for (expense in sourcePayments) candidateMap[expense.id] = expense
+        if (validated.candidate.returnType != null) {
+            val refs = PaymentReturnLinker.references(validated.candidate)
+            if (refs.isNotEmpty()) {
+                for (expense in dao.paymentsByReference(refs)) candidateMap[expense.id] = expense
+            }
+        }
         for (expense in windowExpenses) {
             candidateMap[expense.id] = expense
         }
@@ -479,7 +497,8 @@ object TransactionPersistenceManager {
         dao: ExpenseDao,
         existingExpenses: List<Expense>,
         userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>?,
-        merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>?
+        merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>?,
+        originalPurchase: Expense?
     ): ExpensePersistenceResult {
         val candidate = result.candidate.candidate
         val key = candidate.sourceNotificationKey
@@ -501,6 +520,29 @@ object TransactionPersistenceManager {
         val rawSuffix = candidate.accountSuffix ?: candidate.cardSuffix
         val candidateAccountSuffix = rawSuffix?.let { AccountIdentityExtractor.safeSuffix(it) }
             ?: (candidate.accountMatchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.accountSuffix
+
+        // A bank may send a plain credit before the app supplies the original payment reference.
+        // Reuse the credit row and preserve user edits, including its merchant and category.
+        if (candidate.returnType != null && matched != null && !result.needsReview &&
+            matched.source != "MANUAL" && matched.type.equals("Credit", true) &&
+            (matched.isPending || !matched.isPaymentReturn) && matched.relationshipId == null &&
+            matched.amount == candidate.amount && result.candidate.isAcceptable) {
+            val credit = matched.copy(
+                isPending = false,
+                relationshipType = candidate.returnType,
+                accountId = matched.accountId ?: candidateAccountId,
+                accountSuffix = matched.accountSuffix ?: candidateAccountSuffix
+            )
+            val linked = PaymentReturnLinker.link(credit, originalPurchase, candidate, dao)
+            val updated = if (CategorySource.isUserAssigned(matched.categorySource)) linked.copy(
+                merchant = matched.merchant, categoryId = matched.categoryId,
+                categorySource = matched.categorySource, tag = matched.tag
+            ) else linked.copy(merchant = if (isPlaceholderMerchant(matched.merchant)) linked.merchant else matched.merchant)
+            if (!updated.isPending && updated != matched) {
+                dao.updateCaptured(updated, TransactionEvidence.from(candidate))
+                return ExpensePersistenceResult.Enriched(updated, "Return evidence matched a credit", candidate.accountMatchResult)
+            }
+        }
 
         return when (result.decision) {
             DedupDecision.DUPLICATE -> {
@@ -537,13 +579,13 @@ object TransactionPersistenceManager {
 
                 if (existing == null) {
                     // Fallback: insert as new if previous record not located
-                    insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases)
+                    insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases, originalPurchase)
                 } else if (existing.source == "MANUAL") {
                     // Protect user's manual expense: never overwrite manual expense
                     SecureLogger.i(TAG, "Protecting manual expense id=${existing.id}; skipping overwrite by notification")
                     ExpensePersistenceResult.SkippedDuplicate(existing, "Protected manual expense cannot be overwritten", matchResult = candidate.accountMatchResult)
                 } else {
-                    val isNowSuccess = candidate.status == TransactionStatus.SUCCESS
+                    val isNowSuccess = candidate.status == TransactionStatus.SUCCESS && !existing.isPaymentReturn
                     val newAmount = if (existing.amount <= 0.0 && (candidate.amount ?: 0.0) > 0.0) {
                         candidate.amount!!
                     } else {
@@ -580,13 +622,13 @@ object TransactionPersistenceManager {
                 val existing = matched
 
                 if (existing == null) {
-                    insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases)
+                    insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases, originalPurchase)
                 } else if (existing.source == "MANUAL") {
                     // Protect user's manual expense: never overwrite or modify manual expense fields
                     SecureLogger.i(TAG, "Protecting manual expense id=${existing.id}; preserving all user manual fields")
                     ExpensePersistenceResult.SkippedDuplicate(existing, "Protected manual expense preserved without modification", matchResult = candidate.accountMatchResult)
                 } else {
-                    val isNowSuccess = candidate.status == TransactionStatus.SUCCESS
+                    val isNowSuccess = candidate.status == TransactionStatus.SUCCESS && !existing.isPaymentReturn
                     val correlationDesc = "Correlated (${result.strategy}): ${result.correlationEvidence ?: result.reason}"
                     val newNote = enrichNote(existing.note, candidate, correlationDesc)
 
@@ -638,7 +680,7 @@ object TransactionPersistenceManager {
 
             DedupDecision.NEW_TRANSACTION -> {
 
-                insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases)
+                insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases, originalPurchase)
             }
         }
     }
@@ -648,8 +690,9 @@ object TransactionPersistenceManager {
         result: TransactionDeduplicationResult,
         dao: ExpenseDao,
         storageKey: String,
-        userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>? = null,
-        merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>? = null
+        userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>?,
+        merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>?,
+        originalPurchase: Expense?
     ): ExpensePersistenceResult {
         val amount = candidate.amount
         if (amount == null || amount <= 0.0 || amount.isNaN() || amount.isInfinite()) {
@@ -668,7 +711,8 @@ object TransactionPersistenceManager {
             merchantAliases = merchantAliases
         )
 
-        val saved = dao.insertCaptured(expense.copy(notificationKey = storageKey), TransactionEvidence.from(candidate), result.matchedRecordId)
+        val linked = if (candidate.returnType != null) PaymentReturnLinker.link(expense, originalPurchase, candidate, dao) else expense
+        val saved = dao.insertCaptured(linked.copy(notificationKey = storageKey), TransactionEvidence.from(candidate), result.matchedRecordId)
 
         DiagnosticEventManager.logEvent(
             DiagnosticCategory.TRANSACTION_PERSISTED,
@@ -676,8 +720,8 @@ object TransactionPersistenceManager {
             reason = "id=${saved.id}"
         )
 
-        SecureLogger.d(TAG, "Inserted transaction id=${saved.id}, isPending=$isPending, relationshipType=${saved.relationshipType}")
-        return ExpensePersistenceResult.Inserted(saved, isPending, result.reason, matchResult = candidate.accountMatchResult)
+        SecureLogger.d(TAG, "Inserted transaction id=${saved.id}, isPending=${saved.isPending}, relationshipType=${saved.relationshipType}")
+        return ExpensePersistenceResult.Inserted(saved, saved.isPending, result.reason, matchResult = candidate.accountMatchResult)
     }
 
     /**
@@ -762,7 +806,7 @@ object TransactionPersistenceManager {
             tag = tag,
             note = note,
             source = source,
-            relationshipType = relationshipType,
+            relationshipType = candidate.returnType ?: relationshipType,
             relationshipId = relationshipId,
             accountId = accountId,
             accountSuffix = accountSuffix,

@@ -179,7 +179,7 @@ class BudgetManager(
         // 1. Must be inside current period
         // 2. Must be Debit (Expense)
         // 3. Must NOT be SELF_TRANSFER
-        val inPeriodExpenses = expenses.filter { exp ->
+        val inPeriodExpenses = expenses.map { it.forSpendingReport() }.filter { exp ->
             exp.dateMillis in bounds.startMillis..bounds.endMillis &&
                 exp.type.equals("Debit", ignoreCase = true) &&
                 exp.relationshipType != TransactionRelationshipType.SELF_TRANSFER
@@ -304,7 +304,7 @@ class BudgetManager(
 
         val inPeriodExpenses = expenseDao.getExpensesBetween(bounds.startMillis, bounds.endMillis)
             .filter { exp ->
-                exp.type.equals("Debit", ignoreCase = true) &&
+                (exp.type.equals("Debit", ignoreCase = true) || exp.isPaymentReturn) &&
                     exp.relationshipType != TransactionRelationshipType.SELF_TRANSFER &&
                     !exp.isPending
             }

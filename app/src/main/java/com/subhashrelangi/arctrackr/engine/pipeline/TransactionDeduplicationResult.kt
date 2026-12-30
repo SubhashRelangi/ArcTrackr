@@ -111,6 +111,7 @@ data class TransactionRecord(
                 counterparty = c.counterparty,
                 direction = c.direction,
                 status = c.status,
+                relationshipType = c.returnType,
                 referenceId = c.referenceId,
                 utr = c.utr,
                 rrn = c.rrn,

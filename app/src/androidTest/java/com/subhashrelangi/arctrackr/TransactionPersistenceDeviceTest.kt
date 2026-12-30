@@ -48,6 +48,21 @@ class TransactionPersistenceDeviceTest {
         NotificationReaderService.clearActiveNotifications()
     }
 
+    @Test
+    fun refundOffsetsOnlyTheDebitAndSurvivesSourceReplay() = runBlocking {
+        val dao = testDb.expenseDao()
+        val sale = CapturedNotificationInfo("VK-HDFCBK", "sale", 1700000000000L,
+            text = "A/c XX1234 debited by INR 1250.75 to Croma. UPI Ref 431908123456")
+        val refund = sale.copy(notificationKey = "sms_88", postTime = sale.postTime + 259200000L,
+            text = "Refund of INR 250.75 credited to your A/c XX1234 from Croma. Original UPI Ref 431908123456. UTR 501234567891")
+        TransactionPersistenceManager.processCapturedNotification(sale, dao)
+        repeat(2) { TransactionPersistenceManager.processCapturedNotification(refund, dao) }
+        assertEquals(2, dao.getCount())
+        assertEquals(1000.0, dao.getTotalAmountBetween(0, Long.MAX_VALUE, "Debit"), 0.0)
+        assertEquals(0.0, dao.getTotalAmountBetween(0, Long.MAX_VALUE, "Credit"), 0.0)
+        assertEquals(2, dao.paymentsByReference(listOf("431908123456")).size)
+    }
+
     // 28. Device test: Real notification -> complete pipeline -> Room -> verify exactly one persisted transaction
     @Test
     fun test28_device_realNotification_completePipeline_persistsToRoom() = runBlocking {

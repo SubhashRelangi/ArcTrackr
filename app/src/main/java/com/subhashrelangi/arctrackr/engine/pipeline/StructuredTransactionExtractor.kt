@@ -90,7 +90,7 @@ object StructuredTransactionExtractor {
     )
 
     private val STATUS_REFUNDED_PATTERN = Regex(
-        """(?i)\b(refund processed|refund received|refund of|refunded)\b"""
+        """(?i)\b(refund processed|refund received|refund credited|refund of|refunded|credited as (?:a )?refund)\b"""
     )
 
     private val STATUS_REVERSED_PATTERN = Regex(
@@ -881,6 +881,11 @@ object StructuredTransactionExtractor {
         evidenceMap: MutableMap<String, FieldEvidence>,
         sender: String
     ): TransactionDirection {
+        if (status == TransactionStatus.REVERSED && PaymentReturn.creditedReversal(text)) {
+            evidenceMap["direction"] = FieldEvidence("direction", "CREDIT", "Reversal credited to account", "POSTED_REVERSAL")
+            return TransactionDirection.CREDIT
+        }
+
         // Reversals are ambiguous regarding overall ledger direction unless explicitly clarified
         if (status == TransactionStatus.REVERSED || text.contains("reversal", ignoreCase = true)) {
             evidenceMap["direction"] = FieldEvidence(

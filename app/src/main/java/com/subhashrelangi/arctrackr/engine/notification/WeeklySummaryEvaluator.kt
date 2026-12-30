@@ -1,5 +1,6 @@
 package com.subhashrelangi.arctrackr.engine.notification
 
+import com.subhashrelangi.arctrackr.data.forSpendingReport
 import com.subhashrelangi.arctrackr.data.totalAmount
 import com.subhashrelangi.arctrackr.data.BuiltInCategories
 import com.subhashrelangi.arctrackr.data.Expense
@@ -57,7 +58,7 @@ object WeeklySummaryEvaluator {
         val (startMillis, endMillis) = calculateWeekBounds(referenceTimeMillis)
         val categoriesMap = (categories + BuiltInCategories.ALL).associateBy { it.id }
 
-        val weekDebits = expenses.filter { exp ->
+        val weekDebits = expenses.map { it.forSpendingReport() }.filter { exp ->
             exp.dateMillis in startMillis..endMillis &&
                 exp.type.equals("Debit", ignoreCase = true) &&
                 !exp.isPending &&

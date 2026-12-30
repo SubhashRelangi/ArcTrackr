@@ -381,7 +381,10 @@ object TransactionValidator {
                 (classification?.financialRelevance == FinancialRelevance.NON_FINANCIAL)
         val hasValidPositiveAmount = amount != null && amount > 0.0 && isStructurallyValid
         val hasKnownDirection = candidate.direction == TransactionDirection.DEBIT || candidate.direction == TransactionDirection.CREDIT
-        val hasSuccessfulStatus = status == null || status == TransactionStatus.SUCCESS || status == TransactionStatus.REFUNDED
+        val hasSuccessfulStatus = status == null || status == TransactionStatus.SUCCESS ||
+            status == TransactionStatus.REFUNDED ||
+            (status == TransactionStatus.REVERSED && candidate.returnType != null &&
+                PaymentReturn.creditedReversal(candidate.rawContent.orEmpty()))
 
         val evidenceLevel = when {
             !isStructurallyValid || isNoiseOrNonFinancial || rejectionReasons.isNotEmpty() -> {

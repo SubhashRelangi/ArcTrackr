@@ -112,11 +112,11 @@ class AnalyticsManager(
         endMillis: Long
     ): AnalyticsReport {
         // Safe bounds filter (guarantees strict adherence to start..end)
-        val inRangeExpenses = if (dateRange == AnalyticsDateRange.ALL_TIME) {
+        val inRangeExpenses = (if (dateRange == AnalyticsDateRange.ALL_TIME) {
             expenses
         } else {
             expenses.filter { it.dateMillis in startMillis..endMillis }
-        }
+        }).map { it.forSpendingReport() }
 
         if (inRangeExpenses.isEmpty()) {
             return AnalyticsReport.empty(dateRange, startMillis, endMillis)
@@ -156,7 +156,7 @@ class AnalyticsManager(
 
             if (exp.type.equals("Debit", ignoreCase = true)) {
                 totalExpensesExact += exp.decimalAmount()
-                expenseCount++
+                if (!TransactionRelationshipType.isReturn(exp.relationshipType)) expenseCount++
                 validExpenses.add(exp)
             } else if (exp.type.equals("Credit", ignoreCase = true)) {
                 totalIncomeExact += exp.decimalAmount()

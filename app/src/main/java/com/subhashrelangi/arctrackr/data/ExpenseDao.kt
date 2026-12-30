@@ -32,6 +32,15 @@ interface ExpenseDao {
     """)
     suspend fun findSourcePayments(key: String): List<Expense>
 
+    @Query("""
+        SELECT * FROM expenses WHERE id IN (
+            SELECT expenseId FROM transaction_evidence
+            WHERE referenceId IN (:refs) OR upiTransactionId IN (:refs)
+               OR utr IN (:refs) OR rrn IN (:refs)
+        )
+    """)
+    suspend fun paymentsByReference(refs: List<String>): List<Expense>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(expense: Expense): Long
 
@@ -131,7 +140,18 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE dateMillis BETWEEN :startMillis AND :endMillis ORDER BY dateMillis DESC")
     fun getExpensesBetweenFlow(startMillis: Long, endMillis: Long): Flow<List<Expense>>
 
-    @Query("SELECT COALESCE(SUM(amountMinor), 0) / 100.0 + COALESCE(SUM(CASE WHEN amountMinor IS NULL THEN amount END), 0.0) FROM expenses WHERE dateMillis BETWEEN :startMillis AND :endMillis AND type = :type AND isPending = 0 AND (relationshipType IS NULL OR relationshipType != 'SELF_TRANSFER')")
+    @Query("""
+        SELECT COALESCE(SUM(sign * amountMinor), 0) / 100.0 +
+            COALESCE(SUM(CASE WHEN amountMinor IS NULL THEN sign * amount END), 0.0)
+        FROM (
+            SELECT amountMinor, amount,
+                CASE WHEN type = 'Credit' AND relationshipType IN ('REFUND', 'REVERSAL') THEN -1 ELSE 1 END AS sign
+            FROM expenses WHERE dateMillis BETWEEN :startMillis AND :endMillis AND isPending = 0
+                AND (relationshipType IS NULL OR relationshipType != 'SELF_TRANSFER')
+                AND CASE WHEN type = 'Credit' AND relationshipType IN ('REFUND', 'REVERSAL')
+                    THEN 'Debit' ELSE type END = :type
+        )
+    """)
     suspend fun getTotalAmountBetween(startMillis: Long, endMillis: Long, type: String): Double
 
     @Query("SELECT * FROM expenses WHERE relationshipId = :relationshipId")

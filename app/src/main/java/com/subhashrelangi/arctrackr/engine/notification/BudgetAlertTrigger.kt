@@ -1,5 +1,6 @@
 package com.subhashrelangi.arctrackr.engine.notification
 
+import com.subhashrelangi.arctrackr.data.forSpendingReport
 import com.subhashrelangi.arctrackr.data.totalAmount
 import android.content.Context
 import com.subhashrelangi.arctrackr.data.AppDatabase
@@ -106,7 +107,8 @@ object BudgetAlertTrigger {
         val todayExpenses = db.expenseDao().getAllExpensesList()
         val (startOfDay, endOfDay) = DailyDigestEvaluator.calculateDayBounds(System.currentTimeMillis())
 
-        val settledTodayDebits = todayExpenses.filter { exp ->
+        if (newExpense.dateMillis !in startOfDay..endOfDay) return
+        val settledTodayDebits = todayExpenses.map { it.forSpendingReport() }.filter { exp ->
             exp.dateMillis in startOfDay..endOfDay &&
                 exp.type.equals("Debit", ignoreCase = true) &&
                 !exp.isPending &&

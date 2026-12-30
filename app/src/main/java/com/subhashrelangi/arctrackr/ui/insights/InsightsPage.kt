@@ -1,5 +1,6 @@
 package com.subhashrelangi.arctrackr.ui.insights
 
+import com.subhashrelangi.arctrackr.data.forSpendingReport
 import com.subhashrelangi.arctrackr.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctrackr.ui.theme.ArcColors
 
@@ -174,7 +175,7 @@ fun InsightsPage(
         } else {
             val cal = Calendar.getInstance()
             val weekly = DoubleArray(4) { 0.0 }
-            val inRangeDebits = expenses.filter {
+            val inRangeDebits = expenses.map { it.forSpendingReport() }.filter {
                 it.type.equals("Debit", ignoreCase = true) && !it.isPending && it.dateMillis in report.startDateMillis..report.endDateMillis
             }
             for (exp in inRangeDebits) {

@@ -1,6 +1,7 @@
 package com.subhashrelangi.arctrackr.engine.pipeline
 
 import com.subhashrelangi.arctrackr.engine.account.AccountIdentityExtractor
+import com.subhashrelangi.arctrackr.data.TransactionRelationshipType
 import kotlin.math.abs
 
 /**
@@ -68,6 +69,14 @@ object TransactionDeduplicator {
         for (record in existingRecords) {
             val previous = if (refs.isEmpty()) emptySet() else extractReferenceSet(record)
             val shared = refs.firstOrNull { it in previous }
+            // The debit is linked separately. An abbreviated bank credit can confirm a
+            // return only with the same strong reference, never just a reused key or amount.
+            if ((incoming.returnType != null) != TransactionRelationshipType.isReturn(record.relationshipType)) {
+                if (incoming.direction != TransactionDirection.CREDIT || record.direction != TransactionDirection.CREDIT ||
+                    shared == null || shared.length < 9 || shared.none(Char::isDigit) ||
+                    record.relationshipType == TransactionRelationshipType.SELF_TRANSFER ||
+                    record.sourceType == TransactionSourceType.MANUAL) continue
+            }
             val key = incoming.sourceNotificationKey
             val event = record.evidence.find { it.sourceKey == key }
             val sameSource = key.isNotBlank() && (key == record.sourceNotificationKey || event != null)
@@ -208,7 +217,8 @@ object TransactionDeduplicator {
             val isDifferentAccount = (candAccount != null && existingAccount != null && candAccount != existingAccount) ||
                     (candBank != null && existingBank != null && !candBank.equals(existingBank, ignoreCase = true))
 
-            if (isDifferentAccount && effectiveTimeDiff <= REFERENCE_ID_CORRELATION_WINDOW_MS) {
+            if (isDifferentAccount && existing.relationshipType != TransactionRelationshipType.PURCHASE &&
+                effectiveTimeDiff <= REFERENCE_ID_CORRELATION_WINDOW_MS) {
                 val relId = "SELF_TRANSFER_$matchedRef"
                 return TransactionDeduplicationResult(
                     candidate = candidate,

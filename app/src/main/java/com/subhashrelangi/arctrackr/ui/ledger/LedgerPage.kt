@@ -1,5 +1,8 @@
 package com.subhashrelangi.arctrackr.ui.ledger
 
+import com.subhashrelangi.arctrackr.data.forSpendingReport
+import com.subhashrelangi.arctrackr.data.isPaymentReturn
+import com.subhashrelangi.arctrackr.data.totalAmount
 import com.subhashrelangi.arctrackr.ui.core.ArcModalBottomSheet
 import com.subhashrelangi.arctrackr.ui.core.ArcFloatingAddExpenseButton
 
@@ -180,8 +183,8 @@ fun LedgerPage(
             // Status / Type filter
             when (selectedFilter) {
                 LedgerFilterMode.ALL -> true
-                LedgerFilterMode.DEBITS -> expense.type.equals("Debit", ignoreCase = true)
-                LedgerFilterMode.CREDITS -> expense.type.equals("Credit", ignoreCase = true)
+                LedgerFilterMode.DEBITS -> expense.type.equals("Debit", ignoreCase = true) || expense.isPaymentReturn
+                LedgerFilterMode.CREDITS -> expense.type.equals("Credit", ignoreCase = true) && !expense.isPaymentReturn
                 LedgerFilterMode.NEEDS_REVIEW -> expense.isPending || (expense.accountId.isNullOrBlank() && expense.accountSuffix.isNullOrBlank() && !expense.type.equals("Credit", true) && expense.source != "MANUAL")
             }
         }
@@ -196,8 +199,8 @@ fun LedgerPage(
 
     // Counts for filter chips
     val totalCount = sourceExpenses.size
-    val debitCount = remember(sourceExpenses) { sourceExpenses.count { it.type.equals("Debit", ignoreCase = true) } }
-    val creditCount = remember(sourceExpenses) { sourceExpenses.count { it.type.equals("Credit", ignoreCase = true) } }
+    val debitCount = remember(sourceExpenses) { sourceExpenses.count { it.type.equals("Debit", ignoreCase = true) || it.isPaymentReturn } }
+    val creditCount = remember(sourceExpenses) { sourceExpenses.count { it.type.equals("Credit", ignoreCase = true) && !it.isPaymentReturn } }
     val reviewCount = remember(sourceExpenses) {
         sourceExpenses.count { it.isPending || (it.accountId.isNullOrBlank() && it.accountSuffix.isNullOrBlank() && !it.type.equals("Credit", true) && it.source != "MANUAL") }
     }
@@ -217,8 +220,9 @@ fun LedgerPage(
         displayCreditCount = 2
         netFlow = 48250.0
     } else {
-        totalCredits = filteredExpenses.filter { it.type.equals("Credit", ignoreCase = true) && !it.isPending }.sumOf { it.amount }
-        totalDebits = filteredExpenses.filter { !it.type.equals("Credit", ignoreCase = true) && !it.isPending }.sumOf { it.amount }
+        val reporting = filteredExpenses.map { it.forSpendingReport() }
+        totalCredits = reporting.filter { it.type.equals("Credit", ignoreCase = true) && !it.isPending }.totalAmount()
+        totalDebits = reporting.filter { !it.type.equals("Credit", ignoreCase = true) && !it.isPending }.totalAmount()
         displayDebitCount = debitCount
         displayCreditCount = creditCount
         netFlow = totalCredits - totalDebits

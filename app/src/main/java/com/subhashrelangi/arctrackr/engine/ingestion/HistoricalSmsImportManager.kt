@@ -4,6 +4,7 @@ import com.subhashrelangi.arctrackr.engine.pipeline.*
 
 import java.math.BigDecimal
 import com.subhashrelangi.arctrackr.data.decimalAmount
+import com.subhashrelangi.arctrackr.data.isPaymentReturn
 import android.content.Context
 import com.subhashrelangi.arctrackr.data.AppDatabase
 import com.subhashrelangi.arctrackr.data.ExpenseDao
@@ -269,7 +270,7 @@ class HistoricalSmsImportManager(
 
                 // New volume includes new rows awaiting validation review. Existing matches
                 // can enrich the ledger without adding a second amount.
-                if (dedupResult.isNew) {
+                if (dedupResult.isNew && candidate.returnType == null) {
                     when (candidate.direction) {
                         TransactionDirection.CREDIT -> totalCreditAmount += BigDecimal.valueOf(amount)
                         TransactionDirection.DEBIT -> totalDebitAmount += BigDecimal.valueOf(amount)
@@ -406,7 +407,9 @@ class HistoricalSmsImportManager(
             synchronizer.synchronizeAll(selectedIdentities)
         }
 
-        for ((index, item) in items.withIndex()) {
+        // The inbox is normally newest first. Commit purchases before returns in the same selection.
+        val ordered = items.sortedBy { it.candidate.candidate.returnType != null }
+        for ((index, item) in ordered.withIndex()) {
             if (progressCallback != null) {
                 val progress = SmsImportProgress(
                     itemsProcessed = index,
@@ -477,7 +480,7 @@ class HistoricalSmsImportManager(
                     insertedCount++
                     val amt = result.expense.decimalAmount()
                     if (result.expense.type.equals("Credit", ignoreCase = true)) {
-                        totalIncomeImported += amt
+                        if (!result.expense.isPaymentReturn) totalIncomeImported += amt
                     } else {
                         totalAmountImported += amt
                     }
@@ -511,7 +514,7 @@ class HistoricalSmsImportManager(
                     reviewPendingCount++
                     val amt = result.expense.decimalAmount()
                     if (result.expense.type.equals("Credit", ignoreCase = true)) {
-                        totalIncomeImported += amt
+                        if (!result.expense.isPaymentReturn) totalIncomeImported += amt
                     } else {
                         totalAmountImported += amt
                     }

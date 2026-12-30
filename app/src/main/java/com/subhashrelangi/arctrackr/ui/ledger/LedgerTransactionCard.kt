@@ -1,5 +1,6 @@
 package com.subhashrelangi.arctrackr.ui.ledger
 
+import com.subhashrelangi.arctrackr.ui.returnLabel
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -66,8 +67,8 @@ fun LedgerTransactionRow(
     val timeStr = remember(expense.dateMillis) { timeFormatter.format(Date(expense.dateMillis)) }
 
     // Resolve Category display
-    val categoryName = remember(expense.tag, expense.category, expense.merchant) {
-        val cat = expense.tag ?: expense.category
+    val categoryName = remember(expense.tag, expense.category, expense.merchant, expense.returnLabel) {
+        val cat = expense.tag ?: expense.category ?: expense.returnLabel
         when {
             !cat.isNullOrBlank() -> cat
             expense.merchant.contains("Swiggy", ignoreCase = true) || expense.merchant.contains("Zomato", ignoreCase = true) -> "Food & Dining"
@@ -114,9 +115,10 @@ fun LedgerTransactionRow(
     }
 
     // Status subtitle label
-    val statusText = remember(expense.isPending, isCredit, isSalary, expense.merchant) {
+    val statusText = remember(expense.isPending, isCredit, isSalary, expense.merchant, expense.returnLabel) {
         when {
             expense.isPending -> "Personal or Team?"
+            expense.returnLabel != null -> expense.returnLabel.orEmpty()
             isSalary -> "Deposit"
             isCredit -> "Deposit"
             expense.merchant.contains("Nature", true) -> "Auto-categorized"

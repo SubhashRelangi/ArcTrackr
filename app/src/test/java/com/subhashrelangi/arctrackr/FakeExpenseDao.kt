@@ -5,6 +5,7 @@ import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.data.ExpenseDao
 import com.subhashrelangi.arctrackr.data.TransactionEvidence
 import com.subhashrelangi.arctrackr.data.totalAmount
+import com.subhashrelangi.arctrackr.data.forSpendingReport
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -229,8 +230,15 @@ open class FakeExpenseDao : ExpenseDao {
         }
     }
 
+    override suspend fun paymentsByReference(refs: List<String>): List<Expense> = synchronized(lock) {
+        val ids = evidence.filter { event ->
+            listOfNotNull(event.referenceId, event.upiTransactionId, event.utr, event.rrn).any { it in refs }
+        }.map { it.expenseId }.toSet()
+        expenses.filter { it.id in ids }
+    }
+
     override suspend fun getTotalAmountBetween(startMillis: Long, endMillis: Long, type: String): Double = synchronized(lock) {
-        expenses.filter {
+        expenses.map { it.forSpendingReport() }.filter {
             it.dateMillis in startMillis..endMillis &&
                 it.type.equals(type, ignoreCase = true) &&
                 !it.isPending &&

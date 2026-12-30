@@ -434,6 +434,7 @@ fun TransactionDetailDialog(
                             transactionTitle = transactionTitle,
                             secondaryDescription = secondaryDescription,
                             isCredit = isCredit,
+                            returnLabel = currentExpense.returnLabel,
                             isTransfer = isTransfer,
                             sign = sign,
                             amount = currentExpense.amount,
@@ -841,6 +842,7 @@ private fun TransactionHeroCard(
     transactionTitle: String,
     secondaryDescription: String?,
     isCredit: Boolean,
+    returnLabel: String?,
     isTransfer: Boolean,
     sign: String,
     amount: Double,
@@ -946,7 +948,7 @@ private fun TransactionHeroCard(
                 val isDark = ArcColors.isDark
                 val (badgeBg, badgeText, badgeLabel) = when {
                     isTransfer -> Triple(if (isDark) Color(0xFF075985).copy(alpha = 0.4f) else Color(0xFFE0F2FE), Color(0xFF0284C7), "⇄ Transfer")
-                    isCredit -> Triple(if (isDark) Color(0xFF064E3B).copy(alpha = 0.5f) else Color(0xFFDCFCE7), ArcColors.Primary, "↑ Income")
+                    isCredit -> Triple(if (isDark) Color(0xFF064E3B).copy(alpha = 0.5f) else Color(0xFFDCFCE7), ArcColors.Primary, returnLabel ?: "↑ Income")
                     else -> Triple(if (isDark) Color(0xFF7F1D1D).copy(alpha = 0.5f) else Color(0xFFFEE2E2), if (isDark) Color(0xFFF87171) else Color(0xFFDC2626), "↓ Expense")
                 }
 
