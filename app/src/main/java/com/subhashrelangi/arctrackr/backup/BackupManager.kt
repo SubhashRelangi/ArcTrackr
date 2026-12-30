@@ -1,5 +1,6 @@
 package com.subhashrelangi.arctrackr.backup
 
+import com.subhashrelangi.arctrackr.engine.category.CategoryKnowledgeCache
 import com.subhashrelangi.arctrackr.engine.category.CategorySource
 import androidx.room.withTransaction
 import com.subhashrelangi.arctrackr.data.*
@@ -645,6 +646,9 @@ class BackupManager(
                     }
                 }
             }
+
+            // Invalidate shared caches only after the database transaction commits.
+            CategoryKnowledgeCache.invalidateAll()
 
             val summary = ImportSummary(
                 mode = mode,

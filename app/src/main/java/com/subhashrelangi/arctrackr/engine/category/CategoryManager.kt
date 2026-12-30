@@ -37,9 +37,14 @@ class CategoryManager(
             categoryDao.insertAll(BuiltInCategories.ALL)
             consolidateTravel()
         }
+        CategoryKnowledgeCache.invalidateCategories()
+        CategoryKnowledgeCache.invalidateRules()
     }
 
-    suspend fun consolidateCanonicalCategories(): Int = runTransaction { consolidateTravel() }
+    suspend fun consolidateCanonicalCategories(): Int = runTransaction { consolidateTravel() }.also {
+        CategoryKnowledgeCache.invalidateCategories()
+        CategoryKnowledgeCache.invalidateRules()
+    }
 
     private suspend fun consolidateTravel(): Int {
         val transport = categoryDao.getById(BuiltInCategories.TRANSPORT.id) ?: return 0
@@ -135,6 +140,7 @@ class CategoryManager(
         )
 
         categoryDao.upsert(newCategory)
+        CategoryKnowledgeCache.invalidateCategories()
         return Result.success(newCategory)
     }
 
@@ -175,7 +181,7 @@ class CategoryManager(
         expenseDao.reassignCategoryId(oldCategoryId = id, newCategoryId = id, newCategoryName = validatedName, categorySource = null)
 
         Result.success(updated)
-    }
+    }.also { if (it.isSuccess) CategoryKnowledgeCache.invalidateCategories() }
 
     /**
      * Archives a category.
@@ -195,6 +201,8 @@ class CategoryManager(
         effectiveRuleDao?.disableRulesForCategory(id)
         val effectiveBudgetDao = budgetDao ?: database?.budgetDao()
         effectiveBudgetDao?.disableBudgetsForCategory(id)
+        CategoryKnowledgeCache.invalidateCategories()
+        CategoryKnowledgeCache.invalidateRules()
         return Result.success(updated)
     }
 
@@ -210,6 +218,7 @@ class CategoryManager(
             updatedAt = System.currentTimeMillis()
         )
         categoryDao.update(updated)
+        CategoryKnowledgeCache.invalidateCategories()
         return Result.success(updated)
     }
 
@@ -261,7 +270,7 @@ class CategoryManager(
         val effectiveBudgetDao = budgetDao ?: database?.budgetDao()
         effectiveBudgetDao?.disableBudgetsForCategory(id)
         Result.success(unlinkedOrReassignedCount)
-    }
+    }.also { if (it.isSuccess) { CategoryKnowledgeCache.invalidateCategories(); CategoryKnowledgeCache.invalidateRules() } }
 
     /**
      * Merges a source category into a target category.
@@ -303,7 +312,7 @@ class CategoryManager(
         effectiveBudgetDao?.disableBudgetsForCategory(source.id)
 
         Result.success(reassignedCount)
-    }
+    }.also { if (it.isSuccess) { CategoryKnowledgeCache.invalidateCategories(); CategoryKnowledgeCache.invalidateRules() } }
 
     /**
      * Assigns or unlinks category on a single transaction.
@@ -359,5 +368,5 @@ class CategoryManager(
             }
         }
         Result.success(Unit)
-    }
+    }.also { if (it.isSuccess) CategoryKnowledgeCache.invalidateCategories() }
 }

@@ -22,6 +22,7 @@ class MerchantAliasManager(
 ) {
     private val mutex = Mutex()
     private var activeCache: List<MerchantAlias>? = null
+    private var cachedVersion: Long = -1L
 
     /**
      * Creates a new merchant alias after rigorous validation.
@@ -182,13 +183,21 @@ class MerchantAliasManager(
 
     /**
      * Returns all active aliases for high-speed local inference.
+     * Version-guarded against [CategoryKnowledgeCache] so cross-instance and concurrent
+     * mutations never serve or repopulate stale entries.
      */
     suspend fun getActiveAliases(): List<MerchantAlias> = mutex.withLock {
-        activeCache ?: run {
-            val list = aliasDao.getActiveAliases()
-            activeCache = list
-            list
+        val observedVersion = CategoryKnowledgeCache.aliasesVersion()
+        val cached = activeCache
+        if (cached != null && cachedVersion == observedVersion) {
+            return@withLock cached
         }
+        val list = aliasDao.getActiveAliases()
+        if (CategoryKnowledgeCache.aliasesVersion() == observedVersion) {
+            activeCache = list
+            cachedVersion = observedVersion
+        }
+        list
     }
 
     /**
@@ -210,7 +219,13 @@ class MerchantAliasManager(
         return Pair(matched.canonicalMerchant, matched)
     }
 
-    private fun invalidateCache() {
+    /**
+     * Clears this instance's cache and bumps the shared aliases generation counter so
+     * all other manager instances refresh on their next read.
+     */
+    fun invalidateCache() {
         activeCache = null
+        cachedVersion = -1L
+        CategoryKnowledgeCache.invalidateAliases()
     }
 }

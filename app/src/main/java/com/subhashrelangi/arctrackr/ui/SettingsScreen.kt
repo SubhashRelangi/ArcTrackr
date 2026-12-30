@@ -244,7 +244,7 @@ fun SettingsScreen(
         val showIgnore = matchesSearch("Ignore Rules", "Promotional", "OTPs", "Keywords")
         val hasTrackingMatches = showNotif || showApps || showSms || showIgnore
 
-        val showDb = matchesSearch("Database", "SQLite", "SQLCipher", "Storage")
+        val showDb = matchesSearch("Database", "SQLite", "Local Storage", "Storage")
         val showImport = matchesSearch("Import Previous Transactions", "Scan", "Historical SMS")
         val showBackup = matchesSearch("Full Backup & Export Engine", "Backup & Export Vault", "Export & Backup", "Backup", "Export", "AES-256", "Encrypted Vault", "JSON", "Air-Gapped")
         val showClear = matchesSearch("Clear All Data", "Reset", "Delete", "Fresh")
@@ -458,8 +458,14 @@ fun SettingsScreen(
                         SettingsItemRow(
                             icon = Icons.Outlined.Tune,
                             title = "Categories & Rules",
-                            subtitle = "Manage 18 categories, merchant aliases & auto-rules",
+                            subtitle = "Manage categories, merchant aliases & auto-rules",
                             onClick = { onNavigate("CategoryManagement") }
+                        )
+                        SettingsItemRow(
+                            icon = Icons.Outlined.AutoAwesome,
+                            title = "ArcMind • Remembered Merchants",
+                            subtitle = "Manage offline learned merchant category preferences",
+                            onClick = { onNavigate("RememberedMerchants") }
                         )
                     }
                     if (showBudgets) {
@@ -753,7 +759,7 @@ fun SettingsScreen(
                         SettingsItemRow(
                             icon = Icons.Outlined.FormatListBulleted,
                             title = "Database",
-                            subtitle = "SQLite Local • SQLCipher encrypted",
+                            subtitle = "SQLite Local • Device-protected app storage",
                             badgeText = dbSizeText,
                             onClick = { onNavigate("Database") }
                         )
@@ -998,7 +1004,7 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "ArcTrackr Local Vault Encrypted with AES-256",
+                        text = "Local-Only Vault • AES-256-GCM Backups",
                         fontSize = 11.5.sp,
                         color = Color(0xFF64748B),
                         fontWeight = FontWeight.Medium

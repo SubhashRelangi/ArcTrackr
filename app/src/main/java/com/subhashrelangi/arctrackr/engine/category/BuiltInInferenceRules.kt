@@ -160,6 +160,14 @@ object BuiltInInferenceRules {
             negativeKeywords = listOf("transfer", "salary", "refund")
         ),
         CategoryInferenceRule(
+            id = "rule_food_bundl_technologies",
+            categoryId = "food_dining",
+            matchingType = CategoryMatchingType.MERCHANT_TOKEN,
+            pattern = "bundl technologies",
+            priority = RulePriority.EXACT_MERCHANT,
+            negativeKeywords = listOf("transfer", "salary", "refund")
+        ),
+        CategoryInferenceRule(
             id = "rule_food_zomato",
             categoryId = "food_dining",
             matchingType = CategoryMatchingType.MERCHANT_TOKEN,

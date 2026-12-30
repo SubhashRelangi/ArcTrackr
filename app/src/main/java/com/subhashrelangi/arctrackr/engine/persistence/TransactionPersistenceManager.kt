@@ -67,6 +67,20 @@ object TransactionPersistenceManager {
     // Milestone 11: Optional rule and alias managers for user-defined categorization
     var ruleManager: CategoryRuleManager? = null
     var aliasManager: MerchantAliasManager? = null
+    var categoryDao: com.subhashrelangi.arctrackr.data.TransactionCategoryDao? = null
+    private var activeCategoryIdsCache: Set<String>? = null
+    private var activeCategoryIdsVersion: Long = -1L
+
+    /**
+     * Clears cached rules, aliases, and active categories across all manager instances.
+     */
+    fun invalidateCategoryCaches() {
+        activeCategoryIdsCache = null
+        activeCategoryIdsVersion = -1L
+        ruleManager?.invalidateCache() ?: CategoryKnowledgeCache.invalidateRules()
+        aliasManager?.invalidateCache() ?: CategoryKnowledgeCache.invalidateAliases()
+        CategoryKnowledgeCache.invalidateCategories()
+    }
 
     /**
      * Initializes managers safely from [AppDatabase] if not already set.
@@ -76,11 +90,38 @@ object TransactionPersistenceManager {
             val accountRepo = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(database.knownFinancialAccountDao())
             matcher = KnownFinancialAccountMatcher(accountRepo)
         }
+        if (categoryDao == null) {
+            categoryDao = database.transactionCategoryDao()
+        }
         if (ruleManager == null) {
             ruleManager = CategoryRuleManager(database.userCategoryRuleDao(), database.transactionCategoryDao())
         }
         if (aliasManager == null) {
             aliasManager = MerchantAliasManager(database.merchantAliasDao())
+        }
+    }
+
+    /**
+     * Resolves active (non-archived) category IDs using version-guarded caching.
+     */
+    suspend fun resolveActiveCategoryIds(explicit: Set<String>? = null): Set<String>? {
+        if (explicit != null) return explicit
+        val dao = categoryDao ?: return null
+        return try {
+            val observedVersion = CategoryKnowledgeCache.categoriesVersion()
+            val cached = activeCategoryIdsCache
+            if (cached != null && activeCategoryIdsVersion == observedVersion) {
+                return cached
+            }
+            val ids = dao.getActive().mapTo(HashSet()) { it.id }
+            if (CategoryKnowledgeCache.categoriesVersion() == observedVersion) {
+                activeCategoryIdsCache = ids
+                activeCategoryIdsVersion = observedVersion
+            }
+            ids
+        } catch (e: Exception) {
+            SecureLogger.e(TAG, "Failed to resolve active category IDs", e)
+            null
         }
     }
 
@@ -157,6 +198,7 @@ object TransactionPersistenceManager {
             val effectiveMatcher = accountMatcher ?: matcher
             val activeRules = resolveActiveRules(userRules)
             val activeAliases = resolveActiveAliases(merchantAliases)
+            val activeCategoryIds = resolveActiveCategoryIds()
 
             val results = mutableListOf<ExpensePersistenceResult>()
             val claimedRecordIds = mutableSetOf<String>()
@@ -225,6 +267,7 @@ object TransactionPersistenceManager {
                     claimedRecordIds = claimedRecordIds,
                     userRules = activeRules,
                     merchantAliases = activeAliases,
+                    availableCategoryIds = activeCategoryIds,
                     mayPersist = mayPersist
                 )
                 results.add(res)
@@ -265,10 +308,14 @@ object TransactionPersistenceManager {
         context: Context,
         captured: CapturedNotificationInfo,
         database: AppDatabase = AppDatabase.getDatabase(context),
+        ignoreRules: List<IgnoreRule> = emptyList(),
         mayPersist: () -> Boolean = { true }
     ): List<ExpensePersistenceResult> {
         ensureInitialized(database)
-        val results = processCapturedNotificationAll(captured, database.expenseDao(), matcher, mayPersist = mayPersist)
+        val results = processCapturedNotificationAll(
+            captured, database.expenseDao(), matcher,
+            ignoreRules = ignoreRules, mayPersist = mayPersist
+        )
         dispatchCommitted(results) { BudgetAlertTrigger.onTransactionsCommitted(context, it) }
         return results
     }
@@ -348,6 +395,7 @@ object TransactionPersistenceManager {
         claimedRecordIds: MutableSet<String>? = null,
         userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>? = null,
         merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>? = null,
+        availableCategoryIds: Set<String>? = null,
         mayPersist: () -> Boolean = { true }
     ): ExpensePersistenceResult {
         if (validated.isRejected) {
@@ -375,6 +423,7 @@ object TransactionPersistenceManager {
         val result = try {
             val rules = resolveActiveRules(userRules)
             val aliases = resolveActiveAliases(merchantAliases)
+            val activeCategoryIds = resolveActiveCategoryIds(availableCategoryIds)
             val candidate = validated.candidate
             val key = candidate.sourceNotificationKey
             pipelineMutex.withLock {
@@ -383,7 +432,7 @@ object TransactionPersistenceManager {
                     if (key.isNotBlank() && (dao.isSourceKeyTombstoned(key) ||
                             ('#' in key && dao.isSourceKeyTombstoned(key.substringBefore('#'))))) {
                         return@withLedgerTransaction ExpensePersistenceResult.SkippedDuplicate(
-                            mapToExpense(candidate, false, userRules = rules, merchantAliases = aliases),
+                            mapToExpense(candidate, false, userRules = rules, merchantAliases = aliases, availableCategoryIds = activeCategoryIds),
                             "Transaction source was previously deleted by user", candidate.accountMatchResult
                         )
                     }
@@ -396,7 +445,7 @@ object TransactionPersistenceManager {
                     matchedId = decision.matchedRecordId
                     val original = if (candidate.returnType != null && !decision.needsReview)
                         PaymentReturnLinker.original(candidate, expenses, records) else null
-                    applyDecision(decision, dao, expenses, rules, aliases, original)
+                    applyDecision(decision, dao, expenses, rules, aliases, activeCategoryIds, original)
                 }
                 matchedId?.let { claimedRecordIds?.add(it) }
                 saved
@@ -489,6 +538,7 @@ object TransactionPersistenceManager {
         existingExpenses: List<Expense>,
         userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>?,
         merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>?,
+        availableCategoryIds: Set<String>?,
         originalPurchase: Expense?
     ): ExpensePersistenceResult {
         val candidate = result.candidate.candidate
@@ -539,7 +589,7 @@ object TransactionPersistenceManager {
             DedupDecision.DUPLICATE -> {
                 // Exact duplicate detected!
                 val existing = matched
-                    ?: mapToExpense(candidate, false, userRules = userRules, merchantAliases = merchantAliases)
+                    ?: mapToExpense(candidate, false, userRules = userRules, merchantAliases = merchantAliases, availableCategoryIds = availableCategoryIds)
 
                 val compatibleSuffix = existing.accountSuffix == null || existing.accountSuffix == candidateAccountSuffix
                 val resolvedExisting = if (existing.id > 0 && existing.accountId == null &&
@@ -570,7 +620,7 @@ object TransactionPersistenceManager {
 
                 if (existing == null) {
                     // Fallback: insert as new if previous record not located
-                    insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases, originalPurchase)
+                    insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases, availableCategoryIds, originalPurchase)
                 } else if (existing.source == "MANUAL") {
                     // Protect user's manual expense: never overwrite manual expense
                     SecureLogger.i(TAG, "Protecting manual expense id=${existing.id}; skipping overwrite by notification")
@@ -613,7 +663,7 @@ object TransactionPersistenceManager {
                 val existing = matched
 
                 if (existing == null) {
-                    insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases, originalPurchase)
+                    insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases, availableCategoryIds, originalPurchase)
                 } else if (existing.source == "MANUAL") {
                     // Protect user's manual expense: never overwrite or modify manual expense fields
                     SecureLogger.i(TAG, "Protecting manual expense id=${existing.id}; preserving all user manual fields")
@@ -662,7 +712,8 @@ object TransactionPersistenceManager {
                     relationshipType = result.relationshipType,
                     relationshipId = result.relationshipId,
                     userRules = userRules,
-                    merchantAliases = merchantAliases
+                    merchantAliases = merchantAliases,
+                    availableCategoryIds = availableCategoryIds
                 )
                 val saved = dao.insertCaptured(reviewExpense.copy(notificationKey = storageKey), TransactionEvidence.from(candidate))
                 SecureLogger.d(TAG, "Inserted pending review expense id=${saved.id}, reason=${result.reason}")
@@ -671,7 +722,7 @@ object TransactionPersistenceManager {
 
             DedupDecision.NEW_TRANSACTION -> {
 
-                insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases, originalPurchase)
+                insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases, availableCategoryIds, originalPurchase)
             }
         }
     }
@@ -683,6 +734,7 @@ object TransactionPersistenceManager {
         storageKey: String,
         userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>?,
         merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>?,
+        availableCategoryIds: Set<String>?,
         originalPurchase: Expense?
     ): ExpensePersistenceResult {
         val amount = candidate.amount
@@ -699,7 +751,8 @@ object TransactionPersistenceManager {
             relationshipType = result.relationshipType,
             relationshipId = result.relationshipId,
             userRules = userRules,
-            merchantAliases = merchantAliases
+            merchantAliases = merchantAliases,
+            availableCategoryIds = availableCategoryIds
         )
 
         val linked = if (candidate.returnType != null) PaymentReturnLinker.link(expense, originalPurchase, candidate, dao) else expense
@@ -725,7 +778,8 @@ object TransactionPersistenceManager {
         relationshipType: String? = null,
         relationshipId: String? = null,
         userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>? = null,
-        merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>? = null
+        merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>? = null,
+        availableCategoryIds: Set<String>? = null
     ): Expense {
         val amount = candidate.amount
             ?: throw IllegalArgumentException("Candidate amount cannot be null when mapping to Expense")
@@ -762,6 +816,7 @@ object TransactionPersistenceManager {
                     rawText = candidate.rawContent,
                     transactionType = type,
                     amount = amount,
+                    availableCategoryIds = availableCategoryIds,
                     userRules = effectiveRules,
                     merchantAliases = effectiveAliases
                 )
@@ -771,9 +826,19 @@ object TransactionPersistenceManager {
             CategoryInferenceResult.noMatch("Inference failure safely handled: ${e.message}")
         }
 
-
         val categoryId = if (inferenceResult.isAutoAssignable) inferenceResult.suggestedCategoryId else null
-        val tag = if (inferenceResult.isAutoAssignable) inferenceResult.suggestedCategoryName else inferTag(candidate)
+        val isBlockedByConflictOrArchive = inferenceResult.status == CategoryInferenceStatus.CONFLICT ||
+            inferenceResult.evidence.any { it.type == EvidenceType.NEGATIVE_KEYWORD_EXCLUSION }
+        val fallbackTag = if (!inferenceResult.isAutoAssignable && !isBlockedByConflictOrArchive) {
+            inferTag(candidate)?.takeIf { tagName ->
+                if (availableCategoryIds == null) true
+                else {
+                    val mapped = com.subhashrelangi.arctrackr.data.BuiltInCategories.findLegacyMapping(tagName)
+                    mapped == null || availableCategoryIds.contains(mapped.id)
+                }
+            }
+        } else null
+        val tag = if (inferenceResult.isAutoAssignable) inferenceResult.suggestedCategoryName else fallbackTag
         val categorySource = if (inferenceResult.isAutoAssignable) CategorySource.INFERRED else CategorySource.NONE
 
         val note = buildNote(candidate, extraNote)

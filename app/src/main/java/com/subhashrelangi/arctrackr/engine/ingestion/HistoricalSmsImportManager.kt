@@ -161,6 +161,13 @@ class HistoricalSmsImportManager(
         startTimeMillis: Long,
         endTimeMillis: Long,
         progressCallback: ((SmsScanProgress) -> Boolean)? = null
+    ): SmsScanResult = scanWithIgnoreRules(startTimeMillis, endTimeMillis, emptyList(), progressCallback)
+
+    suspend fun scanWithIgnoreRules(
+        startTimeMillis: Long,
+        endTimeMillis: Long,
+        ignoreRules: List<com.subhashrelangi.arctrackr.utils.IgnoreRule> = emptyList(),
+        progressCallback: ((SmsScanProgress) -> Boolean)? = null
     ): SmsScanResult = executionMutex.withLock {
         SecureLogger.i(TAG, "Starting non-destructive SMS scan for range [$startTimeMillis..$endTimeMillis]")
 
@@ -192,7 +199,7 @@ class HistoricalSmsImportManager(
             val event = smsRecord.toSourceEvent()
             val captured = event.toCapturedNotificationInfo()
 
-            val candidates = when (val analysis = TransactionAnalysis.analyze(captured, TransactionAnalysis.Mode.SMS_PREVIEW)) {
+            val candidates = when (val analysis = TransactionAnalysis.analyze(captured, TransactionAnalysis.Mode.SMS_PREVIEW, ignoreRules)) {
                 is TransactionAnalysis.Candidates -> analysis.items
                 is TransactionAnalysis.Ignored -> {
                     if (analysis.isNoise) noiseMessages++ else nonFinancialMessages++

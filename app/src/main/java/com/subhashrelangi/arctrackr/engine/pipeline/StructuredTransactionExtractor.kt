@@ -84,6 +84,8 @@ object StructuredTransactionExtractor {
         """(?i)\b(?:plan\s+(?:of|at|for|@)?|pack\s+(?:of|at|for|@)?|starting\s+at|starts\s+at|special\s+offer|offer\s+price|plan\s+price|recharge\s+with\s+(?:rs\.?|inr|₹)?\s*\d+|recharge\s+plan|subscribe\s+now|get\s+[A-Za-z0-9]+\s+premium|premium\s+for\s+(?:rs\.?|inr|₹)?\s*\d+|for\s+\d+\s+(?:months?|days?|years?)|is\s+one\s+bill\s+away|chance\s+to\s+win|use\s+[a-z0-9_]{4,15}|no\s+extra\s+fees|no\s+fees)\b"""
     )
 
+    private val INR_CURRENCY_MARKER = Regex("""(?i)(?:₹|\binr\b|\brs\.?(?=\s|\d|$)|\brupees?\b)""")
+
     // Status patterns
     private val STATUS_PENDING_PATTERN = Regex(
         """(?i)\b(payment pending|transaction pending|pending|in progress|processing)\b"""
@@ -513,7 +515,7 @@ object StructuredTransactionExtractor {
 
         // Currency
         val currency = if (extractedAmount != null || secondaryAmounts.isNotEmpty()) {
-            if (text.contains("₹") || text.contains("rs", ignoreCase = true) || text.contains("inr", ignoreCase = true)) {
+            if (INR_CURRENCY_MARKER.containsMatchIn(text)) {
                 "INR"
             } else {
                 null
@@ -1254,7 +1256,7 @@ object StructuredTransactionExtractor {
         "axis", "axisbk", "pnb", "pnbsms", "bob", "bobsms", "baroda", "kotak", "kotakb",
         "canara", "canbnk", "idfc", "idfcfb", "indusind", "yesbank", "yesbnk", "rbl", "rblbnk",
         "federal", "fedbnk", "unionbank", "uboi", "uco", "boi", "iob", "cbi", "centralbank",
-        "paytm", "phonepe", "gpay", "amazon", "cred", "mobikwik"
+        "paytm", "phonepe", "gpay", "cred", "mobikwik"
     )
 
     fun extractMerchantFromTitle(title: String?): String? {

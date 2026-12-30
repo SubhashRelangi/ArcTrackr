@@ -340,7 +340,18 @@ fun ExpenseScreen() {
 
     val accountRepo = remember { KnownFinancialAccountRepository(knownAccountDao) }
     val reconciliationManager = remember { AccountReconciliationManager(expenseDao, accountRepo, database) }
-    val transactionManager = remember { TransactionManager(expenseDao) }
+    val transactionManager = remember { TransactionManager(expenseDao, database.transactionCategoryDao()) }
+    val preferenceLearner = remember {
+        com.subhashrelangi.arctrackr.engine.persistence.TransactionPersistenceManager.ensureInitialized(database)
+        com.subhashrelangi.arctrackr.engine.category.MerchantPreferenceLearner(
+            ruleDao = database.userCategoryRuleDao(),
+            categoryDao = database.transactionCategoryDao(),
+            ruleManager = com.subhashrelangi.arctrackr.engine.persistence.TransactionPersistenceManager.ruleManager!!
+        )
+    }
+    var pendingRememberPrompt by remember { mutableStateOf<Triple<com.subhashrelangi.arctrackr.data.Expense, String, String>?>(null) }
+    var lastUndoSnapshot by remember { mutableStateOf<com.subhashrelangi.arctrackr.engine.category.MerchantPreferenceLearner.UndoSnapshot?>(null) }
+    var undoBannerMessage by remember { mutableStateOf<String?>(null) }
 
     var refreshTrigger by remember {
         mutableStateOf(0)
@@ -996,6 +1007,7 @@ fun ExpenseScreen() {
                                     db.openHelper.writableDatabase.execSQL("DELETE FROM deleted_transaction_tombstones;")
                                     db.openHelper.writableDatabase.execSQL("VACUUM;")
                                 } catch (_: Exception) {}
+                                com.subhashrelangi.arctrackr.engine.persistence.TransactionPersistenceManager.invalidateCategoryCaches()
 
                                 withContext(Dispatchers.Main) {
                                     Toast.makeText(context, "All records wiped successfully", Toast.LENGTH_SHORT).show()
@@ -1151,6 +1163,10 @@ fun ExpenseScreen() {
                 )
             } else if (currentRoute == "MerchantAliases") {
                 com.subhashrelangi.arctrackr.ui.MerchantAliasesScreen(
+                    onNavigateBack = { navigateBack() }
+                )
+            } else if (currentRoute == "RememberedMerchants") {
+                com.subhashrelangi.arctrackr.ui.RememberedMerchantsScreen(
                     onNavigateBack = { navigateBack() }
                 )
             } else if (currentRoute == "ApplyCategoryRules") {
@@ -1340,6 +1356,86 @@ fun ExpenseScreen() {
             )
         }
     }
+
+        pendingRememberPrompt?.let { (savedExpense, targetCategoryId, targetCategoryName) ->
+            val label = com.subhashrelangi.arctrackr.engine.category.MerchantIdentity.displayLabel(savedExpense.merchant)
+            AlertDialog(
+                onDismissRequest = { pendingRememberPrompt = null },
+                title = { Text("Remember Merchant?") },
+                text = {
+                    Text("Remember $label as $targetCategoryName for future transactions? This applies globally on this device and won't change historical records.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingRememberPrompt = null
+                        scope.launch(Dispatchers.IO) {
+                            when (val result = preferenceLearner.rememberPreference(savedExpense.merchant, targetCategoryId)) {
+                                is com.subhashrelangi.arctrackr.engine.category.MerchantPreferenceLearner.RememberResult.Saved -> {
+                                    withContext(Dispatchers.Main) {
+                                        lastUndoSnapshot = result.undoSnapshot
+                                        undoBannerMessage = "Remembered $label as $targetCategoryName"
+                                    }
+                                }
+                                is com.subhashrelangi.arctrackr.engine.category.MerchantPreferenceLearner.RememberResult.Rejected -> {
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(context, result.reason, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        }
+                    }) {
+                        Text("Always remember")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingRememberPrompt = null }) {
+                        Text("Just this time")
+                    }
+                }
+            )
+        }
+
+        lastUndoSnapshot?.let { snapshot ->
+            val bannerText = undoBannerMessage ?: "Preference saved"
+            AlertDialog(
+                onDismissRequest = {
+                    lastUndoSnapshot = null
+                    undoBannerMessage = null
+                },
+                title = { Text("Preference Saved") },
+                text = { Text("$bannerText. Future matching transactions will use this category automatically.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        lastUndoSnapshot = null
+                        undoBannerMessage = null
+                    }) {
+                        Text("Done")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        lastUndoSnapshot = null
+                        undoBannerMessage = null
+                        scope.launch(Dispatchers.IO) {
+                            val undoRes = preferenceLearner.undoPreference(snapshot)
+                            withContext(Dispatchers.Main) {
+                                val msg = when (undoRes) {
+                                    is com.subhashrelangi.arctrackr.engine.category.MerchantPreferenceLearner.UndoResult.Restored ->
+                                        "Undid preference (this transaction's category was kept)"
+                                    is com.subhashrelangi.arctrackr.engine.category.MerchantPreferenceLearner.UndoResult.SkippedNewerEdit ->
+                                        undoRes.reason
+                                    is com.subhashrelangi.arctrackr.engine.category.MerchantPreferenceLearner.UndoResult.Failed ->
+                                        undoRes.reason
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }) {
+                        Text("Undo")
+                    }
+                }
+            )
+        }
 
         if (showAddDialog) {
             AddExpenseDialog(
@@ -1609,6 +1705,16 @@ fun ExpenseScreen() {
                                 withContext(Dispatchers.Main) {
                                     Toast.makeText(context, "Failed to update transaction", Toast.LENGTH_SHORT).show()
                                 }
+                            } else {
+                                val saved = res.getOrThrow()
+                                val newCatId = saved.categoryId
+                                val categoryChanged = newCatId != null && newCatId != expenseToShow.categoryId
+                                if (categoryChanged && preferenceLearner.shouldOfferToRemember(saved, newCatId)) {
+                                    val catName = allCategories.find { it.id == newCatId }?.name ?: saved.tag ?: newCatId
+                                    withContext(Dispatchers.Main) {
+                                        pendingRememberPrompt = Triple(saved, newCatId, catName)
+                                    }
+                                }
                             }
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
@@ -1714,6 +1820,16 @@ fun ExpenseScreen() {
                             if (res.isFailure) {
                                 withContext(Dispatchers.Main) {
                                     Toast.makeText(context, "Failed to update transaction", Toast.LENGTH_SHORT).show()
+                                }
+                            } else {
+                                val saved = res.getOrThrow()
+                                val newCatId = saved.categoryId
+                                val categoryChanged = newCatId != null && newCatId != expenseToEdit.categoryId
+                                if (categoryChanged && preferenceLearner.shouldOfferToRemember(saved, newCatId)) {
+                                    val catName = allCategories.find { it.id == newCatId }?.name ?: saved.tag ?: newCatId
+                                    withContext(Dispatchers.Main) {
+                                        pendingRememberPrompt = Triple(saved, newCatId, catName)
+                                    }
                                 }
                             }
                         } catch (e: Exception) {

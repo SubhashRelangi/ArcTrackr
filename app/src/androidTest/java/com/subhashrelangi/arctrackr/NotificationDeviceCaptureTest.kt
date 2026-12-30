@@ -30,12 +30,19 @@ class NotificationDeviceCaptureTest {
     private lateinit var context: Context
     private lateinit var service: NotificationReaderService
 
+    private fun attachTestBaseContext(target: NotificationReaderService, base: Context) {
+        android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(target, base)
+    }
+
     @Before
     fun setUp() {
         context = InstrumentationRegistry.getInstrumentation().targetContext
         NotificationPermissionHelper.permissionOverrideForTesting = true
         NotificationReaderService.clearActiveNotifications()
-        service = NotificationReaderService()
+        service = NotificationReaderService().also { attachTestBaseContext(it, context) }
     }
 
     @After

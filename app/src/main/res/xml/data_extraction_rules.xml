@@ -7,7 +7,13 @@
 <data-extraction-rules>
     <cloud-backup>
         <!-- Exclude all SQLite databases and sidecars from unencrypted Google Cloud backup -->
+        <!-- Exclude sensitive SharedPreferences from unencrypted backup/transfer -->
         <exclude domain="sharedpref" path="sms_sync.xml" />
+        <exclude domain="sharedpref" path="ArcTrackrPrefs.xml" />
+        <exclude domain="sharedpref" path="ArcTrackrRegexPrefs.xml" />
+        <exclude domain="sharedpref" path="arctrackr_notification_prefs.xml" />
+        <exclude domain="sharedpref" path="arctrackr_notification_alerts.xml" />
+        <exclude domain="sharedpref" path="arctrackr_privacy_prefs.xml" />
         <exclude domain="database" path="." />
         <exclude domain="database" path="arctrackr_database" />
         <exclude domain="root" path="databases" />
@@ -20,7 +26,13 @@
     <device-transfer>
         <!-- Exclude all SQLite databases and sidecars from unencrypted device-to-device migration -->
         <!-- Financial data must be moved using password-protected AES-256-GCM encrypted backups -->
+        <!-- Exclude sensitive SharedPreferences from unencrypted backup/transfer -->
         <exclude domain="sharedpref" path="sms_sync.xml" />
+        <exclude domain="sharedpref" path="ArcTrackrPrefs.xml" />
+        <exclude domain="sharedpref" path="ArcTrackrRegexPrefs.xml" />
+        <exclude domain="sharedpref" path="arctrackr_notification_prefs.xml" />
+        <exclude domain="sharedpref" path="arctrackr_notification_alerts.xml" />
+        <exclude domain="sharedpref" path="arctrackr_privacy_prefs.xml" />
         <exclude domain="database" path="." />
         <exclude domain="database" path="arctrackr_database" />
         <exclude domain="root" path="databases" />

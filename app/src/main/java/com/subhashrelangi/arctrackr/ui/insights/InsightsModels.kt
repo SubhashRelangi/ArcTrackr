@@ -58,9 +58,9 @@ data class AutomationHealthData(
     val notificationPercentage: Int = 0,
     val smsPercentage: Int = 0,
     val manualPercentage: Int = 0,
-    val notificationSources: String = "GPay, PhonePe",
-    val smsSources: String = "HDFC, SBI SMS",
-    val manualSources: String = "Cash / Offline"
+    val notificationSources: String = "App Notifications",
+    val smsSources: String = "Banking SMS",
+    val manualSources: String = "Manual Entry"
 )
 
 data class HashIntegrityData(

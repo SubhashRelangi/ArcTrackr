@@ -119,8 +119,15 @@ internal object NotificationRecovery {
             return NotificationPermissionHelper.isNotificationAccessGranted(app) &&
                 repository.getSettings().isMonitoringActive(pkg)
         }
+        val ignoreRules = if (app.getSharedPreferences(MonitoringSettingsRepository.PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("ignore_rules_enabled", true)
+        ) {
+            com.subhashrelangi.arctrackr.utils.IgnoreRulesManager.getRules(app).filterNot { it.id.startsWith("sys_") }
+        } else emptyList()
         suspend fun persist(item: CapturedNotificationInfo) =
-            TransactionPersistenceManager.processCapturedNotificationAll(app, item) { allowed(item.packageName) }
+            TransactionPersistenceManager.processCapturedNotificationAll(
+                app, item, ignoreRules = ignoreRules, mayPersist = { allowed(item.packageName) }
+            )
 
         if (event != null) {
             if (!allowed(event.packageName) || !NotificationInbox.eligible(event)) return false

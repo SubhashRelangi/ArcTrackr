@@ -71,7 +71,15 @@ object NoiseDetector {
         Regex("""\b(new login|login successful|logged in|signed in|device login|security alert|password changed|account accessed|unrecognized login|login detected)\b""", RegexOption.IGNORE_CASE)
     )
 
-    // 5. Balance inquiry / Balance only patterns
+    // 9.5 Payment / UPI Collect Request patterns (not completed payments)
+    private val PAYMENT_REQUEST_PATTERNS = listOf(
+        Regex("""\b(?:collect\s+request|upi\s+collect|payment\s+request|request\s+to\s+pay|money\s+request)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\bhas\s+requested\s+(?:money|payment|(?:rs\.?|inr|₹)?\s*[\d,]+)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\brequested\s+(?:rs\.?|inr|₹)\s*[\d,]+(?:\.\d{1,2})?\s+(?:from|via|on)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\bapprove\s+(?:this\s+)?(?:collect|payment)\s+request\b""", RegexOption.IGNORE_CASE)
+    )
+
+    // 10. Balance inquiry / Balance only patterns
     private val BALANCE_INQUIRY_PATTERNS = listOf(
         Regex("""\b(available balance|current balance|clear balance|acc balance|a/c balance|bal is|balance is|bal\s*[:=\-]|account balance is|your account balance is)\b""", RegexOption.IGNORE_CASE)
     )
@@ -267,9 +275,21 @@ object NoiseDetector {
             }
         }
 
-        // 7. Check Informational Statements
+        // 6.5 Check Payment / UPI Collect Requests (not completed payments)
+        for (pattern in PAYMENT_REQUEST_PATTERNS) {
+            if (pattern.containsMatchIn(text) && !hasConfirmedTransaction) {
+                matchedSignals.add("PAYMENT_REQUEST")
+                reasons.add("Contains unpaid payment or UPI collect request pattern")
+                if (primaryCategory == NoiseCategory.NONE) {
+                    primaryCategory = NoiseCategory.INFORMATIONAL_STATEMENT
+                }
+                break
+            }
+        }
+
+        // 7. Check Informational Statements (guard against dropping confirmed spends mentioning limit/due date)
         for (pattern in INFORMATIONAL_PATTERNS) {
-            if (pattern.containsMatchIn(text)) {
+            if (pattern.containsMatchIn(text) && !hasConfirmedTransaction && !hasExplicitBankDebit(text)) {
                 matchedSignals.add("INFORMATIONAL_STATEMENT")
                 reasons.add("Contains statement or informational notice pattern")
                 if (primaryCategory == NoiseCategory.NONE) {

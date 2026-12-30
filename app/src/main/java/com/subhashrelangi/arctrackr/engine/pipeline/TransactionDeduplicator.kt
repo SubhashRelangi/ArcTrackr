@@ -2,6 +2,8 @@ package com.subhashrelangi.arctrackr.engine.pipeline
 
 import com.subhashrelangi.arctrackr.engine.account.AccountIdentityExtractor
 import com.subhashrelangi.arctrackr.data.TransactionRelationshipType
+import com.subhashrelangi.arctrackr.data.toPaiseOrNull
+import java.math.BigDecimal
 import kotlin.math.abs
 
 /**
@@ -29,6 +31,14 @@ object TransactionDeduplicator {
     const val FINGERPRINT_CORRELATION_WINDOW_MS = 15 * 60 * 1000L // 15 minutes
 
     private const val REPEAT_WINDOW_MS = 60_000L
+
+    private fun amountsEqual(a: Double, b: Double): Boolean {
+        val paiseA = a.toPaiseOrNull()
+        val paiseB = b.toPaiseOrNull()
+        if (paiseA != null && paiseB != null) return paiseA == paiseB
+        if (!a.isFinite() || !b.isFinite()) return false
+        return BigDecimal.valueOf(a).compareTo(BigDecimal.valueOf(b)) == 0
+    }
 
     // Higher tiers win independently of database ordering. Never break a tie by row order.
     private enum class Strength {
@@ -151,7 +161,7 @@ object TransactionDeduplicator {
     private fun compatibleUpdate(
         incoming: StructuredTransactionCandidate, record: TransactionRecord, verifiedEvent: Boolean
     ): Boolean {
-        if (incoming.amount != null && record.amount != null && incoming.amount != record.amount) return false
+        if (incoming.amount != null && record.amount != null && !amountsEqual(incoming.amount, record.amount)) return false
         if (incoming.direction != TransactionDirection.UNKNOWN && record.direction != TransactionDirection.UNKNOWN &&
             incoming.direction != record.direction) return false
         if (conflictingAccount(incoming, record)) return false
@@ -223,7 +233,7 @@ object TransactionDeduplicator {
         val effectiveTimeDiff = minOf(timeDiff, arrivalDiff)
 
         // Conflict Check 1: Incompatible Amounts
-        val amountsDiffer = candStruct.amount != null && existing.amount != null && candStruct.amount != existing.amount
+        val amountsDiffer = candStruct.amount != null && existing.amount != null && !amountsEqual(candStruct.amount, existing.amount)
         if (amountsDiffer) {
             return TransactionDeduplicationResult(
                 candidate = candidate,
@@ -362,7 +372,7 @@ object TransactionDeduplicator {
         }
 
         // Check amount match
-        if (existing.amount == null || candStruct.amount != existing.amount) {
+        if (existing.amount == null || candStruct.amount == null || !amountsEqual(candStruct.amount, existing.amount)) {
             return null
         }
 

@@ -246,14 +246,16 @@ interface ExpenseDao {
             }
         }
 
-        // Milestone P2 Step 4: Record tombstone for historical SMS transactions to prevent resurrection
-        if (existing.source == "SMS_HISTORY" || existing.notificationKey.startsWith("sms_")) {
+        // Milestone P2 Step 4: Record tombstone for SMS and notification sources to prevent resurrection on replay
+        val isSmsSource = existing.source == "SMS_HISTORY" || existing.notificationKey.startsWith("sms_")
+        val isNotifSource = existing.source == "NOTIFICATION"
+        if (isSmsSource || isNotifSource) {
             val key = existing.notificationKey
             if (key.isNotBlank()) {
                 insertTombstone(
                     DeletedTransactionTombstone(
                         sourceKey = key,
-                        sourceType = "SMS_HISTORY",
+                        sourceType = if (isSmsSource) "SMS_HISTORY" else "NOTIFICATION",
                         deletedAtMillis = System.currentTimeMillis()
                     )
                 )
@@ -261,9 +263,10 @@ interface ExpenseDao {
         }
 
         for (event in evidenceFor(listOf(expenseId))) {
-            if (event.sourceType == "SMS_HISTORY" && event.sourceKey.isNotBlank() &&
+            if ((event.sourceType == "SMS_HISTORY" || event.sourceType == "NOTIFICATION") &&
+                event.sourceKey.isNotBlank() &&
                 event.sourceKey != existing.notificationKey) {
-                insertTombstone(DeletedTransactionTombstone(event.sourceKey, "SMS_HISTORY", System.currentTimeMillis()))
+                insertTombstone(DeletedTransactionTombstone(event.sourceKey, event.sourceType, System.currentTimeMillis()))
             }
         }
 

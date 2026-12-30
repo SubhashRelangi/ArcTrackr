@@ -319,10 +319,18 @@ fun SmsSetupScreen(
                 delay(100)
                 if (scanProgressFloat < 0.10f) scanProgressFloat = 0.10f
 
+                val userIgnoreRules = if (context.getSharedPreferences(
+                        com.subhashrelangi.arctrackr.settings.MonitoringSettingsRepository.PREFS_NAME,
+                        android.content.Context.MODE_PRIVATE
+                    ).getBoolean("ignore_rules_enabled", true)
+                ) {
+                    com.subhashrelangi.arctrackr.utils.IgnoreRulesManager.getRules(context).filterNot { it.id.startsWith("sys_") }
+                } else emptyList()
                 val scanResult = withContext(Dispatchers.IO) {
-                    importManager.scan(
+                    importManager.scanWithIgnoreRules(
                         startTimeMillis = startDateMillis,
                         endTimeMillis = endDateMillis,
+                        ignoreRules = userIgnoreRules,
                         progressCallback = { progress: SmsScanProgress ->
                             messagesScannedCount = progress.recordsProcessed
                             val est = progress.totalEstimated

@@ -151,8 +151,8 @@ class InsightsRebuildTest {
 
         assertEquals(2, hashData.duplicateCount)
         assertEquals(100, hashData.integrityPercentage)
-        assertTrue(hashData.description.contains("2 potential duplicate intents"))
-        assertTrue(hashData.description.contains("SHA-256 fingerprinting"))
+        assertTrue(hashData.description.contains("2 source-tracked or linked transactions"))
+        assertTrue(hashData.description.contains("deterministic reference and attribute matching"))
     }
 
     @Test

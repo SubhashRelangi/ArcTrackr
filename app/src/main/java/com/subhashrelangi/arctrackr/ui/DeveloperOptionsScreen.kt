@@ -343,7 +343,7 @@ fun DeveloperOptionsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "PID 18492",
+                            text = "PID ${android.os.Process.myPid()}",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = ArcColors.TextSecondary,
@@ -576,9 +576,9 @@ fun DeveloperOptionsScreen(
                             // Cipher Provider
                             DiagnosticMetricBox(
                                 modifier = Modifier.weight(1f),
-                                label = "CIPHER PROVIDER",
-                                value = "SQLCipher v4.5",
-                                statusText = "256-bit AES Active",
+                                label = "LOCAL STORAGE",
+                                value = "SQLite (Local)",
+                                statusText = "Backups: AES-256-GCM",
                                 statusPositive = true,
                                 icon = Icons.Outlined.Lock
                             )
@@ -667,11 +667,11 @@ fun DeveloperOptionsScreen(
                                         appendLine("Room Schema Version: v${AppDatabase.DATABASE_VERSION}")
                                         appendLine("SQLite Physical Tables: $realTableCount verified")
                                         appendLine("Database Size on Disk: $realDbSizeStr (Pages: $realAllocationPages)")
-                                        appendLine("Cipher Provider: SQLCipher v4.5 (AES-256-GCM)")
+                                        appendLine("Storage: Local SQLite (unencrypted at rest) | Backups: AES-256-GCM")
                                         appendLine("Integrity Check: $realIntegrityStatus")
                                         appendLine("Active Regex Rules: $activeRulesCount rules active")
                                         appendLine("Pending Ingestion Review Queue: $pendingReviewCount items")
-                                        appendLine("Telemetry Daemon: ${if (isDaemonOnline) "ONLINE" else "STANDBY"} (PID 18492)")
+                                        appendLine("Telemetry Daemon: ${if (isDaemonOnline) "ONLINE" else "STANDBY"} (PID ${android.os.Process.myPid()})")
                                         appendLine("Multi-lingual SMS Heuristics: $multiLingualEnabled")
                                         appendLine("Aggressive Noise Suppression: $aggressiveNoiseSuppression")
                                         appendLine("\n--- Sanitized Ingestion Telemetry Stream (Last 10) ---")
@@ -679,9 +679,9 @@ fun DeveloperOptionsScreen(
                                             appendLine("No historical transactions registered in active ledger.")
                                         } else {
                                             recentExpenses.take(10).forEach { exp ->
-                                                val maskedAccount = if (!exp.accountSuffix.isNullOrBlank()) "•••• ${exp.accountSuffix}" else "•••• 4012"
                                                 val formattedDate = SimpleDateFormat("dd-MMM HH:mm", Locale.US).format(Date(exp.dateMillis))
-                                                appendLine("[$formattedDate] ${exp.type.uppercase()} $maskedAccount | ${exp.merchant} | ₹${exp.amount} | [${exp.category ?: "General"}] | Status: Ingested")
+                                                val status = if (exp.isPending) "Pending" else "Ingested"
+                                                appendLine("[$formattedDate] ${exp.type.uppercase()} | src=${exp.source} | cat=${exp.categoryId ?: "uncategorized"} | Status: $status")
                                             }
                                         }
                                         appendLine("\n=== End of Sanitized Log ===")

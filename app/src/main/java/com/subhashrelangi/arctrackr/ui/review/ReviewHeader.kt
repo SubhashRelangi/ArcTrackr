@@ -53,7 +53,7 @@ fun ReviewHeader(
             Spacer(modifier = Modifier.height(14.dp))
         }
 
-        // 2. Micro-telemetry Banner (AUTOMATED INGEST SANDBOX | Local AES-256)
+        // 2. Micro-telemetry Banner (AUTOMATED INGEST SANDBOX | Offline Local)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -93,7 +93,7 @@ fun ReviewHeader(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "Local AES-256",
+                        text = "Offline Local",
                         color = ArcColors.Success,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,

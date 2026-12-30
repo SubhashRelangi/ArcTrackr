@@ -16,14 +16,14 @@ import com.subhashrelangi.arctrackr.engine.pipeline.ValidatedTransactionCandidat
  */
 object AccountIdentityExtractor {
 
-    private data class BankDefinition(
+    internal data class BankDefinition(
         val id: String,
         val canonicalName: String,
         val bodyPatterns: List<Regex>,
         val senderTokens: List<String>
     )
 
-    private val BANK_DEFINITIONS: List<BankDefinition> = listOf(
+    internal val BANK_DEFINITIONS: List<BankDefinition> = listOf(
         BankDefinition(
             id = "hdfc",
             canonicalName = "HDFC Bank",
@@ -40,7 +40,7 @@ object AccountIdentityExtractor {
                 Regex("""(?i)\b(?:State\s+Bank\s+of\s+India|SBIINB|SBIUPI|SBI)\b"""),
                 Regex("""(?i)[-–—]\s*SBI\b""")
             ),
-            senderTokens = listOf("SBIINB", "SBIUPI", "SBIPSG", "SBI")
+            senderTokens = listOf("SBIINB", "SBIUPI", "SBIPSG", "SBI", "SBIBNK")
         ),
         BankDefinition(
             id = "icici",
@@ -104,15 +104,6 @@ object AccountIdentityExtractor {
                 Regex("""(?i)[-–—]\s*IPPB\b""")
             ),
             senderTokens = listOf("IPPB", "IPPBMS", "IPBMSG")
-        ),
-        BankDefinition(
-            id = "sbi",
-            canonicalName = "SBI",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:State\s+Bank\s+of\s+India|SBIINB|SBIUPI|SBI)\b"""),
-                Regex("""(?i)[-–—]\s*SBI\b""")
-            ),
-            senderTokens = listOf("SBIINB", "SBIUPI", "SBIPSG", "SBI", "SBIBNK")
         ),
         BankDefinition(
             id = "apgb",

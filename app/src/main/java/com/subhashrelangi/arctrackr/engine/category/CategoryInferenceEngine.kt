@@ -171,7 +171,11 @@ class CategoryInferenceEngine(
                         else -> RulePriority.USER_CONTAINS
                     }
                     val patternBonus = userRule.normalizedPattern.length.coerceAtMost(20)
-                    val effectivePriority = basePriority + userRule.priority.coerceIn(0, 49) + patternBonus
+                    // Map realistic rule priorities (0..200) monotonically inside 0..29 so
+                    // priority breaks ties within the same match type without jumping the
+                    // 50-point tier gap (USER_EXACT > USER_TOKEN > USER_CONTAINS > USER_TEXT_CONTAINS).
+                    val priorityBonus = (userRule.priority.coerceIn(0, 200) * 29) / 200
+                    val effectivePriority = basePriority + priorityBonus + patternBonus
                     matchedUserRules.add(userRule to effectivePriority)
 
                     evidenceList.add(
@@ -317,6 +321,57 @@ class CategoryInferenceEngine(
         }
 
         if (matchedRules.isEmpty()) {
+            // Step 6 (Phase 1, Stage 11): Conservative fuzzy merchant suggestions ONLY (never auto-assignable).
+            val fuzzyTarget = workingMerchant?.takeIf { it.isNotBlank() }
+            if (fuzzyTarget != null) {
+                val fuzzyCandidates = buildList {
+                    input.userRules?.filter { it.isEnabled && it.matchType == UserRuleMatchType.MERCHANT_EXACT }?.forEach { rule ->
+                        val catAvailable = input.availableCategoryIds == null || input.availableCategoryIds.any {
+                            CanonicalCategoryTaxonomy.isSameCanonicalDomain(it, rule.categoryId)
+                        }
+                        if (catAvailable) {
+                            add(FuzzyMerchantMatcher.CandidateMerchant(rule.pattern, rule.categoryId, rule.id))
+                        }
+                    }
+                    sortedRules.filter {
+                        it.matchingType == CategoryMatchingType.EXACT_MERCHANT ||
+                            (it.matchingType == CategoryMatchingType.MERCHANT_TOKEN && it.priority >= RulePriority.EXACT_MERCHANT)
+                    }.forEach { rule ->
+                        val catAvailable = input.availableCategoryIds == null || input.availableCategoryIds.any {
+                            CanonicalCategoryTaxonomy.isSameCanonicalDomain(it, rule.categoryId)
+                        }
+                        val blockedByReversal = hasReversalSignal && (rule.categoryId == "income" || rule.categoryId == "shopping")
+                        if (catAvailable && !blockedByReversal) {
+                            add(FuzzyMerchantMatcher.CandidateMerchant(rule.pattern, rule.categoryId, rule.id))
+                        }
+                    }
+                }
+                val suggestion = FuzzyMerchantMatcher.suggest(fuzzyTarget, fuzzyCandidates)
+                if (suggestion != null) {
+                    val canonicalId = CanonicalCategoryTaxonomy.canonicalize(suggestion.categoryId)
+                    val catName = CanonicalCategoryTaxonomy.getCanonicalCategoryName(canonicalId)
+                    evidenceList.add(
+                        CategoryInferenceEvidence(
+                            type = EvidenceType.FUZZY_SUGGESTION,
+                            description = suggestion.reason,
+                            ruleId = suggestion.sourceId,
+                            scoreContribution = 0.0
+                        )
+                    )
+                    return CategoryInferenceResult(
+                        status = CategoryInferenceStatus.SUGGESTED,
+                        suggestedCategoryId = canonicalId,
+                        suggestedCategoryName = catName,
+                        confidence = CategoryInferenceConfidence.LOW,
+                        confidenceScore = CategoryInferenceConfidence.LOW.score,
+                        evidence = evidenceList,
+                        matchedRules = listOf(suggestion.sourceId),
+                        reason = suggestion.reason,
+                        resolvedMerchant = workingMerchant,
+                        aliasEvidence = aliasEvidenceStr
+                    )
+                }
+            }
             return CategoryInferenceResult(
                 status = CategoryInferenceStatus.NO_MATCH,
                 suggestedCategoryId = null,
@@ -400,8 +455,14 @@ class CategoryInferenceEngine(
         val isPlaceholder = CategoryInferenceRule.isPlaceholderMerchant(merchantNorm)
         return when (rule.matchType) {
             UserRuleMatchType.MERCHANT_EXACT -> {
+                val merchantPrefKey = MerchantIdentity.preferenceKey(merchantNorm)
+                val counterpartyPrefKey = MerchantIdentity.preferenceKey(counterpartyNorm)
                 MerchantNormalizer.matchesExact(merchantNorm, patternNorm) ||
                     MerchantNormalizer.matchesExact(counterpartyNorm, patternNorm) ||
+                    (MerchantIdentity.isLearnedPreference(rule) && (
+                        (merchantPrefKey.isNotBlank() && merchantPrefKey == patternNorm) ||
+                            (counterpartyPrefKey.isNotBlank() && counterpartyPrefKey == patternNorm)
+                        )) ||
                     (isPlaceholder && MerchantNormalizer.matchesExact(rawTextNorm, patternNorm))
             }
             UserRuleMatchType.MERCHANT_TOKEN -> {

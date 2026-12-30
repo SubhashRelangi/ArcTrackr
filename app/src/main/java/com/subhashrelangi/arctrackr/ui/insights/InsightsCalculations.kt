@@ -28,10 +28,12 @@ object InsightsCalculations {
         } else if (outflow == 0.0) {
             0.0
         } else {
-            0.0
+            -100.0
         }
 
         val savingsStatus = when {
+            inflow <= 0.0 && outflow <= 0.0 -> "No Activity"
+            inflow <= 0.0 && outflow > 0.0 -> "Deficit"
             savingsRate >= 50.0 -> "Balanced"
             savingsRate >= 20.0 -> "Moderate"
             savingsRate >= 0.0 -> "Conservative"
@@ -46,9 +48,13 @@ object InsightsCalculations {
             AnalyticsDateRange.THIS_MONTH -> maxOf(1, dayOfMonth)
             AnalyticsDateRange.TODAY -> 1
             AnalyticsDateRange.THIS_WEEK -> maxOf(1, cal.get(Calendar.DAY_OF_WEEK))
+            AnalyticsDateRange.ALL_TIME -> {
+                val months = report.monthlyTrends.size
+                if (months > 0) (months * 30).coerceAtLeast(1) else 30
+            }
             else -> {
-                val span = (report.endDateMillis - report.startDateMillis) / (24 * 3600 * 1000L)
-                maxOf(1, span.toInt())
+                val rawSpan = (report.endDateMillis - report.startDateMillis) / (24 * 3600 * 1000L)
+                rawSpan.coerceIn(1L, 36_500L).toInt()
             }
         }
 
@@ -59,14 +65,31 @@ object InsightsCalculations {
             dailyRunRate * 30.0
         }
 
-        // Run rate comparison vs previous period
+        // Compare against actual prior month trend when available; never fabricate percentages
         val previousMonthName = rememberPreviousMonthName(nowMillis)
-        val dailyRunRateChangeText = "↓ 8% vs $previousMonthName"
-
-        val targetStatusText = if (predictedMonthEnd <= 80000.0) {
-            "Under ₹80k Target"
+        val monthly = report.monthlyTrends
+        val dailyRunRateChangeText = if (monthly.size >= 2 && monthly[monthly.size - 2].totalExpenses > 0.0) {
+            val prevOut = monthly[monthly.size - 2].totalExpenses
+            val currOut = monthly[monthly.size - 1].totalExpenses
+            val pct = (((currOut - prevOut) / prevOut) * 100.0).roundToInt()
+            val prevLabel = monthly[monthly.size - 2].label
+            when {
+                pct < 0 -> "↓ ${-pct}% vs $prevLabel"
+                pct > 0 -> "↑ $pct% vs $prevLabel"
+                else -> "Flat vs $prevLabel"
+            }
         } else {
-            "Above ₹80k Target"
+            "No prior data vs $previousMonthName"
+        }
+
+        val isDailyRatePositive = if (monthly.size >= 2) {
+            monthly.last().totalExpenses <= monthly[monthly.size - 2].totalExpenses
+        } else true
+
+        val targetStatusText = if (report.summary.totalExpenses <= 0.0) {
+            "No Spending Recorded"
+        } else {
+            "Projected From Current Pace"
         }
 
         return NetPositionVelocityData(
@@ -77,10 +100,10 @@ object InsightsCalculations {
             savingsStatus = savingsStatus,
             dailyRunRate = dailyRunRate,
             dailyRunRateChangeText = dailyRunRateChangeText,
-            isDailyRatePositive = true,
+            isDailyRatePositive = isDailyRatePositive,
             predictedMonthEnd = predictedMonthEnd,
             targetStatusText = targetStatusText,
-            isTargetAchieved = predictedMonthEnd <= 80000.0
+            isTargetAchieved = net >= 0.0
         )
     }
 
@@ -130,7 +153,11 @@ object InsightsCalculations {
 
         val driverDetails = if (primaryDriver != null) {
             val driverExpenses = expenses.filter {
-                it.categoryId == primaryDriver.id || it.tag.equals(primaryDriver.name, ignoreCase = true)
+                it.dateMillis in report.startDateMillis..report.endDateMillis &&
+                    !it.isPending &&
+                    it.type.equals("Debit", ignoreCase = true) &&
+                    !com.subhashrelangi.arctrackr.data.TransactionRelationshipType.isInternal(it.relationshipType) &&
+                    (it.categoryId == primaryDriver.id || it.tag.equals(primaryDriver.name, ignoreCase = true))
             }
             val upiCount = driverExpenses.count {
                 it.rawText?.contains("UPI", ignoreCase = true) == true ||
@@ -240,9 +267,9 @@ object InsightsCalculations {
                 notificationPercentage = 0,
                 smsPercentage = 0,
                 manualPercentage = 0,
-                notificationSources = "GPay, PhonePe",
-                smsSources = "HDFC, SBI SMS",
-                manualSources = "Cash / Offline"
+                notificationSources = "No Events",
+                smsSources = "No Events",
+                manualSources = "No Events"
             )
         }
 
@@ -252,6 +279,10 @@ object InsightsCalculations {
         val smsPct = ((smsCount.toDouble() / total) * 100.0).roundToInt()
         val manualPct = (100 - notifPct - smsPct).coerceAtLeast(0)
 
+        val notifLabel = if (notifCount > 0) "$notifCount Notification${if (notifCount == 1) "" else "s"}" else "None"
+        val smsLabel = if (smsCount > 0) "$smsCount SMS" else "None"
+        val manualLabel = if (manualCount > 0) "$manualCount Manual" else "None"
+
         return AutomationHealthData(
             handsFreePercentage = handsFree,
             automatedCount = automated,
@@ -259,9 +290,9 @@ object InsightsCalculations {
             notificationPercentage = notifPct,
             smsPercentage = smsPct,
             manualPercentage = manualPct,
-            notificationSources = "GPay, PhonePe",
-            smsSources = "HDFC, SBI SMS",
-            manualSources = "Cash / Offline"
+            notificationSources = notifLabel,
+            smsSources = smsLabel,
+            manualSources = manualLabel
         )
     }
 
@@ -275,7 +306,11 @@ object InsightsCalculations {
         }
 
         val displayCount = if (count > 0) count else 0
-        val description = "$displayCount potential duplicate intents detected across push notifications & banking SMS alerts; resolved cleanly using transactional SHA-256 fingerprinting."
+        val description = if (displayCount == 0) {
+            "No source-tracked or linked transactions recorded yet."
+        } else {
+            "$displayCount source-tracked or linked transaction${if (displayCount == 1) "" else "s"} reconciled via deterministic reference and attribute matching."
+        }
 
         return HashIntegrityData(
             duplicateCount = displayCount,

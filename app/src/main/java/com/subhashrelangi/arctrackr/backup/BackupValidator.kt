@@ -40,6 +40,15 @@ object BackupValidator {
             return ValidationResult.Failure(errors)
         }
 
+        // 1b. Integrity Checksum Verification (verified whenever metadata includes a checksum)
+        val declaredChecksum = payload.metadata.checksum.trim()
+        if (declaredChecksum.isNotEmpty()) {
+            val actualChecksum = BackupSerializer.computePayloadChecksum(payload)
+            if (!actualChecksum.equals(declaredChecksum, ignoreCase = true)) {
+                errors.add("Backup integrity check failed: metadata checksum does not match payload contents")
+            }
+        }
+
         // 2. Validate Categories
         val seenCategoryIds = mutableSetOf<String>()
         val builtInIds = BuiltInCategories.ALL.map { it.id }.toSet()

@@ -24,6 +24,7 @@ class CategoryRuleManager(
 ) {
     private val mutex = Mutex()
     private var activeCache: List<UserCategoryRule>? = null
+    private var cachedVersion: Long = -1L
 
     /**
      * Creates a new user category rule with strict validation.
@@ -200,14 +201,63 @@ class CategoryRuleManager(
     fun getActiveRulesFlow(): Flow<List<UserCategoryRule>> = ruleDao.getActiveRulesFlow()
 
     /**
+     * Creates or replaces an existing rule (used by explicit user preference learning and undo).
+     * Never validates against archived categories when [allowArchived] is true (restore-only).
+     */
+    suspend fun upsertRule(
+        rule: UserCategoryRule,
+        allowArchived: Boolean = false,
+        preserveUpdatedAt: Boolean = false
+    ): Result<UserCategoryRule> = mutex.withLock {
+        val trimmedPattern = rule.pattern.trim()
+        if (trimmedPattern.isBlank()) {
+            return Result.failure(IllegalArgumentException("Rule pattern cannot be blank"))
+        }
+        if (rule.categoryId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Category ID cannot be blank"))
+        }
+        if (!UserRuleMatchType.ALL.contains(rule.matchType)) {
+            return Result.failure(IllegalArgumentException("Unsupported match type: ${rule.matchType}"))
+        }
+        val normPattern = MerchantNormalizer.normalize(trimmedPattern, stripPrefixes = false)
+        if (normPattern.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid rule pattern after normalization"))
+        }
+        if (rule.isEnabled && !allowArchived) {
+            val category = categoryDao.getById(rule.categoryId)
+                ?: return Result.failure(IllegalArgumentException("Category does not exist: ${rule.categoryId}"))
+            if (category.isArchived) {
+                return Result.failure(IllegalArgumentException("Cannot assign an archived category to an enabled rule"))
+            }
+        }
+        val normalizedRule = rule.copy(
+            pattern = trimmedPattern,
+            normalizedPattern = normPattern,
+            updatedAt = if (preserveUpdatedAt) rule.updatedAt else System.currentTimeMillis()
+        )
+        ruleDao.insert(normalizedRule)
+        invalidateCache()
+        Result.success(normalizedRule)
+    }
+
+    /**
      * Cached list of active enabled rules for high-speed local inference.
+     * Version-guarded against [CategoryKnowledgeCache] so cross-instance and concurrent
+     * mutations cannot leave stale entries cached.
      */
     suspend fun getActiveRules(): List<UserCategoryRule> = mutex.withLock {
-        activeCache ?: run {
-            val list = ruleDao.getActiveRules()
-            activeCache = list
-            list
+        val observedVersion = CategoryKnowledgeCache.rulesVersion()
+        val cached = activeCache
+        if (cached != null && cachedVersion == observedVersion) {
+            return@withLock cached
         }
+        val list = ruleDao.getActiveRules()
+        // Only cache when no concurrent mutation bumped the version mid-read.
+        if (CategoryKnowledgeCache.rulesVersion() == observedVersion) {
+            activeCache = list
+            cachedVersion = observedVersion
+        }
+        list
     }
 
     /**
@@ -218,7 +268,13 @@ class CategoryRuleManager(
         invalidateCache()
     }
 
-    private fun invalidateCache() {
+    /**
+     * Clears this instance's cache and bumps the shared rules generation counter so
+     * all other manager instances refresh on their next read.
+     */
+    fun invalidateCache() {
         activeCache = null
+        cachedVersion = -1L
+        CategoryKnowledgeCache.invalidateRules()
     }
 }

@@ -40,6 +40,13 @@ class NotificationPrivacyGateDeviceTest {
     private val gpay = "com.google.android.apps.nbu.paisa.user"
     private val phonepe = "com.phonepe.app"
 
+    private fun attachTestBaseContext(target: NotificationReaderService, base: Context) {
+        android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", Context::class.java)
+            .apply { isAccessible = true }
+            .invoke(target, base)
+    }
+
     @Before
     fun setUp() {
         context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -52,7 +59,7 @@ class NotificationPrivacyGateDeviceTest {
         prefs.edit().clear().commit()
         repository = MonitoringSettingsRepository.getInstance(context)
         NotificationReaderService.settingsRepositoryOverride = repository
-        service = NotificationReaderService()
+        service = NotificationReaderService().also { attachTestBaseContext(it, context) }
     }
 
     @After

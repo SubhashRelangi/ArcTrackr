@@ -50,7 +50,8 @@ enum class EvidenceType {
     USER_OVERRIDE_PROTECTION,
     USER_RULE,
     MERCHANT_ALIAS,
-    BUILT_IN_RULE
+    BUILT_IN_RULE,
+    FUZZY_SUGGESTION
 }
 
 /**
