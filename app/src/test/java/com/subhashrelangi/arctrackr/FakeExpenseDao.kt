@@ -364,7 +364,7 @@ open class FakeExpenseDao : ExpenseDao {
 
     override suspend fun updateCategoryMetadataIfNotUserAssigned(id: Int, categoryId: String?, categoryName: String?, categorySource: String): Int = synchronized(lock) {
         val idx = expenses.indexOfFirst { it.id == id }
-        if (idx >= 0 && expenses[idx].categorySource != com.subhashrelangi.arctrackr.service.CategorySource.USER_ASSIGNED) {
+        if (idx >= 0 && !com.subhashrelangi.arctrackr.service.CategorySource.isUserAssigned(expenses[idx].categorySource)) {
             expenses[idx] = expenses[idx].copy(categoryId = categoryId, tag = categoryName, categorySource = categorySource)
             notifyFlow()
             1

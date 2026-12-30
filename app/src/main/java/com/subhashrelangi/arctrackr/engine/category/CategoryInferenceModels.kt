@@ -9,6 +9,9 @@ object CategorySource {
     const val INFERRED = "INFERRED"
     const val USER_ASSIGNED = "USER_ASSIGNED"
     const val SYSTEM_ASSIGNED = "SYSTEM_ASSIGNED"
+    const val LEGACY_MANUAL = "USER_MANUAL"
+
+    fun isUserAssigned(source: String?): Boolean = source == USER_ASSIGNED || source == LEGACY_MANUAL
 }
 
 /**

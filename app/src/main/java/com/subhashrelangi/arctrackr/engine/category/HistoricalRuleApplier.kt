@@ -169,7 +169,7 @@ class HistoricalRuleApplier(
             val currentCatName = currentCatId?.let { categoryNameMap[it] } ?: expense.tag?.takeIf { it.isNotBlank() }
 
             // 1. Mandatory USER_ASSIGNED Protection Check
-            if (expense.categorySource == CategorySource.USER_ASSIGNED) {
+            if (CategorySource.isUserAssigned(expense.categorySource)) {
                 protected++
                 previewItems.add(
                     HistoricalReassignmentPreviewItem(
@@ -369,7 +369,7 @@ class HistoricalRuleApplier(
                     }
 
                     // Mandatory Concurrency/Stale Protection: NEVER overwrite USER_ASSIGNED
-                    if (freshExpense.categorySource == CategorySource.USER_ASSIGNED) {
+                    if (CategorySource.isUserAssigned(freshExpense.categorySource)) {
                         skippedCount++
                         continue
                     }

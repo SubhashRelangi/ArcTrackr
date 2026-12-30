@@ -307,7 +307,7 @@ class AnalyticsManager(
         val sourceGroups = inRangeExpenses.groupBy {
             val src = it.categorySource.trim().uppercase()
             when (src) {
-                CategorySource.USER_ASSIGNED -> CategorySource.USER_ASSIGNED
+                CategorySource.USER_ASSIGNED, CategorySource.LEGACY_MANUAL -> CategorySource.USER_ASSIGNED
                 CategorySource.INFERRED -> CategorySource.INFERRED
                 CategorySource.SYSTEM_ASSIGNED -> CategorySource.SYSTEM_ASSIGNED
                 else -> CategorySource.NONE

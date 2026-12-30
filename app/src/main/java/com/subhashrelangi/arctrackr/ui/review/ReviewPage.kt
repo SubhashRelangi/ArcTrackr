@@ -1,5 +1,6 @@
 package com.subhashrelangi.arctrackr.ui.review
 
+import com.subhashrelangi.arctrackr.engine.category.CategorySource
 import com.subhashrelangi.arctrackr.ui.core.ArcModalBottomSheet
 import com.subhashrelangi.arctrackr.ui.core.ArcFloatingAddExpenseButton
 
@@ -1467,7 +1468,8 @@ fun ReviewPage(
                                                         val dbExp = dbPendingExpenses.find { it.id == activeItem.id }
                                                         if (dbExp != null) {
                                                             val updatedExp = dbExp.copy(
-                                                                categoryId = resolvedCat,
+                                                                categoryId = selectedCatVisual?.id ?: resolvedCat,
+                                                                categorySource = CategorySource.USER_ASSIGNED,
                                                                 tag = if (attachTagEnabled) activeItem.defaultTag else dbExp.tag,
                                                                 isPending = false
                                                             )
@@ -1766,7 +1768,13 @@ fun ReviewPage(
                                                                                 try {
                                                                                     val dbExp = dbPendingExpenses.find { it.id == nextItem.id }
                                                                                     if (dbExp != null) {
-                                                                                        val updatedExp = dbExp.copy(categoryId = action, tag = action, isPending = false)
+                                                                                        val chosen = allDbCategories.find { it.name.equals(action, ignoreCase = true) }
+                                                                                        val updatedExp = dbExp.copy(
+                                                                                            categoryId = chosen?.id ?: action,
+                                                                                            categorySource = CategorySource.USER_ASSIGNED,
+                                                                                            tag = action,
+                                                                                            isPending = false
+                                                                                        )
                                                                                         expenseDao.update(updatedExp)
                                                                                         BudgetAlertTrigger.onTransactionCommitted(context, updatedExp)
                                                                                     }

@@ -292,7 +292,7 @@ interface ExpenseDao {
     @Query("UPDATE expenses SET categoryId = :categoryId, tag = :categoryName, categorySource = :categorySource WHERE id = :id")
     suspend fun updateCategoryMetadata(id: Int, categoryId: String?, categoryName: String?, categorySource: String = "USER_ASSIGNED"): Int
 
-    @Query("UPDATE expenses SET categoryId = :categoryId, tag = :categoryName, categorySource = :categorySource WHERE id = :id AND categorySource != 'USER_ASSIGNED'")
+    @Query("UPDATE expenses SET categoryId = :categoryId, tag = :categoryName, categorySource = :categorySource WHERE id = :id AND categorySource NOT IN ('USER_ASSIGNED', 'USER_MANUAL')")
     suspend fun updateCategoryMetadataIfNotUserAssigned(id: Int, categoryId: String?, categoryName: String?, categorySource: String = "INFERRED"): Int
 
     // Pass null during taxonomy migrations to preserve how the original category was assigned.

@@ -1,5 +1,6 @@
 package com.subhashrelangi.arctrackr.backup
 
+import com.subhashrelangi.arctrackr.engine.category.CategorySource
 import androidx.room.withTransaction
 import com.subhashrelangi.arctrackr.data.*
 import kotlinx.coroutines.Dispatchers
@@ -576,8 +577,8 @@ class BackupManager(
 
                             // MANDATORY RULE (Section 21): If existing transaction has USER_ASSIGNED category,
                             // never overwrite it with a non-USER_ASSIGNED category!
-                            val isExistingUserAssigned = existing.categorySource == "USER_ASSIGNED"
-                            val isImportUserAssigned = txDto.categorySource == "USER_ASSIGNED"
+                            val isExistingUserAssigned = CategorySource.isUserAssigned(existing.categorySource)
+                            val isImportUserAssigned = CategorySource.isUserAssigned(txDto.categorySource)
 
                             val useExistingCategory = isExistingUserAssigned && !isImportUserAssigned
                             val finalCategoryId = if (useExistingCategory) {

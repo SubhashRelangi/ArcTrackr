@@ -348,7 +348,12 @@ class BackupManagerTest {
     // ==================================================
 
     @Test
-    fun testMergeImport_userAssignedCategory_strictlyProtected() = runBlocking {
+    fun testMergeImport_userAssignedCategory_strictlyProtected() = verifyProtectedCategory("USER_ASSIGNED")
+
+    @Test
+    fun legacyManualCategorySurvivesInferredBackup() = verifyProtectedCategory("USER_MANUAL")
+
+    private fun verifyProtectedCategory(source: String) = runBlocking {
         // Step 1: User manually assigned category "food_dining" to transaction 1
         fakeExpenseDao.insert(
             Expense(
@@ -357,7 +362,7 @@ class BackupManagerTest {
                 amount = 500.0,
                 dateMillis = 1700000000000L,
                 categoryId = "food_dining",
-                categorySource = "USER_ASSIGNED",
+                categorySource = source,
                 note = "User manual note"
             )
         )
@@ -384,7 +389,7 @@ class BackupManagerTest {
         val preserved = fakeExpenseDao.getExpenseById(1)
         assertNotNull(preserved)
         assertEquals("food_dining", preserved!!.categoryId)
-        assertEquals("USER_ASSIGNED", preserved.categorySource)
+        assertEquals(source, preserved.categorySource)
         assertEquals("User manual note", preserved.note)
     }
 

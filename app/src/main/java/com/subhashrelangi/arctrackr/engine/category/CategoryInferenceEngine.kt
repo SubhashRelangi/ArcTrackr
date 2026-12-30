@@ -48,7 +48,7 @@ class CategoryInferenceEngine(
         val evidenceList = mutableListOf<CategoryInferenceEvidence>()
 
         // Step 1: User Override Protection (Critical Invariant)
-        if (input.existingCategorySource == CategorySource.USER_ASSIGNED) {
+        if (CategorySource.isUserAssigned(input.existingCategorySource)) {
             val catName = input.existingCategoryId?.let { CanonicalCategoryTaxonomy.getCanonicalCategoryName(it) }
             return CategoryInferenceResult.userOverridePreserved(input.existingCategoryId, catName)
         }
@@ -231,6 +231,8 @@ class CategoryInferenceEngine(
         }
 
         // Step 7: Evaluate Built-In Rules (Fallback when no user rule matched)
+        val builtInMerchant = MerchantNormalizer.forInference(workingMerchant)
+        val builtInCounterparty = MerchantNormalizer.forInference(input.counterparty)
         val matchedRules = mutableListOf<CategoryInferenceRule>()
 
         // Hotel / Accommodation Contextual Disambiguation
@@ -266,7 +268,7 @@ class CategoryInferenceEngine(
             if (containsHotel && rule.id == "rule_travel_hotel") {
                 continue
             }
-            if (rule.matches(merchantNorm, counterpartyNorm, rawTextNorm, input.transactionType)) {
+            if (rule.matches(builtInMerchant, builtInCounterparty, rawTextNorm, input.transactionType)) {
                 // Category Availability Check (Canonical-aware filtering of Archived / Deleted categories)
                 val isRuleCatAvailable = input.availableCategoryIds == null || input.availableCategoryIds.any {
                     CanonicalCategoryTaxonomy.isSameCanonicalDomain(it, rule.categoryId)

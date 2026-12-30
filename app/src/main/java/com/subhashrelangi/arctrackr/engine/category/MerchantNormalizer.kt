@@ -28,6 +28,11 @@ object MerchantNormalizer {
     private val LEADING_NOISE = Regex("""^[\s*#\-:.]+""")
     private val MULTI_SPACE = Regex("""\s+""")
 
+    private val VPA = Regex("""(?i)^([a-z0-9][a-z0-9._-]*)@[a-z]{2,30}$""")
+    private val ORDER_ID = Regex(
+        """(?i)[\s*#:/_-]+(?:order|ord|txn)(?:\s*(?:id|no\.?))?[\s*#:/_-]+(?=[a-z0-9_-]*\d)[a-z0-9_-]{4,40}$"""
+    )
+
     private val DOMAIN_SUFFIX = Regex("""(?<!booking)\.(com|co\.in|org|net|in|co|io)$""", RegexOption.IGNORE_CASE)
 
     private val CAMEL_CASE_SPLIT = Regex("""(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])""")
@@ -96,6 +101,15 @@ object MerchantNormalizer {
         s = MULTI_SPACE.replace(s, " ")
 
         return s.trim().lowercase(Locale.ENGLISH)
+    }
+
+    /** Only for built-in category matching. Preserve the original merchant and persisted alias keys. */
+    internal fun forInference(raw: String?): String {
+        val merchant = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return ""
+        val handle = VPA.matchEntire(merchant)?.groupValues?.get(1) ?: merchant
+        val normalized = normalize(ORDER_ID.replace(handle, ""))
+        return normalized.split(' ').dropLastWhile { it in LEGAL_SUFFIXES }
+            .joinToString(" ").ifBlank { normalized }
     }
 
     /**
@@ -208,7 +222,7 @@ object MerchantNormalizer {
 
         // Check if token has multiple words
         if (normToken.contains(" ")) {
-            return normText.contains(normToken)
+            return " $normText ".contains(" $normToken ")
         }
 
         // Exact match check

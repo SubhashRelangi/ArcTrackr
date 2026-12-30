@@ -1,5 +1,6 @@
 package com.subhashrelangi.arctrackr
 
+import com.subhashrelangi.arctrackr.engine.category.CategorySource
 import com.subhashrelangi.arctrackr.ui.core.ArcConfirmationBottomSheet
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -1369,7 +1370,7 @@ fun ExpenseScreen() {
                         accountId = accountId,
                         accountSuffix = accountSuffix,
                         categoryId = categoryId,
-                        categorySource = if (categoryId != null) "USER_MANUAL" else "NONE"
+                        categorySource = if (categoryId != null) CategorySource.USER_ASSIGNED else CategorySource.NONE
                     )
                     scope.launch(Dispatchers.IO) {
                         try {
@@ -1473,6 +1474,7 @@ fun ExpenseScreen() {
                         accountId = accountId ?: pendingExpense.accountId,
                         accountSuffix = accountSuffix ?: pendingExpense.accountSuffix,
                         categoryId = categoryId ?: pendingExpense.categoryId,
+                        categorySource = if (categoryId != null) CategorySource.USER_ASSIGNED else pendingExpense.categorySource,
                         isPending = false
                     )
                     scope.launch(Dispatchers.IO) {

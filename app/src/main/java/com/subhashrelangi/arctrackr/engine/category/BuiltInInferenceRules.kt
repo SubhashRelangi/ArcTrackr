@@ -307,21 +307,21 @@ object BuiltInInferenceRules {
             categoryId = "food_dining",
             matchingType = CategoryMatchingType.MERCHANT_TOKEN,
             pattern = "bhojanalaya",
-            priority = RulePriority.MERCHANT_TOKEN
+            priority = RulePriority.EXACT_MERCHANT
         ),
         CategoryInferenceRule(
             id = "rule_food_biryani",
             categoryId = "food_dining",
             matchingType = CategoryMatchingType.MERCHANT_TOKEN,
             pattern = "biryani",
-            priority = RulePriority.MERCHANT_TOKEN
+            priority = RulePriority.EXACT_MERCHANT
         ),
         CategoryInferenceRule(
             id = "rule_food_shawarma",
             categoryId = "food_dining",
             matchingType = CategoryMatchingType.MERCHANT_TOKEN,
             pattern = "shawarma",
-            priority = RulePriority.MERCHANT_TOKEN
+            priority = RulePriority.EXACT_MERCHANT
         ),
         CategoryInferenceRule(
             id = "rule_food_chaat",
@@ -335,14 +335,14 @@ object BuiltInInferenceRules {
             categoryId = "food_dining",
             matchingType = CategoryMatchingType.MERCHANT_TOKEN,
             pattern = "sweets",
-            priority = RulePriority.MERCHANT_TOKEN
+            priority = RulePriority.EXACT_MERCHANT
         ),
         CategoryInferenceRule(
             id = "rule_food_mithai",
             categoryId = "food_dining",
             matchingType = CategoryMatchingType.MERCHANT_TOKEN,
             pattern = "mithai",
-            priority = RulePriority.MERCHANT_TOKEN
+            priority = RulePriority.EXACT_MERCHANT
         ),
         CategoryInferenceRule(
             id = "rule_food_chai_point",
@@ -384,7 +384,7 @@ object BuiltInInferenceRules {
             categoryId = "food_dining",
             matchingType = CategoryMatchingType.MERCHANT_TOKEN,
             pattern = "bakes",
-            priority = RulePriority.MERCHANT_TOKEN
+            priority = RulePriority.EXACT_MERCHANT
         ),
         CategoryInferenceRule(
             id = "rule_food_cake",
@@ -496,7 +496,7 @@ object BuiltInInferenceRules {
             matchingType = CategoryMatchingType.MERCHANT_TOKEN,
             pattern = "amazon",
             priority = RulePriority.EXACT_MERCHANT,
-            negativeKeywords = listOf("salary", "payroll", "transfer", "refund", "cashback")
+            negativeKeywords = listOf("prime video", "salary", "payroll", "transfer", "refund", "cashback")
         ),
         CategoryInferenceRule(
             id = "rule_shop_flipkart",
@@ -546,13 +546,6 @@ object BuiltInInferenceRules {
             categoryId = "shopping",
             matchingType = CategoryMatchingType.MERCHANT_TOKEN,
             pattern = "ikea",
-            priority = RulePriority.EXACT_MERCHANT
-        ),
-        CategoryInferenceRule(
-            id = "rule_shop_dmart",
-            categoryId = "shopping",
-            matchingType = CategoryMatchingType.MERCHANT_TOKEN,
-            pattern = "dmart",
             priority = RulePriority.EXACT_MERCHANT
         ),
         // Tech Hardware, Gadgets & Electronics Retail
@@ -1214,34 +1207,25 @@ object BuiltInInferenceRules {
         // --- Food, Eateries & Daily Groceries (food_dining) ---
         CategoryInferenceRule("rule_food_foods_stem", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "foods", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_food_stem", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "food", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_food_sweets_stem", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "sweets", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_food_mithai", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "mithai", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_namkeen", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "namkeen", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_tiffins_stem", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "tiffins", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_food_bakes_stem", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "bakes", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_bakers", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "bakers", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_food_biryani_stem", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "biryani", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_pulao", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "pulao", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_mandi", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "mandi", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_food_shawarma", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "shawarma", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_food_bhojanalaya", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "bhojanalaya", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_pizzeria", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "pizzeria", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_icecream", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "icecream", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_cream_stone", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "cream stone", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_food_juice_center", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "juice", RulePriority.MERCHANT_TOKEN),
         CategoryInferenceRule("rule_food_fastfood", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "fastfood", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_caterers", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "caterers", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_udupi", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "udupi", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_food_chai_point", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "chai point", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_food_tea_stall", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "tea", RulePriority.MERCHANT_TOKEN),
-        CategoryInferenceRule("rule_food_coffee_day", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "coffee", RulePriority.MERCHANT_TOKEN),
+        CategoryInferenceRule("rule_food_tea", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "tea", RulePriority.MERCHANT_TOKEN),
         CategoryInferenceRule("rule_food_restro", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "restro", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_food_kirana", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "kirana", RulePriority.EXACT_MERCHANT),
+        CategoryInferenceRule("rule_food_kirana_merchant", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "kirana", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_shop_supermarket_stem", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "supermarket", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_shop_hypermarket_stem", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "hypermarket", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_provisions", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "provisions", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_provision", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "provision", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_food_dairy", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "dairy", RulePriority.EXACT_MERCHANT),
+        CategoryInferenceRule("rule_food_dairy_merchant", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "dairy", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_ratnadeep", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "ratnadeep", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_dmart", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "dmart", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_food_d_mart", "food_dining", CategoryMatchingType.MERCHANT_TOKEN, "d-mart", RulePriority.EXACT_MERCHANT),
@@ -1313,10 +1297,7 @@ object BuiltInInferenceRules {
 
         // --- Healthcare & Medical (healthcare) ---
         CategoryInferenceRule("rule_health_apollo_pharmacy", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "apollo pharmacy", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_health_medplus", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "medplus", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_health_netmeds", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "netmeds", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_health_pharmeasy", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "pharmeasy", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_health_1mg", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "1mg", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_health_pharma_stem", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "pharma", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_health_pharmacy_stem", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "pharmacy", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_health_medicals_stem", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "medicals", RulePriority.EXACT_MERCHANT),
@@ -1333,7 +1314,7 @@ object BuiltInInferenceRules {
         CategoryInferenceRule("rule_health_diagnostic_stem", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "diagnostic", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_health_pathology", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "pathology", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_health_pathlabs", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "pathlabs", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_health_dental", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "dental", RulePriority.EXACT_MERCHANT),
+        CategoryInferenceRule("rule_health_dental_merchant", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "dental", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_health_dentist", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "dentist", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_health_eye_care", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "eye care", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_health_opticals", "healthcare", CategoryMatchingType.MERCHANT_TOKEN, "opticals", RulePriority.EXACT_MERCHANT),
@@ -1354,14 +1335,13 @@ object BuiltInInferenceRules {
         CategoryInferenceRule("rule_bill_tneb", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "tneb", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_bill_tangedco", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "tangedco", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_bill_uppcl", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "uppcl", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_bill_electricity", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "electricity", RulePriority.EXACT_MERCHANT),
+        CategoryInferenceRule("rule_bill_electricity_merchant", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "electricity", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_bill_discom", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "discom", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_bill_water_board", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "water board", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_bill_gas_agency", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "gas agency", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_bill_indane", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "indane", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_bill_hp_gas", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "hp gas", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_bill_bharat_gas", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "bharat gas", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_bill_act_fibernet", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "act fibernet", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_bill_jiofiber", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "jiofiber", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_bill_airtel_xstream", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "airtel xstream", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_bill_hathway", "bills_utilities", CategoryMatchingType.MERCHANT_TOKEN, "hathway", RulePriority.EXACT_MERCHANT),
@@ -1377,9 +1357,6 @@ object BuiltInInferenceRules {
         CategoryInferenceRule("rule_shop_pantaloons", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "pantaloons", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_shop_max_fashion", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "max fashion", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_shop_trends", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "trends", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_shop_reliance_digital", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "reliance digital", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_shop_croma", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "croma", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_shop_vijay_sales", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "vijay sales", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_shop_bajaj_electronics", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "bajaj electronics", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_shop_pai_international", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "pai international", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_shop_lot_mobiles", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "lot mobiles", RulePriority.EXACT_MERCHANT),
@@ -1395,12 +1372,10 @@ object BuiltInInferenceRules {
         CategoryInferenceRule("rule_shop_gold", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "gold", RulePriority.MERCHANT_TOKEN),
         CategoryInferenceRule("rule_shop_footwear", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "footwear", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_shop_electronics", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "electronics", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_shop_decathlon", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "decathlon", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_shop_ikea", "shopping", CategoryMatchingType.MERCHANT_TOKEN, "ikea", RulePriority.EXACT_MERCHANT),
 
         // --- Entertainment & Cinemas (entertainment) ---
         CategoryInferenceRule("rule_ent_cinemas_stem", "entertainment", CategoryMatchingType.MERCHANT_TOKEN, "cinemas", RulePriority.EXACT_MERCHANT),
-        CategoryInferenceRule("rule_ent_cinema", "entertainment", CategoryMatchingType.MERCHANT_TOKEN, "cinema", RulePriority.EXACT_MERCHANT),
+        CategoryInferenceRule("rule_ent_cinema_merchant", "entertainment", CategoryMatchingType.MERCHANT_TOKEN, "cinema", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_ent_multiplex_stem", "entertainment", CategoryMatchingType.MERCHANT_TOKEN, "multiplex", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_ent_talkies", "entertainment", CategoryMatchingType.MERCHANT_TOKEN, "talkies", RulePriority.EXACT_MERCHANT),
         CategoryInferenceRule("rule_ent_cinepolis", "entertainment", CategoryMatchingType.MERCHANT_TOKEN, "cinepolis", RulePriority.EXACT_MERCHANT),
