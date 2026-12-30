@@ -22,3 +22,5 @@ keystore.properties
 AUDIT.md
 Docs/
 /data/
+# Local stage reports
+/MDFiles/

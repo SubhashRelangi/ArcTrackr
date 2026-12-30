@@ -47,6 +47,11 @@ object StructuredTransactionExtractor {
     )
 
     // Context detection patterns for amount categorization
+    // Bank alerts often omit punctuation before the balance or remaining card limit.
+    private val INLINE_LEDGER_FIELD = Regex(
+        """(?i)\b(?:(?:available|avl|closing|remaining|current|ledger)\s+(?:bal(?:ance)?|limit|lmt)|bal(?:ance)?|credit\s+limit)\s*(?:is|[:=-])?\s*(?=(?:rs\.?|inr|₹)\s*\d)"""
+    )
+
     private val BALANCE_CONTEXT_PATTERN = Regex(
         """(?i)\b(available balance|avl bal|available bal|current balance|account balance|closing balance|ledger balance|remaining balance|remaining amount|clear balance|acc balance|a/c balance|bal\s*[:is\-=]?|balance\s*[:is\-=]?|bal\s+rs\.?|bal\s+inr|bal\s+₹|avl\s+bal\s*[:is\-=]?)\b"""
     )
@@ -132,6 +137,8 @@ object StructuredTransactionExtractor {
         """(?i)\b(?:upi\s*ref(?:erence)?(?:\s*no\.?)?|upi\s*txn(?:\s*id)?)\s*[:\-#]?\s*([a-zA-Z0-9]{6,30})\b"""
     )
 
+    private val COMPACT_UPI = Regex("""(?i)\bUPI/(CR|DR)/(\d{12})\b""")
+
     private val UPI_SLASH_REF_PATTERN = Regex(
         """(?i)\bUPI/(?:CREDIT|DEBIT)/([a-zA-Z0-9]{6,30})\b"""
     )
@@ -209,7 +216,7 @@ object StructuredTransactionExtractor {
 
     // Boundary words that terminate a merchant phrase
     private val MERCHANT_BOUNDARY_PATTERN = Regex(
-        """(?i)\b(from|on|using|via|thru|through|ref|refno|ref\s*no|txn|txnid|txn\s*id|avl|balance|bal|a/c|account|card|upi\s*ref|utr|rrn|info|if\s+not|call|sms|successful|completed|failed|pending|not\s+you|help|was)\b"""
+        """(?i)\b(from|on|using|via|thru|through|ref|refno|ref\s*no|txn|txnid|txn\s*id|avl|available\s+(?:limit|balance|bal|lmt)|balance|bal|a/c|account|card|upi\s*ref|utr|rrn|info|if\s+not|call|sms|successful|completed|failed|pending|not\s+you|help|was)\b"""
     )
 
     // Phrases that look like merchants but are accounts / methods
@@ -258,7 +265,6 @@ object StructuredTransactionExtractor {
                 val candidate = extractFromSegment(
                     segmentText = segment,
                     wholeNotification = notification,
-                    classification = classification,
                     subIndex = index,
                     totalSegments = segments.size
                 )
@@ -427,7 +433,6 @@ object StructuredTransactionExtractor {
     private fun extractFromSegment(
         segmentText: String,
         wholeNotification: NormalizedNotification,
-        classification: NotificationClassificationResult?,
         subIndex: Int,
         totalSegments: Int
     ): StructuredTransactionCandidate? {
@@ -440,58 +445,16 @@ object StructuredTransactionExtractor {
             return null
         }
 
-        // Currency
-        val currency = if (segmentText.contains("₹") || segmentText.contains("rs", ignoreCase = true) || segmentText.contains("inr", ignoreCase = true) ||
-            wholeNotification.normalizedCombinedText.contains("₹") || wholeNotification.normalizedCombinedText.contains("rs", ignoreCase = true) || wholeNotification.normalizedCombinedText.contains("inr", ignoreCase = true)) {
-            "INR"
-        } else {
-            null
-        }
-
-        // 2. Status Extraction
-        val status = extractStatus(segmentText, evidenceMap) ?: extractStatus(wholeNotification.normalizedCombinedText, evidenceMap)
-
-        // 3. Direction Extraction
-        val direction = extractDirection(segmentText, classification, status, evidenceMap)
-
-        // 4. UPI ID Extraction
-        val upiId = extractUpiId(segmentText, evidenceMap) ?: extractUpiId(wholeNotification.normalizedCombinedText, evidenceMap)
-
-        // 5. Merchant / Counterparty Extraction from segment
-        var (merchant, counterparty) = extractMerchantAndCounterparty(segmentText, upiId, evidenceMap)
-        val titleTextSegment = wholeNotification.normalizedTitle ?: wholeNotification.raw.title
-        val senderAddress = wholeNotification.packageName
-        if (merchant == null && !titleTextSegment.isNullOrBlank()) {
-            val isSenderHeader = titleTextSegment.equals(senderAddress, ignoreCase = true) ||
-                TraiSenderRegistry.classify(titleTextSegment).senderTier != SenderTier.UNKNOWN
-            val titleMerchant = extractMerchantFromTitle(titleTextSegment)
-            if (titleMerchant != null && !isSenderHeader) {
-                merchant = titleMerchant
-                if (counterparty == null) counterparty = titleMerchant
-                evidenceMap["merchant"] = FieldEvidence(
-                    fieldName = "merchant",
-                    extractedValue = titleMerchant,
-                    sourceSnippet = titleTextSegment,
-                    ruleOrPattern = "TITLE_MERCHANT_EXTRACTION"
-                )
-            }
-        }
-
-        // 6. Reference IDs (UTR, RRN, UPI Ref, Gen Ref) from segment, falling back to whole text
-        val segmentRefs = extractReferences(segmentText, evidenceMap)
-        val wholeRefs = if (segmentRefs.refId == null || segmentRefs.utr == null || segmentRefs.rrn == null || segmentRefs.upiTxnId == null) {
-            extractReferences(wholeNotification.normalizedCombinedText, evidenceMap)
-        } else {
-            segmentRefs
-        }
-        val refId = segmentRefs.refId ?: wholeRefs.refId
-        val utr = segmentRefs.utr ?: wholeRefs.utr
-        val rrn = segmentRefs.rrn ?: wholeRefs.rrn
-        val upiTxnId = segmentRefs.upiTxnId ?: wholeRefs.upiTxnId
-
-        // 7. Account / Card Suffix
-        val accountSuffix = extractAccountSuffix(segmentText, evidenceMap) ?: extractAccountSuffix(wholeNotification.normalizedCombinedText, evidenceMap)
-        val cardSuffix = extractCardSuffix(segmentText, evidenceMap) ?: extractCardSuffix(wholeNotification.normalizedCombinedText, evidenceMap)
+        // A sibling payment cannot supply missing identity, status or direction evidence.
+        val currency = if (CURRENCY_PREFIX_AMOUNT_PATTERN.containsMatchIn(segmentText) ||
+            CURRENCY_SUFFIX_AMOUNT_PATTERN.containsMatchIn(segmentText)) "INR" else null
+        val status = extractStatus(segmentText, evidenceMap)
+        val direction = extractDirection(segmentText, null, status, evidenceMap, wholeNotification.packageName)
+        val upiId = extractUpiId(segmentText, evidenceMap)
+        val (merchant, counterparty) = extractMerchantAndCounterparty(segmentText, upiId, evidenceMap)
+        val (refId, utr, rrn, upiTxnId) = extractReferences(segmentText, evidenceMap)
+        val accountSuffix = extractAccountSuffix(segmentText, evidenceMap)
+        val cardSuffix = extractCardSuffix(segmentText, evidenceMap)
 
         // 8. Temporal & Bank Details
         val temporal = extractTemporalDetails(segmentText, wholeNotification.postTime, evidenceMap)
@@ -500,14 +463,8 @@ object StructuredTransactionExtractor {
             text = segmentText,
             sender = wholeNotification.packageName,
             accountSuffix = accountSuffix
-        ) ?: extractBank(
-            text = wholeNotification.normalizedCombinedText,
-            sender = wholeNotification.packageName,
-            accountSuffix = accountSuffix
         )
-
         val paymentRail = extractPaymentRail(segmentText)
-            ?: extractPaymentRail(wholeNotification.normalizedCombinedText)
 
         val sourceKey = if (totalSegments > 1) "${wholeNotification.notificationKey}#$subIndex" else wholeNotification.notificationKey
 
@@ -573,7 +530,7 @@ object StructuredTransactionExtractor {
         val status = extractStatus(text, evidenceMap)
 
         // 3. Direction Extraction
-        val direction = extractDirection(text, classification, status, evidenceMap)
+        val direction = extractDirection(text, classification, status, evidenceMap, notification.packageName)
 
         // 4. UPI ID Extraction
         val upiId = extractUpiId(text, evidenceMap)
@@ -680,9 +637,12 @@ object StructuredTransactionExtractor {
 
         val candidates = mutableListOf<ParsedAmountCandidate>()
 
+        val ledgerFields = INLINE_LEDGER_FIELD.findAll(text).map { it.range.first }.toSet()
+
         // Helper to extract clause containing a range (split by sentence boundaries and newlines)
         fun findClause(start: Int, end: Int): String {
             fun isSentenceBoundary(index: Int): Boolean {
+                if (index in ledgerFields) return true
                 val c = text[index]
                 if (c == '\n' || c == ';') return true
                 if (c == '.') {
@@ -702,7 +662,7 @@ object StructuredTransactionExtractor {
             var clauseStart = 0
             for (i in (start - 1) downTo 0) {
                 if (isSentenceBoundary(i)) {
-                    clauseStart = i + 1
+                    clauseStart = if (i in ledgerFields) i else i + 1
                     break
                 }
             }
@@ -921,7 +881,8 @@ object StructuredTransactionExtractor {
         text: String,
         classification: NotificationClassificationResult?,
         status: TransactionStatus?,
-        evidenceMap: MutableMap<String, FieldEvidence>
+        evidenceMap: MutableMap<String, FieldEvidence>,
+        sender: String
     ): TransactionDirection {
         // Reversals are ambiguous regarding overall ledger direction unless explicitly clarified
         if (status == TransactionStatus.REVERSED || text.contains("reversal", ignoreCase = true)) {
@@ -1084,6 +1045,20 @@ object StructuredTransactionExtractor {
                 ruleOrPattern = "EXPLICIT_DEBIT_PATTERN"
             )
             return TransactionDirection.DEBIT
+        }
+
+        // A compact bank narration is directional only for one successful account movement.
+        if (!hasDebitWord && !hasCreditWord && status == TransactionStatus.SUCCESS) {
+            val record = COMPACT_UPI.findAll(text).singleOrNull()
+            if (record != null && EXPLICIT_ACCOUNT_PATTERN.containsMatchIn(text)) {
+                val source = TraiSenderRegistry.classify(sender)
+                if (source.isTier1Bank && !source.isHardDrop) {
+                    val direction = if (record.groupValues[1].equals("CR", true))
+                        TransactionDirection.CREDIT else TransactionDirection.DEBIT
+                    evidenceMap["direction"] = FieldEvidence("direction", direction.name, record.value, "BANK_UPI_DIRECTION")
+                    return direction
+                }
+            }
         }
 
         // Fall back to Step 4 DirectionHint if available
@@ -1365,6 +1340,14 @@ object StructuredTransactionExtractor {
                         ruleOrPattern = "UPI_SLASH_REF_PATTERN"
                     )
                 }
+            }
+        }
+
+        if (upiRef == null) {
+            COMPACT_UPI.findAll(text).singleOrNull()?.let { record ->
+                val id = record.groupValues[2]
+                upiRef = id
+                evidenceMap["upiTransactionId"] = FieldEvidence("upiTransactionId", id, record.value, "COMPACT_UPI_REF")
             }
         }
 
