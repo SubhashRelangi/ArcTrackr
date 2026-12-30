@@ -81,57 +81,46 @@ class BackupDeviceTest {
     }
 
     // ==================================================
-    // 1. CSV EXPORT ON REAL SQLITE
+    // 1. ENCRYPTED BACKUP WITH WALLET & LEGACY CATEGORY ON REAL SQLITE
     // ==================================================
 
     @Test
-    fun testDevice_csvExport_generatesValidCsvFromSqlite() = runBlocking {
-        // Insert sample records in SQLite
+    fun testDevice_encryptedBackup_walletAndLegacyCategoryRoundTrip() = runBlocking {
         accountDao.insert(
             KnownFinancialAccount(
-                id = "hdfc_acc_9020",
-                institutionId = "hdfc",
-                institutionName = "HDFC Bank",
-                accountSuffix = "9020",
-                instrumentType = InstrumentType.BANK_ACCOUNT,
+                id = "phonepe_wallet",
+                institutionId = "phonepe",
+                institutionName = "PhonePe",
+                accountSuffix = "",
+                instrumentType = InstrumentType.WALLET,
                 confidence = IdentityConfidence.HIGH
-            )
-        )
-        categoryDao.upsert(
-            TransactionCategory(
-                id = "cat_groceries",
-                name = "Groceries",
-                isSystem = false
             )
         )
         expenseDao.insert(
             Expense(
-                id = 1,
-                merchant = "Supermarket, Downtown",
+                id = 20,
+                merchant = "Supermarket",
                 amount = 1250.75,
                 dateMillis = 1711360000000L,
                 type = "Debit",
-                categoryId = "cat_groceries",
+                categoryId = "Shopping",
+                tag = "Shopping",
                 categorySource = "USER_ASSIGNED",
-                accountId = "hdfc_acc_9020",
-                accountSuffix = "9020",
-                note = "Weekly groceries, bought fruits"
+                accountId = "phonepe_wallet",
+                accountSuffix = "",
+                note = "Weekly groceries"
             )
         )
 
         val output = ByteArrayOutputStream()
-        val result = backupManager.exportTransactionsCsv(output)
-        assertTrue(result.isSuccess)
-        assertEquals(1, result.getOrNull())
+        val result = backupManager.exportEncryptedFullBackup(output, "DeviceVault#2026".toCharArray())
+        assertTrue("Expected encrypted export success, got: ${result.exceptionOrNull()}", result.isSuccess)
+        assertEquals(1, result.getOrThrow().entityCounts.transactions)
 
-        val csvString = output.toString("UTF-8")
-        assertTrue(csvString.contains("Date,Merchant,Amount"))
-        assertTrue(csvString.contains("\"Supermarket, Downtown\""))
-        assertTrue(csvString.contains("1250.75"))
-        assertTrue(csvString.contains("Groceries"))
-        assertTrue(csvString.contains("USER_ASSIGNED"))
-        assertTrue(csvString.contains("•••• 9020"))
-        assertTrue(csvString.contains("\"Weekly groceries, bought fruits\""))
+        val encrypted = output.toString("UTF-8")
+        val parsed = backupManager.parsePayload(encrypted, "DeviceVault#2026".toCharArray()).getOrThrow()
+        assertEquals("shopping", parsed.transactions.single().categoryId)
+        assertEquals("phonepe_wallet", parsed.accounts.single().id)
     }
 
     // ==================================================

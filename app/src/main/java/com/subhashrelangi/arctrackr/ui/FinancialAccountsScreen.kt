@@ -546,7 +546,11 @@ fun FinancialAccountsScreen(
         val targetTxnCount = getTxnCount(account, accountTxnCounts[account.id], isDemoMode)
         ArcConfirmationBottomSheet(
             title = "Delete ${account.institutionName ?: "Account"}?",
-            message = "$targetTxnCount transaction(s) are currently mapped to ••••${account.accountSuffix}.\n\nDeleting this account removes it from the monitoring registry and safely returns its transactions to the unassigned triage list.",
+            message = if (account.accountSuffix.isNotBlank()) {
+                "$targetTxnCount transaction(s) are currently mapped to ••••${account.accountSuffix}.\n\nDeleting this account removes it from the monitoring registry and safely returns its transactions to the unassigned triage list."
+            } else {
+                "$targetTxnCount transaction(s) are currently mapped to ${account.institutionName ?: "this wallet"}.\n\nDeleting this account removes it from the monitoring registry and safely returns its transactions to the unassigned triage list."
+            },
             confirmText = "Delete Account",
             cancelText = "Cancel",
             icon = Icons.Outlined.DeleteOutline,
@@ -598,7 +602,11 @@ fun FinancialAccountsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Consolidate transactions from ${sourceAccount.institutionName ?: "Source"} ••••${sourceAccount.accountSuffix} into a target account:",
+                    text = if (sourceAccount.accountSuffix.isNotBlank()) {
+                        "Consolidate transactions from ${sourceAccount.institutionName ?: "Source"} ••••${sourceAccount.accountSuffix} into a target account:"
+                    } else {
+                        "Consolidate transactions from ${sourceAccount.institutionName ?: "Source"} into a target account:"
+                    },
                     fontSize = 13.sp,
                     color = slateSub
                 )
@@ -632,7 +640,11 @@ fun FinancialAccountsScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column {
                                     Text(
-                                        text = "${candidate.institutionName ?: "Account"} ••••${candidate.accountSuffix}",
+                                        text = if (candidate.accountSuffix.isNotBlank()) {
+                                            "${candidate.institutionName ?: "Account"} ••••${candidate.accountSuffix}"
+                                        } else {
+                                            candidate.institutionName ?: "Wallet"
+                                        },
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.5.sp,
                                         color = slateTitle

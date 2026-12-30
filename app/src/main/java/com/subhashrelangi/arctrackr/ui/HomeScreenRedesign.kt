@@ -267,10 +267,20 @@ fun HomeScreenRedesign(
                 WalletCardTheme.EMERALD_SLATE,
                 WalletCardTheme.NAVY_MIDNIGHT
             )
+            val uniqueSuffixAccountIds = knownAccounts
+                .filter { it.accountSuffix.isNotBlank() }
+                .groupBy { it.accountSuffix.trim() }
+                .filterValues { it.size == 1 }
+                .mapValues { it.value.single().id }
+
             knownAccounts.mapIndexed { index, acct ->
                 val acctExpenses = expenses.filter {
-                    (it.accountId != null && it.accountId == acct.id) ||
-                    (!it.accountSuffix.isNullOrBlank() && it.accountSuffix == acct.accountSuffix)
+                    if (!it.accountId.isNullOrBlank()) {
+                        it.accountId == acct.id
+                    } else {
+                        val suffix = it.accountSuffix?.trim()
+                        !suffix.isNullOrBlank() && uniqueSuffixAccountIds[suffix] == acct.id
+                    }
                 }
                 val inc = acctExpenses.filter { it.type.equals("Credit", true) && !it.isPending }.sumOf { it.amount }
                 val exp = acctExpenses.filter { !it.type.equals("Credit", true) && !it.isPending }.sumOf { it.amount }
@@ -364,7 +374,7 @@ fun HomeScreenRedesign(
     }
 
     // Determine recent activity items (filtered by selected card when active)
-    val recentItems: List<HomeTransactionDisplay> = remember(expenses, isDemoMode, hasTransactions, selectedCardId) {
+    val recentItems: List<HomeTransactionDisplay> = remember(expenses, knownAccounts, isDemoMode, hasTransactions, selectedCardId) {
         if (isDemoMode) {
             val allDemo = listOf(
                 HomeTransactionDisplay(
@@ -408,10 +418,21 @@ fun HomeScreenRedesign(
                 else -> allDemo
             }
         } else if (hasTransactions) {
+            val uniqueSuffixAccountIds = knownAccounts
+                .filter { it.accountSuffix.isNotBlank() }
+                .groupBy { it.accountSuffix.trim() }
+                .filterValues { it.size == 1 }
+                .mapValues { it.value.single().id }
+            val accountsById = knownAccounts.associateBy { it.id }
+
             val filteredExpenses = if (activeCard != null) {
                 expenses.filter {
-                    (it.accountId != null && it.accountId == activeCard.id) ||
-                    (!it.accountSuffix.isNullOrBlank() && it.accountSuffix == activeCard.suffix)
+                    if (!it.accountId.isNullOrBlank()) {
+                        it.accountId == activeCard.id
+                    } else {
+                        val suffix = it.accountSuffix?.trim()
+                        !suffix.isNullOrBlank() && uniqueSuffixAccountIds[suffix] == activeCard.id
+                    }
                 }
             } else {
                 expenses
@@ -422,7 +443,14 @@ fun HomeScreenRedesign(
                 val isCred = exp.type.equals("Credit", ignoreCase = true)
                 val timeStr = formatTimestamp(exp.dateMillis)
                 val cat = exp.category ?: if (isCred) "Income" else "General"
-                val acct = if (!exp.accountSuffix.isNullOrBlank()) "••${exp.accountSuffix}" else "Account"
+                val linkedAcct = exp.accountId?.let { accountsById[it] }
+                val acct = when {
+                    linkedAcct != null && linkedAcct.accountSuffix.isNotBlank() ->
+                        "${linkedAcct.institutionName ?: "Account"} ••${linkedAcct.accountSuffix}"
+                    linkedAcct != null -> linkedAcct.institutionName ?: "Wallet"
+                    !exp.accountSuffix.isNullOrBlank() -> "••${exp.accountSuffix}"
+                    else -> "Unassigned"
+                }
                 HomeTransactionDisplay(
                     id = exp.id,
                     title = exp.merchant.ifBlank { if (isCred) "Credit" else "Expense" },

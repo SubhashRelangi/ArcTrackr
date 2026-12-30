@@ -148,6 +148,10 @@ class FakeBudgetDao : BudgetDao {
         alertStates[id]
     }
 
+    override suspend fun getAllAlertStates(): List<BudgetAlertState> = synchronized(lock) {
+        alertStates.values.toList()
+    }
+
     override suspend fun deleteAlertStatesForBudget(budgetId: String): Int = synchronized(lock) {
         val keysToRemove = alertStates.keys.filter { it.startsWith("${budgetId}_") }
         keysToRemove.forEach { alertStates.remove(it) }
