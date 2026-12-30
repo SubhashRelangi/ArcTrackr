@@ -62,7 +62,7 @@ object WeeklySummaryEvaluator {
             exp.dateMillis in startMillis..endMillis &&
                 exp.type.equals("Debit", ignoreCase = true) &&
                 !exp.isPending &&
-                exp.relationshipType != TransactionRelationshipType.SELF_TRANSFER
+                !TransactionRelationshipType.isInternal(exp.relationshipType)
         }
 
         val totalSpent = weekDebits.totalAmount()

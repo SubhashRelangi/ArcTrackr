@@ -139,7 +139,7 @@ class AnalyticsManager(
         val validIncomes = mutableListOf<Expense>()
 
         for (exp in inRangeExpenses) {
-            val isSelfTransfer = exp.relationshipType == TransactionRelationshipType.SELF_TRANSFER
+            val isSelfTransfer = TransactionRelationshipType.isInternal(exp.relationshipType)
             if (isSelfTransfer) {
                 selfTransferCount++
                 if (exp.type.equals("Debit", ignoreCase = true)) {
@@ -240,7 +240,7 @@ class AnalyticsManager(
         val monthLabelFormat = SimpleDateFormat("MMM yyyy", Locale.US)
 
         val monthlyGroups = inRangeExpenses
-            .filter { it.relationshipType != TransactionRelationshipType.SELF_TRANSFER && !it.isPending }
+            .filter { !TransactionRelationshipType.isInternal(it.relationshipType) && !it.isPending }
             .groupBy { ymFormat.format(Date(it.dateMillis)) }
 
         val monthlyTrends = monthlyGroups.map { (ym, exps) ->
@@ -362,7 +362,7 @@ class AnalyticsManager(
         // 6. Account Analytics
         // ==========================================
         val accountGroups = inRangeExpenses
-            .filter { it.relationshipType != TransactionRelationshipType.SELF_TRANSFER && !it.isPending }
+            .filter { !TransactionRelationshipType.isInternal(it.relationshipType) && !it.isPending }
             .groupBy { it.accountId }
 
         val accountBreakdown = accountGroups.map { (accId, exps) ->

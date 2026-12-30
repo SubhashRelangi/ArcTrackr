@@ -147,7 +147,7 @@ interface ExpenseDao {
             SELECT amountMinor, amount,
                 CASE WHEN type = 'Credit' AND relationshipType IN ('REFUND', 'REVERSAL') THEN -1 ELSE 1 END AS sign
             FROM expenses WHERE dateMillis BETWEEN :startMillis AND :endMillis AND isPending = 0
-                AND (relationshipType IS NULL OR relationshipType != 'SELF_TRANSFER')
+                AND (relationshipType IS NULL OR relationshipType NOT IN ('SELF_TRANSFER', 'CARD_REPAYMENT'))
                 AND CASE WHEN type = 'Credit' AND relationshipType IN ('REFUND', 'REVERSAL')
                     THEN 'Debit' ELSE type END = :type
         )
@@ -199,9 +199,8 @@ interface ExpenseDao {
      *
      * Invariants:
      * - If [expenseId] does not exist, returns 0.
-     * - If the record has [relationshipType] == "SELF_TRANSFER" and a non-blank [relationshipId],
-     *   locates the paired counterpart with opposite direction and matching amount, and clears
-     *   its [relationshipType] and [relationshipId] so it is no longer excluded from spending totals.
+     * - Unlink the surviving leg. A confirmed card repayment remains a repayment even
+     *   without its counterpart. A bank transfer needs both legs to remain internal.
      * - If counterpart is missing, deletes the requested record safely.
      * - Preserves all other transaction fields on the surviving record.
      * - Executes inside a single Room database transaction; rolls back completely on any failure.
@@ -213,7 +212,7 @@ interface ExpenseDao {
         val relType = existing.relationshipType
         val relId = existing.relationshipId
 
-        if (relType == "SELF_TRANSFER" && !relId.isNullOrBlank()) {
+        if (TransactionRelationshipType.isInternal(relType) && !relId.isNullOrBlank()) {
             val candidateCounterparts = getExpensesByRelationshipId(relId).filter { it.id != expenseId }
             val targetCounterpart = if (candidateCounterparts.size <= 1) {
                 candidateCounterparts.firstOrNull()
@@ -224,9 +223,9 @@ interface ExpenseDao {
                 } ?: candidateCounterparts.firstOrNull()
             }
 
-            if (targetCounterpart != null && targetCounterpart.relationshipType == "SELF_TRANSFER") {
+            if (targetCounterpart != null && targetCounterpart.relationshipType == relType) {
                 val cleared = targetCounterpart.copy(
-                    relationshipType = null,
+                    relationshipType = relType.takeIf { it == TransactionRelationshipType.CARD_REPAYMENT },
                     relationshipId = null
                 )
                 val updated = update(cleared)

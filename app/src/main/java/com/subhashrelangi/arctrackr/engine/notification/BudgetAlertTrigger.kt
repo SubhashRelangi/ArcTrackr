@@ -91,7 +91,7 @@ object BudgetAlertTrigger {
     fun isEligibleForBudgetEvaluation(expense: Expense): Boolean {
         if (expense.isPending) return false
         if (!expense.type.equals("Debit", ignoreCase = true)) return false
-        if (expense.relationshipType == TransactionRelationshipType.SELF_TRANSFER) return false
+        if (TransactionRelationshipType.isInternal(expense.relationshipType)) return false
         return true
     }
 
@@ -112,7 +112,7 @@ object BudgetAlertTrigger {
             exp.dateMillis in startOfDay..endOfDay &&
                 exp.type.equals("Debit", ignoreCase = true) &&
                 !exp.isPending &&
-                exp.relationshipType != TransactionRelationshipType.SELF_TRANSFER
+                !TransactionRelationshipType.isInternal(exp.relationshipType)
         }
 
         val totalSpentNow = settledTodayDebits.totalAmount()

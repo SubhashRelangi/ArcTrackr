@@ -1,6 +1,7 @@
 package com.subhashrelangi.arctrackr.engine.notification
 
 import com.subhashrelangi.arctrackr.data.Expense
+import com.subhashrelangi.arctrackr.data.TransactionRelationshipType
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -30,6 +31,7 @@ object SmartPromptEvaluator {
      * Determines whether an expense represents an ATM cash withdrawal.
      */
     fun isAtmWithdrawal(expense: Expense): Boolean {
+        if (TransactionRelationshipType.isInternal(expense.relationshipType)) return false
         if (!expense.type.equals("Debit", ignoreCase = true)) return false
         val merchantMatches = ATM_REGEX.containsMatchIn(expense.merchant)
         val rawMatches = expense.rawText?.let { ATM_REGEX.containsMatchIn(it) } ?: false
@@ -65,6 +67,7 @@ object SmartPromptEvaluator {
     fun isHighValueSpend(expense: Expense, threshold: Double): Boolean {
         if (threshold <= 0.0) return false
         if (expense.isPending) return false
+        if (TransactionRelationshipType.isInternal(expense.relationshipType)) return false
         if (!expense.type.equals("Debit", ignoreCase = true)) return false
         return expense.amount >= threshold
     }

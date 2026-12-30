@@ -1,6 +1,6 @@
 package com.subhashrelangi.arctrackr.ui
 
-import com.subhashrelangi.arctrackr.data.forSpendingReport
+import com.subhashrelangi.arctrackr.data.externalActivity
 import com.subhashrelangi.arctrackr.data.totalAmount
 import com.subhashrelangi.arctrackr.ui.core.ArcFloatingAddExpenseButton
 
@@ -192,7 +192,7 @@ fun HomeScreenRedesign(
     val hasTransactions = expenses.isNotEmpty()
 
     // Calculate aggregated amounts across all accounts
-    val reporting = remember(expenses) { expenses.map { it.forSpendingReport() } }
+    val reporting = remember(expenses) { expenses.externalActivity() }
     val totalIncome = reporting.filter { it.type.equals("Credit", ignoreCase = true) && !it.isPending }.totalAmount()
     val totalSpent = reporting.filter { !it.type.equals("Credit", ignoreCase = true) && !it.isPending }.totalAmount()
 
@@ -277,7 +277,7 @@ fun HomeScreenRedesign(
                 .mapValues { it.value.single().id }
 
             knownAccounts.mapIndexed { index, acct ->
-                val acctExpenses = reporting.filter {
+                val acctExpenses = expenses.filter {
                     if (!it.accountId.isNullOrBlank()) {
                         it.accountId == acct.id
                     } else {
@@ -285,9 +285,12 @@ fun HomeScreenRedesign(
                         !suffix.isNullOrBlank() && uniqueSuffixAccountIds[suffix] == acct.id
                     }
                 }
-                val inc = acctExpenses.filter { it.type.equals("Credit", true) && !it.isPending }.totalAmount()
-                val exp = acctExpenses.filter { !it.type.equals("Credit", true) && !it.isPending }.totalAmount()
-                val net = inc - exp
+                val activity = acctExpenses.externalActivity()
+                val inc = activity.filter { it.type.equals("Credit", true) && !it.isPending }.totalAmount()
+                val exp = activity.filter { !it.type.equals("Credit", true) && !it.isPending }.totalAmount()
+                val settled = acctExpenses.filterNot { it.isPending }
+                val net = settled.filter { it.type.equals("Credit", true) }.totalAmount() -
+                    settled.filterNot { it.type.equals("Credit", true) }.totalAmount()
                 val bName = acct.institutionName ?: acct.institutionId?.uppercase() ?: "Account"
                 val label = when (acct.instrumentType) {
                     InstrumentType.CARD -> "CARD"
@@ -445,7 +448,7 @@ fun HomeScreenRedesign(
             list.map { exp ->
                 val isCred = exp.type.equals("Credit", ignoreCase = true)
                 val timeStr = formatTimestamp(exp.dateMillis)
-                val cat = exp.returnLabel ?: exp.category ?: if (isCred) "Income" else "General"
+                val cat = exp.movementLabel ?: exp.category ?: if (isCred) "Income" else "General"
                 val linkedAcct = exp.accountId?.let { accountsById[it] }
                 val acct = when {
                     linkedAcct != null && linkedAcct.accountSuffix.isNotBlank() ->

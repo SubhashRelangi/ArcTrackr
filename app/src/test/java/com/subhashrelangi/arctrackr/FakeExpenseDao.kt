@@ -242,7 +242,7 @@ open class FakeExpenseDao : ExpenseDao {
             it.dateMillis in startMillis..endMillis &&
                 it.type.equals(type, ignoreCase = true) &&
                 !it.isPending &&
-                (it.relationshipType == null || it.relationshipType != com.subhashrelangi.arctrackr.data.TransactionRelationshipType.SELF_TRANSFER)
+                !com.subhashrelangi.arctrackr.data.TransactionRelationshipType.isInternal(it.relationshipType)
         }.totalAmount()
     }
 

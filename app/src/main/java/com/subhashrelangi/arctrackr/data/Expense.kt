@@ -69,4 +69,7 @@ object TransactionRelationshipType {
 
     fun isReturn(type: String?) = type == REFUND || type == REVERSAL
     const val SELF_TRANSFER = "SELF_TRANSFER"
+    const val CARD_REPAYMENT = "CARD_REPAYMENT"
+
+    fun isInternal(type: String?) = type == SELF_TRANSFER || type == CARD_REPAYMENT
 }

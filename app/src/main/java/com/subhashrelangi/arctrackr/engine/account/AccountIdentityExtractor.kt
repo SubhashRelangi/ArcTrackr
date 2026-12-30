@@ -267,8 +267,12 @@ object AccountIdentityExtractor {
         var cardSuffix: String? = null
         var suffixSource = "NONE"
 
-        // Priority A: Candidate already captured a card suffix
-        if (!struct.cardSuffix.isNullOrBlank()) {
+        val funding = CardRepayment.fundingAccount(struct)
+        if (funding) {
+            instrumentType = InstrumentType.BANK_ACCOUNT
+            accountSuffix = struct.accountSuffix?.let { safeSuffix(it) }
+            suffixSource = "CARD_PAYMENT_FUNDING_ACCOUNT"
+        } else if (!struct.cardSuffix.isNullOrBlank()) {
             instrumentType = InstrumentType.CARD
             cardSuffix = safeSuffix(struct.cardSuffix)
             suffixSource = "CANDIDATE_CARD"
@@ -288,7 +292,7 @@ object AccountIdentityExtractor {
         }
 
         // If not a card, check for bank account
-        if (instrumentType != InstrumentType.CARD) {
+        if (instrumentType == InstrumentType.UNKNOWN) {
             // Priority C: Candidate already captured an account suffix
             if (!struct.accountSuffix.isNullOrBlank()) {
                 instrumentType = InstrumentType.BANK_ACCOUNT
@@ -325,9 +329,11 @@ object AccountIdentityExtractor {
         var institutionName: String? = null
         var bankSource = "NONE"
 
+        val institutionText = if (funding) CardRepayment.fundingText(struct.rawContent ?: rawBody) else rawBody
+
         // Priority 1: Explicit bank match in SMS body
         for (bank in BANK_DEFINITIONS) {
-            if (bank.bodyPatterns.any { it.containsMatchIn(rawBody) }) {
+            if (bank.bodyPatterns.any { it.containsMatchIn(institutionText) }) {
                 institutionId = bank.id
                 institutionName = bank.canonicalName
                 bankSource = "BODY_EXPLICIT"

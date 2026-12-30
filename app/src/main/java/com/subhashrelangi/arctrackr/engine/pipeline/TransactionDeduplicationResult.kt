@@ -2,6 +2,7 @@ package com.subhashrelangi.arctrackr.engine.pipeline
 
 import com.subhashrelangi.arctrackr.engine.account.AccountIdentityExtractor
 import com.subhashrelangi.arctrackr.data.TransactionEvidence
+import com.subhashrelangi.arctrackr.data.TransactionRelationshipType
 
 /**
  * Deduplication / correlation decision for a transaction candidate (Step 7).
@@ -91,7 +92,9 @@ data class TransactionRecord(
     val relationshipType: String? = null,
     val relationshipId: String? = null,
     val evidence: List<TransactionEvidence> = emptyList(),
-    val provider: String? = null
+    val provider: String? = null,
+    val accountId: String? = null,
+    val isPending: Boolean = false
 ) {
     companion object {
         fun fromValidated(
@@ -111,7 +114,9 @@ data class TransactionRecord(
                 counterparty = c.counterparty,
                 direction = c.direction,
                 status = c.status,
-                relationshipType = c.returnType,
+                relationshipType = c.returnType ?: if (CardRepayment.identifies(c)) TransactionRelationshipType.CARD_REPAYMENT else null,
+                accountId = c.accountEnrichment?.accountId,
+                isPending = validated.needsReview,
                 referenceId = c.referenceId,
                 utr = c.utr,
                 rrn = c.rrn,
@@ -189,6 +194,8 @@ data class TransactionRecord(
                 timestampSource = TimestampSource.entries.find { it.name == primary?.timestampSource }
                     ?: TimestampSource.NOTIFICATION_POST_TIME,
                 rawText = expense.rawText,
+                accountId = expense.accountId,
+                isPending = expense.isPending,
                 relationshipType = expense.relationshipType,
                 relationshipId = expense.relationshipId
             )

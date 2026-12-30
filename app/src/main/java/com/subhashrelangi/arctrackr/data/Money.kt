@@ -26,3 +26,9 @@ val Expense.isPaymentReturn: Boolean
 /** Reporting only. Keep the ledger credit positive and recognize the offset on its posting date. */
 fun Expense.forSpendingReport(): Expense =
     if (!isPending && isPaymentReturn) copy(type = "Debit", amount = -amount) else this
+
+val Expense.isInternalMovement: Boolean
+    get() = TransactionRelationshipType.isInternal(relationshipType)
+
+fun Iterable<Expense>.externalActivity(): List<Expense> =
+    filterNot { it.isInternalMovement }.map { it.forSpendingReport() }

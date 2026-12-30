@@ -182,7 +182,7 @@ class BudgetManager(
         val inPeriodExpenses = expenses.map { it.forSpendingReport() }.filter { exp ->
             exp.dateMillis in bounds.startMillis..bounds.endMillis &&
                 exp.type.equals("Debit", ignoreCase = true) &&
-                exp.relationshipType != TransactionRelationshipType.SELF_TRANSFER
+                !TransactionRelationshipType.isInternal(exp.relationshipType)
         }
 
         // Category matching:
@@ -305,7 +305,7 @@ class BudgetManager(
         val inPeriodExpenses = expenseDao.getExpensesBetween(bounds.startMillis, bounds.endMillis)
             .filter { exp ->
                 (exp.type.equals("Debit", ignoreCase = true) || exp.isPaymentReturn) &&
-                    exp.relationshipType != TransactionRelationshipType.SELF_TRANSFER &&
+                    !TransactionRelationshipType.isInternal(exp.relationshipType) &&
                     !exp.isPending
             }
 

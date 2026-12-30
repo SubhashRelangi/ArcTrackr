@@ -125,7 +125,7 @@ fun TransactionDetailDialog(
 
     // Direction & Financial Typography
     val isCredit = currentExpense.type.equals("Credit", ignoreCase = true)
-    val isTransfer = currentExpense.type.equals("Transfer", ignoreCase = true)
+    val isTransfer = currentExpense.isInternalMovement || currentExpense.type.equals("Transfer", ignoreCase = true)
     val sign = if (isCredit) "+" else "-"
 
     val dateMillis = if (currentExpense.dateMillis > 0) currentExpense.dateMillis else System.currentTimeMillis()
@@ -434,7 +434,7 @@ fun TransactionDetailDialog(
                             transactionTitle = transactionTitle,
                             secondaryDescription = secondaryDescription,
                             isCredit = isCredit,
-                            returnLabel = currentExpense.returnLabel,
+                            movementLabel = currentExpense.movementLabel,
                             isTransfer = isTransfer,
                             sign = sign,
                             amount = currentExpense.amount,
@@ -842,7 +842,7 @@ private fun TransactionHeroCard(
     transactionTitle: String,
     secondaryDescription: String?,
     isCredit: Boolean,
-    returnLabel: String?,
+    movementLabel: String?,
     isTransfer: Boolean,
     sign: String,
     amount: Double,
@@ -947,8 +947,8 @@ private fun TransactionHeroCard(
                 // Direction Badge
                 val isDark = ArcColors.isDark
                 val (badgeBg, badgeText, badgeLabel) = when {
-                    isTransfer -> Triple(if (isDark) Color(0xFF075985).copy(alpha = 0.4f) else Color(0xFFE0F2FE), Color(0xFF0284C7), "⇄ Transfer")
-                    isCredit -> Triple(if (isDark) Color(0xFF064E3B).copy(alpha = 0.5f) else Color(0xFFDCFCE7), ArcColors.Primary, returnLabel ?: "↑ Income")
+                    isTransfer -> Triple(if (isDark) Color(0xFF075985).copy(alpha = 0.4f) else Color(0xFFE0F2FE), Color(0xFF0284C7), "⇄ " + (movementLabel ?: "Transfer"))
+                    isCredit -> Triple(if (isDark) Color(0xFF064E3B).copy(alpha = 0.5f) else Color(0xFFDCFCE7), ArcColors.Primary, movementLabel ?: "↑ Income")
                     else -> Triple(if (isDark) Color(0xFF7F1D1D).copy(alpha = 0.5f) else Color(0xFFFEE2E2), if (isDark) Color(0xFFF87171) else Color(0xFFDC2626), "↓ Expense")
                 }
 

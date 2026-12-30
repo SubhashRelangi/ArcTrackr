@@ -10,6 +10,7 @@ import com.subhashrelangi.arctrackr.data.AppDatabase
 import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.data.ExpenseDao
 import com.subhashrelangi.arctrackr.data.TransactionEvidence
+import com.subhashrelangi.arctrackr.data.TransactionRelationshipType
 import com.subhashrelangi.arctrackr.data.isPaymentReturn
 import com.subhashrelangi.arctrackr.engine.account.*
 import com.subhashrelangi.arctrackr.engine.account.KnownFinancialAccountMatchResult
@@ -517,7 +518,7 @@ object TransactionPersistenceManager {
         } else key
         val candidateAccountId = candidate.accountEnrichment?.accountId
             ?: (candidate.accountMatchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.id
-        val rawSuffix = candidate.accountSuffix ?: candidate.cardSuffix
+        val rawSuffix = CardRepayment.ledgerSuffix(candidate)
         val candidateAccountSuffix = rawSuffix?.let { AccountIdentityExtractor.safeSuffix(it) }
             ?: (candidate.accountMatchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.accountSuffix
 
@@ -790,7 +791,7 @@ object TransactionPersistenceManager {
 
         val accountId = candidate.accountEnrichment?.accountId
             ?: (candidate.accountMatchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.id
-        val rawSuffix = candidate.accountSuffix ?: candidate.cardSuffix
+        val rawSuffix = CardRepayment.ledgerSuffix(candidate)
         val accountSuffix = rawSuffix?.let { AccountIdentityExtractor.safeSuffix(it) }
             ?: (candidate.accountMatchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.accountSuffix
 
@@ -806,7 +807,8 @@ object TransactionPersistenceManager {
             tag = tag,
             note = note,
             source = source,
-            relationshipType = candidate.returnType ?: relationshipType,
+            relationshipType = candidate.returnType ?: relationshipType ?: if (!isPending && CardRepayment.identifies(candidate))
+                TransactionRelationshipType.CARD_REPAYMENT else null,
             relationshipId = relationshipId,
             accountId = accountId,
             accountSuffix = accountSuffix,

@@ -3,7 +3,9 @@ import com.subhashrelangi.arctrackr.engine.persistence.*
 import com.subhashrelangi.arctrackr.engine.pipeline.*
 
 import java.math.BigDecimal
-import com.subhashrelangi.arctrackr.data.decimalAmount
+import com.subhashrelangi.arctrackr.data.Expense
+import com.subhashrelangi.arctrackr.data.isInternalMovement
+import com.subhashrelangi.arctrackr.data.totalAmount
 import com.subhashrelangi.arctrackr.data.isPaymentReturn
 import android.content.Context
 import com.subhashrelangi.arctrackr.data.AppDatabase
@@ -395,8 +397,7 @@ class HistoricalSmsImportManager(
         var reviewPendingCount = 0
         var rejectedCount = 0
         var errorCount = 0
-        var totalAmountImported = BigDecimal.ZERO
-        var totalIncomeImported = BigDecimal.ZERO
+        val imported = mutableMapOf<Int, Expense>()
 
         val persistenceResults = mutableListOf<ExpensePersistenceResult>()
         val claimedRecordIds = mutableSetOf<String>()
@@ -474,16 +475,24 @@ class HistoricalSmsImportManager(
                 claimedRecordIds = claimedRecordIds
             )
             persistenceResults.add(result)
+            val inserted = when (result) {
+                is ExpensePersistenceResult.Inserted -> result.expense
+                is ExpensePersistenceResult.ReviewPending -> result.expense
+                else -> null
+            }
+            if (inserted != null) {
+                val relationshipId = inserted.relationshipId
+                if (!inserted.isInternalMovement) {
+                    imported[inserted.id] = inserted
+                } else if (relationshipId != null && imported.isNotEmpty()) {
+                    // A later SMS can turn a previously counted row into the first leg of a transfer.
+                    dao.getExpensesByRelationshipId(relationshipId).forEach { imported.remove(it.id) }
+                }
+            }
 
             when (result) {
                 is ExpensePersistenceResult.Inserted -> {
                     insertedCount++
-                    val amt = result.expense.decimalAmount()
-                    if (result.expense.type.equals("Credit", ignoreCase = true)) {
-                        if (!result.expense.isPaymentReturn) totalIncomeImported += amt
-                    } else {
-                        totalAmountImported += amt
-                    }
 
                     // Preserve bank institution in Expense.note if not already present
                     val instName = item.accountIdentity.institutionName
@@ -512,12 +521,6 @@ class HistoricalSmsImportManager(
 
                 is ExpensePersistenceResult.ReviewPending -> {
                     reviewPendingCount++
-                    val amt = result.expense.decimalAmount()
-                    if (result.expense.type.equals("Credit", ignoreCase = true)) {
-                        if (!result.expense.isPaymentReturn) totalIncomeImported += amt
-                    } else {
-                        totalAmountImported += amt
-                    }
 
                     // Preserve bank institution in Expense.note if not already present
                     val instName = item.accountIdentity.institutionName
@@ -561,8 +564,8 @@ class HistoricalSmsImportManager(
             reviewPendingCount = reviewPendingCount,
             rejectedCount = rejectedCount,
             errorCount = errorCount,
-            totalAmountImported = totalAmountImported.toDouble(),
-            totalIncomeImported = totalIncomeImported.toDouble(),
+            totalAmountImported = imported.values.filterNot { it.type.equals("Credit", true) }.totalAmount(),
+            totalIncomeImported = imported.values.filter { it.type.equals("Credit", true) && !it.isPaymentReturn }.totalAmount(),
             persistenceResults = persistenceResults,
             selectedGroupIds = selectedGroupIds
         )

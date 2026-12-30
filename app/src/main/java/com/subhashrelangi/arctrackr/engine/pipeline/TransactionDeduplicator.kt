@@ -74,7 +74,7 @@ object TransactionDeduplicator {
             if ((incoming.returnType != null) != TransactionRelationshipType.isReturn(record.relationshipType)) {
                 if (incoming.direction != TransactionDirection.CREDIT || record.direction != TransactionDirection.CREDIT ||
                     shared == null || shared.length < 9 || shared.none(Char::isDigit) ||
-                    record.relationshipType == TransactionRelationshipType.SELF_TRANSFER ||
+                    TransactionRelationshipType.isInternal(record.relationshipType) ||
                     record.sourceType == TransactionSourceType.MANUAL) continue
             }
             val key = incoming.sourceNotificationKey
@@ -139,14 +139,22 @@ object TransactionDeduplicator {
             differs(incoming.upiTransactionId, record.upiTransactionId)
     }
 
+    private fun conflictingAccount(incoming: StructuredTransactionCandidate, record: TransactionRecord): Boolean {
+        val id = incoming.accountEnrichment?.accountId
+        if (id != null && record.accountId != null && id != record.accountId) return true
+        if (incoming.cardSuffix != null && record.cardSuffix != null && incoming.cardSuffix != record.cardSuffix) return true
+        val suffix = if (incoming.direction == TransactionDirection.CREDIT && CardRepayment.identifies(incoming))
+            incoming.cardSuffix else incoming.accountSuffix
+        return suffix != null && record.accountSuffix != null && suffix != record.accountSuffix
+    }
+
     private fun compatibleUpdate(
         incoming: StructuredTransactionCandidate, record: TransactionRecord, verifiedEvent: Boolean
     ): Boolean {
         if (incoming.amount != null && record.amount != null && incoming.amount != record.amount) return false
         if (incoming.direction != TransactionDirection.UNKNOWN && record.direction != TransactionDirection.UNKNOWN &&
             incoming.direction != record.direction) return false
-        if (incoming.accountSuffix != null && record.accountSuffix != null &&
-            incoming.accountSuffix != record.accountSuffix) return false
+        if (conflictingAccount(incoming, record)) return false
         if (verifiedEvent) return true
         val elapsed = abs(incoming.transactionTimestamp - record.transactionTimestamp)
         if (elapsed > NOTIFICATION_UPDATE_WINDOW_MS) return false
@@ -180,6 +188,32 @@ object TransactionDeduplicator {
         )
     }
 
+    private fun distinctAccounts(
+        incoming: StructuredTransactionCandidate, existing: TransactionRecord, repayment: Boolean
+    ): Boolean {
+        val accountId = incoming.accountEnrichment?.accountId
+        if (accountId != null && accountId == existing.accountId) return false
+        if (incoming.accountMatchResult?.isAmbiguous == true) return false
+        if (repayment) {
+            // A purchase made with a card is not a payment of that card's balance.
+            val debitAccount = if (incoming.direction == TransactionDirection.DEBIT)
+                incoming.accountSuffix else existing.accountSuffix
+            val targetCard = if (incoming.direction == TransactionDirection.DEBIT)
+                incoming.cardSuffix else existing.cardSuffix
+            val receivingCard = if (incoming.direction == TransactionDirection.CREDIT)
+                incoming.cardSuffix else existing.cardSuffix
+            return debitAccount != null && receivingCard != null &&
+                (targetCard == null || targetCard == receivingCard)
+        }
+        if (incoming.cardSuffix != null || existing.cardSuffix != null) return false
+        val from = incoming.accountSuffix ?: return false
+        val to = existing.accountSuffix ?: return false
+        if (from != to) return true
+        val first = AccountIdentityExtractor.extractBankFromText(incoming.bank ?: incoming.rawContent)
+        val second = AccountIdentityExtractor.extractBankFromText(existing.bank ?: existing.rawText)
+        return first != null && second != null && !first.equals(second, ignoreCase = true)
+    }
+
     private fun referenceMatch(
         candidate: ValidatedTransactionCandidate, existing: TransactionRecord, matchedRef: String
     ): TransactionDeduplicationResult {
@@ -209,17 +243,23 @@ object TransactionDeduplicator {
                 (candStruct.direction == TransactionDirection.CREDIT && existing.direction == TransactionDirection.DEBIT)
 
         if (isOppositeDirections) {
-            val candAccount = candStruct.accountSuffix
-            val candBank = candStruct.bank ?: AccountIdentityExtractor.extractBankFromText(candStruct.rawContent)
-            val existingAccount = existing.accountSuffix
-            val existingBank = existing.bank ?: AccountIdentityExtractor.extractBankFromText(existing.rawText)
+            val repayment = CardRepayment.identifies(candStruct) ||
+                existing.relationshipType == TransactionRelationshipType.CARD_REPAYMENT
+            val eligible = candidate.isAcceptable && !existing.isPending &&
+                existing.sourceType != TransactionSourceType.MANUAL &&
+                existing.relationshipId == null &&
+                (existing.relationshipType == null || existing.relationshipType == TransactionRelationshipType.NONE ||
+                    existing.relationshipType == TransactionRelationshipType.CARD_REPAYMENT) &&
+                (existing.status == null || existing.status == TransactionStatus.SUCCESS) &&
+                (candStruct.status == null || candStruct.status == TransactionStatus.SUCCESS) &&
+                matchedRef.length >= 9 && matchedRef.any(Char::isDigit) &&
+                candStruct.amount != null && existing.amount != null &&
+                effectiveTimeDiff <= REFERENCE_ID_CORRELATION_WINDOW_MS
 
-            val isDifferentAccount = (candAccount != null && existingAccount != null && candAccount != existingAccount) ||
-                    (candBank != null && existingBank != null && !candBank.equals(existingBank, ignoreCase = true))
-
-            if (isDifferentAccount && existing.relationshipType != TransactionRelationshipType.PURCHASE &&
-                effectiveTimeDiff <= REFERENCE_ID_CORRELATION_WINDOW_MS) {
-                val relId = "SELF_TRANSFER_$matchedRef"
+            if (eligible && distinctAccounts(candStruct, existing, repayment)) {
+                val type = if (repayment) TransactionRelationshipType.CARD_REPAYMENT
+                    else TransactionRelationshipType.SELF_TRANSFER
+                val relId = "${type}_$matchedRef"
                 return TransactionDeduplicationResult(
                     candidate = candidate,
                     decision = DedupDecision.NEW_TRANSACTION,
@@ -234,7 +274,7 @@ object TransactionDeduplicator {
                     conflictingSignals = emptyList(),
                     timeDifferenceMillis = effectiveTimeDiff,
                     reason = "Self-transfer identified across distinct accounts with reference match",
-                    relationshipType = "SELF_TRANSFER",
+                    relationshipType = type,
                     relationshipId = relId
                 )
             } else {
@@ -253,8 +293,7 @@ object TransactionDeduplicator {
             }
         }
 
-        if (candStruct.accountSuffix != null && existing.accountSuffix != null &&
-            candStruct.accountSuffix != existing.accountSuffix) {
+        if (conflictingAccount(candStruct, existing)) {
             return TransactionDeduplicationResult(
                 candidate, DedupDecision.NEEDS_REVIEW, MatchStrategy.IDENTITY_CONFLICT,
                 existing.id, existing, matchingSignals = listOf("REFERENCE_ID_MATCH"),

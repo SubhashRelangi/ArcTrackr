@@ -129,6 +129,11 @@ class KnownFinancialAccountMatcher(
             )
         }
 
+        if (CardRepayment.fundingAccount(candidate)) {
+            val funding = candidate.copy(rawContent = CardRepayment.fundingText(raw))
+            return match(candidate.accountSuffix, InstrumentType.BANK_ACCOUNT, extractExplicitInstitutionId(funding))
+        }
+
         // 1. Determine suffix and instrument type
         val (suffix, instrumentType) = when {
             !candidate.cardSuffix.isNullOrBlank() -> {
