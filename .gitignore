@@ -18,6 +18,6 @@ referenceImages/
 *.jks
 *.keystore
 keystore.properties
-AUDIT.md
 Docs/
+MDFiles/
 /data/
