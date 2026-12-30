@@ -85,10 +85,6 @@ object StructuredTransactionExtractor {
     )
 
     // Status patterns
-    private val STATUS_FAILED_PATTERN = Regex(
-        """(?i)\b(payment failed|transaction failed|failed|declined|unsuccessful)\b"""
-    )
-
     private val STATUS_PENDING_PATTERN = Regex(
         """(?i)\b(payment pending|transaction pending|pending|in progress|processing)\b"""
     )
@@ -840,7 +836,8 @@ object StructuredTransactionExtractor {
         evidenceMap: MutableMap<String, FieldEvidence>
     ): TransactionStatus? {
         val status = when {
-            STATUS_FAILED_PATTERN.containsMatchIn(text) -> TransactionStatus.FAILED
+            PaymentFailure.declined.containsMatchIn(text) -> TransactionStatus.DECLINED
+            PaymentFailure.failed.containsMatchIn(text) -> TransactionStatus.FAILED
             STATUS_PENDING_PATTERN.containsMatchIn(text) -> TransactionStatus.PENDING
             STATUS_REVERSED_PATTERN.containsMatchIn(text) -> TransactionStatus.REVERSED
             STATUS_REFUNDED_PATTERN.containsMatchIn(text) -> TransactionStatus.REFUNDED
@@ -850,12 +847,12 @@ object StructuredTransactionExtractor {
 
         if (status != null) {
             val snippet = when (status) {
-                TransactionStatus.FAILED -> STATUS_FAILED_PATTERN.find(text)?.value ?: ""
+                TransactionStatus.DECLINED -> PaymentFailure.declined.find(text)?.value ?: ""
+                TransactionStatus.FAILED -> PaymentFailure.failed.find(text)?.value ?: ""
                 TransactionStatus.PENDING -> STATUS_PENDING_PATTERN.find(text)?.value ?: ""
                 TransactionStatus.REVERSED -> STATUS_REVERSED_PATTERN.find(text)?.value ?: ""
                 TransactionStatus.REFUNDED -> STATUS_REFUNDED_PATTERN.find(text)?.value ?: ""
                 TransactionStatus.SUCCESS -> STATUS_SUCCESS_PATTERN.find(text)?.value ?: ""
-                else -> ""
             }
             evidenceMap["status"] = FieldEvidence(
                 fieldName = "status",

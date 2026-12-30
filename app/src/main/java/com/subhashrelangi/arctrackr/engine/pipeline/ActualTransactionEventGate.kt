@@ -50,12 +50,6 @@ object ActualTransactionEventGate {
         Regex("""\b(?:payment|transaction|transfer)\s+successful\s*[:\-]?\s*(?:rs\.?|inr|₹)?\s*[\d,]+""", RegexOption.IGNORE_CASE)
     )
 
-    private val STATUS_FAILED_PATTERNS = listOf(
-        Regex("""\b(?:payment|transaction|transfer)\s+(?:failed|declined|unsuccessful)\b""", RegexOption.IGNORE_CASE),
-        Regex("""\b(?:payment|transaction)\s+failed\s*[:\-]?\s*(?:rs\.?|inr|₹)?\s*[\d,]+""", RegexOption.IGNORE_CASE),
-        Regex("""\b(?:failed|declined|unsuccessful)\b""", RegexOption.IGNORE_CASE)
-    )
-
     private val STATUS_PENDING_PATTERNS = listOf(
         Regex("""\b(?:payment|transaction|transfer)\s+(?:pending|under process|in process|processing)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:payment|transaction)\s+pending\s*[:\-]?\s*(?:rs\.?|inr|₹)?\s*[\d,]+""", RegexOption.IGNORE_CASE),
@@ -185,7 +179,7 @@ object ActualTransactionEventGate {
         val hasCompletedDebit = COMPLETED_DEBIT_PATTERNS.any { it.containsMatchIn(text) }
         val hasCompletedCredit = COMPLETED_CREDIT_PATTERNS.any { it.containsMatchIn(text) }
         val isSuccess = STATUS_SUCCESS_PATTERNS.any { it.containsMatchIn(text) }
-        val isFailed = STATUS_FAILED_PATTERNS.any { it.containsMatchIn(text) }
+        val isFailed = PaymentFailure.declined.containsMatchIn(text) || PaymentFailure.failed.containsMatchIn(text)
         val isPending = STATUS_PENDING_PATTERNS.any { it.containsMatchIn(text) }
         val isReversed = STATUS_REVERSED_PATTERNS.any { it.containsMatchIn(text) }
         val hasStatus = isSuccess || isFailed || isPending || isReversed

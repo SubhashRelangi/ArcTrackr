@@ -14,7 +14,7 @@ enum class ValidationState {
 
     /**
      * Candidate contains some financial evidence but is partial, ambiguous,
-     * has conflicting direction, failed/pending status, or moderate/weak evidence.
+     * has conflicting direction, contradictory posting evidence, pending status, or moderate/weak evidence.
      * Requires user review or additional contextual resolution.
      */
     NEEDS_REVIEW,

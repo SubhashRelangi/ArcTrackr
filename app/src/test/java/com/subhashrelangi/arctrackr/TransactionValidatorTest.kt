@@ -238,12 +238,12 @@ class TransactionValidatorTest {
     // --- Status ---
 
     @Test
-    fun test20_statusFailedNeedsReview() {
+    fun test20_statusFailedWithoutPostingIsRejected() {
         val notif = createNotification("Payment of ₹500 failed")
         val result = TransactionValidator.validate(notif)
 
         assertEquals(TransactionStatus.FAILED, result.candidate.status)
-        assertEquals(ValidationState.NEEDS_REVIEW, result.validationState)
+        assertEquals(ValidationState.REJECTED, result.validationState)
         assertFalse(result.isAcceptable)
     }
 

@@ -327,9 +327,13 @@ object TransactionValidator {
                     supportingSignals.add("STATUS_REFUNDED")
                     validationReasons.add("Transaction status is REFUNDED")
                 }
-                TransactionStatus.FAILED -> {
-                    warnings.add("Transaction status is FAILED; not a completed transaction")
-                    contradictingSignals.add("STATUS_FAILED")
+                TransactionStatus.FAILED, TransactionStatus.DECLINED -> {
+                    contradictingSignals.add("STATUS_$status")
+                    if (PaymentFailure.hasConflictingPosting(candidate.rawContent.orEmpty())) {
+                        warnings.add("Payment outcome $status conflicts with a reported account movement")
+                    } else {
+                        rejectionReasons.add("Payment outcome $status without a reported account movement")
+                    }
                 }
                 TransactionStatus.PENDING -> {
                     warnings.add("Transaction status is PENDING; processing has not completed")
@@ -338,10 +342,6 @@ object TransactionValidator {
                 TransactionStatus.REVERSED -> {
                     warnings.add("Transaction status is REVERSED")
                     contradictingSignals.add("STATUS_REVERSED")
-                }
-                TransactionStatus.DECLINED -> {
-                    warnings.add("Transaction status is DECLINED")
-                    contradictingSignals.add("STATUS_DECLINED")
                 }
             }
         }
@@ -419,7 +419,7 @@ object TransactionValidator {
             if (isUncertain) score -= 30
             if (amount == null) score -= 25
             if (candidate.direction == TransactionDirection.UNKNOWN) score -= 15
-            if (status in listOf(TransactionStatus.FAILED, TransactionStatus.PENDING, TransactionStatus.REVERSED)) score -= 20
+            if (status in listOf(TransactionStatus.FAILED, TransactionStatus.DECLINED, TransactionStatus.PENDING, TransactionStatus.REVERSED)) score -= 20
         }
         val clampedScore = max(0, min(100, score))
 
