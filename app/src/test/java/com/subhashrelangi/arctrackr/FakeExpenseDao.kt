@@ -151,7 +151,9 @@ open class FakeExpenseDao : ExpenseDao {
         val targetIds = ids.toSet()
         for (i in 0 until expenses.size) {
             val item = expenses[i]
-            if (item.id in targetIds && item.isPending) {
+            if (item.id in targetIds && item.isPending &&
+                (item.type.equals("Debit", true) || item.type.equals("Credit", true))
+            ) {
                 expenses[i] = item.copy(isPending = false)
                 updatedCount++
             }

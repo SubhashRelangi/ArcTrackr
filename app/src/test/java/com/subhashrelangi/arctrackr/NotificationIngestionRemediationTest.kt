@@ -209,7 +209,10 @@ class NotificationIngestionRemediationTest {
             text = "Transaction alert: ₹1,000 was debited and credited in review"
         )
         val res = TransactionPersistenceManager.processCapturedNotification(raw, fakeDao)
-        assertTrue("Ambiguous direction must be rejected", res is ExpensePersistenceResult.Rejected || res is ExpensePersistenceResult.IgnoredNonFinancial)
+        assertTrue(
+            "Ambiguous direction must route to recoverable pending Unknown Review (never auto-confirmed Debit/Credit), got $res",
+            res is ExpensePersistenceResult.ReviewPending && res.expense.isPending && res.expense.type == "Unknown"
+        )
         val ambiguousEvents = DiagnosticEventManager.getEventsForCategory(DiagnosticCategory.DIRECTION_AMBIGUOUS)
         assertTrue("DIRECTION_AMBIGUOUS diagnostic must be emitted", ambiguousEvents.isNotEmpty())
     }

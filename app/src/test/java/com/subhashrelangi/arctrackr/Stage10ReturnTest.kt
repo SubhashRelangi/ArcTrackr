@@ -140,7 +140,11 @@ class Stage10ReturnTest {
         val importer = HistoricalSmsImportManager(inbox, dao, manager)
         val preview = importer.scan(0, Long.MAX_VALUE) as SmsScanResult.Success
         importer.importTransactions(preview)
-        assertEquals(0, dao.getCount())
+        // Phase 1.8.7: Never becomes a confirmed Debit; recoverable pending Review item with type='Unknown' is safe.
+        val rows = dao.getAllExpensesList()
+        assertTrue("Ambiguous reversal must never become Debit or confirmed entry: $rows", rows.all { it.isPending && it.type == "Unknown" })
+        assertEquals(0.0, dao.getTotalAmountBetween(0, Long.MAX_VALUE, "Debit"), 0.0)
+        assertEquals(0.0, dao.getTotalAmountBetween(0, Long.MAX_VALUE, "Credit"), 0.0)
     }
 
     @Test fun refundWithoutAPurchaseReferenceCannotMatchByAmountAlone() = runBlocking {

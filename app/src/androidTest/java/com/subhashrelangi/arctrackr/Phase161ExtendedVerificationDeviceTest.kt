@@ -201,6 +201,9 @@ class Phase161ExtendedVerificationDeviceTest {
         assertTrue(snap.isReconciled)
         assertEquals(HistoricalImportState.COMPLETED, snap.state)
         assertEquals(1, scan.noiseMessages) // OTP filtered
+        assertTrue("Expected SMS #3 (IPBMSG) to be recovered", expenses.any { it.notificationKey == "sms_3" })
+        assertTrue("Expected SMS #4 (FND-006 bare Avl Bal) to be recovered", expenses.any { it.notificationKey == "sms_4" })
+        assertEquals("Expected both APSRTC date-only purchases preserved", 2, expenses.count { it.merchant.contains("APSRTC", true) })
     }
 
     // =========================================================================

@@ -83,14 +83,14 @@ class HistoricalSmsImportUiAndOnboardingTest {
             timeInMillis = threeMonthsAgo
         }
 
-        // Expected: 2026-06-27 00:00:00.000
+        // Expected: exact rolling 3 calendar months preserving local time -> 2026-06-27 15:30:45.123
         assertEquals(2026, resultCalendar.get(Calendar.YEAR))
         assertEquals(Calendar.JUNE, resultCalendar.get(Calendar.MONTH))
         assertEquals(27, resultCalendar.get(Calendar.DAY_OF_MONTH))
-        assertEquals(0, resultCalendar.get(Calendar.HOUR_OF_DAY))
-        assertEquals(0, resultCalendar.get(Calendar.MINUTE))
-        assertEquals(0, resultCalendar.get(Calendar.SECOND))
-        assertEquals(0, resultCalendar.get(Calendar.MILLISECOND))
+        assertEquals(15, resultCalendar.get(Calendar.HOUR_OF_DAY))
+        assertEquals(30, resultCalendar.get(Calendar.MINUTE))
+        assertEquals(45, resultCalendar.get(Calendar.SECOND))
+        assertEquals(123, resultCalendar.get(Calendar.MILLISECOND))
     }
 
     @Test
@@ -113,11 +113,11 @@ class HistoricalSmsImportUiAndOnboardingTest {
             timeInMillis = threeMonthsAgo
         }
 
-        // Expected: 2025-10-15 00:00:00
+        // Expected: exact rolling 3 calendar months preserving local time -> 2025-10-15 10:00:00
         assertEquals(2025, resultCalendar.get(Calendar.YEAR))
         assertEquals(Calendar.OCTOBER, resultCalendar.get(Calendar.MONTH))
         assertEquals(15, resultCalendar.get(Calendar.DAY_OF_MONTH))
-        assertEquals(0, resultCalendar.get(Calendar.HOUR_OF_DAY))
+        assertEquals(10, resultCalendar.get(Calendar.HOUR_OF_DAY))
     }
 
     @Test

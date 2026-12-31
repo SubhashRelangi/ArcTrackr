@@ -163,12 +163,13 @@ class Phase17Batch2VerificationTest {
     @Test
     fun threeMonthRollingRegression_57And250Candidates_boundaryAndMonthlyCoverage() = runBlocking {
         val anchor = istMillis(2026, Calendar.DECEMBER, 30, 22, 4)
-        val start = SmsPermissionHelper.calculateThreeMonthsAgoTimestamp(anchor)
+        val start = SmsPermissionHelper.calculateThreeMonthsAgoTimestamp(anchor, ist)
         val startCal = Calendar.getInstance(ist).apply { timeInMillis = start }
         assertEquals(2026, startCal.get(Calendar.YEAR))
         assertEquals(Calendar.SEPTEMBER, startCal.get(Calendar.MONTH))
         assertEquals(30, startCal.get(Calendar.DAY_OF_MONTH))
-        assertEquals(0, startCal.get(Calendar.HOUR_OF_DAY))
+        assertEquals(22, startCal.get(Calendar.HOUR_OF_DAY))
+        assertEquals(4, startCal.get(Calendar.MINUTE))
 
         // Build multi-bank synthetic inbox with exact boundary messages
         val records = mutableListOf<SmsRecord>()
@@ -213,11 +214,15 @@ class Phase17Batch2VerificationTest {
     }
 
     @Test
-    fun characterization_fnd006_inlineBalanceWithoutCurrencyPrefix_deferredToPhase18() {
-        // Out of scope for Phase 1.7: documents current behavior for Phase 1.8 parser phase.
+    fun fnd006_inlineBalanceWithoutCurrencyPrefix_extractsPrimaryAndSecondary() {
+        // Phase 1.8.2 (EXT-001 / FND-006): Primary transaction amount and bare inline Avl Bal both extract cleanly.
         val body = "A/C X2959 Debit Rs.300.00 for UPI to Grocery on 20-11-26 Ref 624571790004 Avl Bal 241.62 -IPPB"
         val norm = NotificationNormalizer.normalize(CapturedNotificationInfo("AD-IPPB", "sms_fnd006", istMillis(2026, Calendar.NOVEMBER, 20, 12, 30), "AD-IPPB", body, category = "sms"))!!
         val extracted = StructuredTransactionExtractor.extractDirect(norm, FinancialClassifier.classify(norm))
-        assertNull("FND-006 currently drops amount when inline 'Avl Bal' omits currency prefix", extracted.amount)
+        assertEquals(300.0, extracted.amount!!, 0.001)
+        assertEquals(30000L, extracted.amount!!.toPaiseOrNull())
+        assertEquals("Grocery", extracted.merchant)
+        val bal = extracted.secondaryAmounts.firstOrNull { it.type == com.subhashrelangi.arctrackr.engine.pipeline.SecondaryAmountType.BALANCE }
+        assertTrue("Expected secondary BALANCE 241.62, got ${extracted.secondaryAmounts}", bal != null && bal.amount.toPaiseOrNull() == 24162L)
     }
 }

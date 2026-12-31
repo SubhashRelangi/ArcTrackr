@@ -158,7 +158,9 @@ class IncrementalSmsSyncTest {
             ).none { it is ExpensePersistenceResult.Error }
         }
         assertEquals(SyncOutcome.COMPLETE, filtered.run(time))
-        assertEquals(listOf(17L), seen)
+        // EXT-004: numeric/mobile sender (id=18) is no longer silently dropped pre-pipeline;
+        // it reaches process() where IgnoreRule blocks it. Only confirmed -P promo (id=19) is skipped.
+        assertEquals(listOf(17L, 18L), seen)
         assertEquals(0, dao.getCount())
     }
 

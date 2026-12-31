@@ -636,13 +636,13 @@ class ExpenseAccountPersistenceAndReconciliationTest {
         val groupIdHdfc = AccountIdentityExtractor.generateGroupId(identityHdfc)
 
         val c1 = ValidatedTransactionCandidate(
-            candidate = StructuredTransactionCandidate("sms_1", "pkg", 1000L, amount = 200.0, merchant = "M1"),
+            candidate = StructuredTransactionCandidate("sms_1", "pkg", 1000L, amount = 200.0, merchant = "M1", direction = TransactionDirection.DEBIT),
             validationState = ValidationState.ACCEPTABLE,
             evidenceLevel = EvidenceLevel.STRONG,
             isStructurallyValid = true
         )
         val c2 = ValidatedTransactionCandidate(
-            candidate = StructuredTransactionCandidate("sms_2", "pkg", 1000L, amount = 300.0, merchant = "M2"),
+            candidate = StructuredTransactionCandidate("sms_2", "pkg", 1000L, amount = 300.0, merchant = "M2", direction = TransactionDirection.DEBIT),
             validationState = ValidationState.ACCEPTABLE,
             evidenceLevel = EvidenceLevel.STRONG,
             isStructurallyValid = true
@@ -728,7 +728,8 @@ class ExpenseAccountPersistenceAndReconciliationTest {
             amount = 100.0,
             merchant = "Shop",
             referenceId = "REF9999",
-            accountSuffix = "9020"
+            accountSuffix = "9020",
+            direction = TransactionDirection.DEBIT
         )
         val v1 = ValidatedTransactionCandidate(
             candidate = c1,
@@ -748,7 +749,8 @@ class ExpenseAccountPersistenceAndReconciliationTest {
             amount = 100.0,
             merchant = "Shop",
             referenceId = "REF9999",
-            accountSuffix = "9020"
+            accountSuffix = "9020",
+            direction = TransactionDirection.DEBIT
         )
         val v2 = ValidatedTransactionCandidate(
             candidate = c2,
