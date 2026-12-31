@@ -35,7 +35,8 @@ internal class NotificationInbox(
             return analysis is TransactionAnalysis.Candidates && analysis.items.any {
                 val amount = it.candidate.amount
                 !it.isRejected && amount != null && amount.isFinite() && amount > 0 &&
-                    it.candidate.direction != TransactionDirection.UNKNOWN
+                    it.candidate.status != com.subhashrelangi.arctrackr.engine.pipeline.TransactionStatus.FAILED &&
+                    it.candidate.status != com.subhashrelangi.arctrackr.engine.pipeline.TransactionStatus.DECLINED
             }
         }
     }
@@ -91,18 +92,35 @@ internal class NotificationInbox(
             val created = fields.getOrNull(0)?.toLongOrNull()
             val attempt = fields.getOrNull(1)?.toIntOrNull()
             val due = fields.getOrNull(2)?.toLongOrNull()
-            if (fields.size != 4 || created == null || now() - created !in 0 until TTL ||
-                attempt == null || attempt !in 0 until MAX_ATTEMPTS || due == null) {
+            val currentNow = now()
+            // EXT-006: Tolerate minor backward clock skew without silently destroying queued events;
+            // log privacy-safe reason codes for every unrecoverable deletion.
+            if (fields.size != 4 || created == null || attempt == null || attempt !in 0 until MAX_ATTEMPTS || due == null) {
+                DiagnosticEventManager.logReasonCode(DiagnosticCategory.PERSISTENCE_FAILED, DiagnosticReasonCode.EXTRACTION_FAILED)
+                file.delete()
+                continue
+            }
+            val age = currentNow - created
+            if (age < 0L) {
+                if (-age > TTL) {
+                    DiagnosticEventManager.logReasonCode(DiagnosticCategory.NOTIFICATION_IGNORED, DiagnosticReasonCode.INSUFFICIENT_EVIDENCE)
+                    file.delete()
+                }
+                continue
+            }
+            if (age >= TTL) {
+                DiagnosticEventManager.logReasonCode(DiagnosticCategory.NOTIFICATION_IGNORED, DiagnosticReasonCode.INSUFFICIENT_EVIDENCE)
                 file.delete()
                 continue
             }
             try {
                 val event = read(file)
                 if (!allowed(event.packageName)) {
+                    DiagnosticEventManager.logReasonCode(DiagnosticCategory.NOTIFICATION_IGNORED, DiagnosticReasonCode.ACCOUNT_EXCLUDED, event.packageName)
                     file.delete()
                     continue
                 }
-                if (now() < due) continue
+                if (currentNow < due) continue
                 val results = persist(event)
                 currentCoroutineContext().ensureActive()
                 if (results.none { it is ExpensePersistenceResult.Error }) {
@@ -112,15 +130,17 @@ internal class NotificationInbox(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: javax.crypto.AEADBadTagException) {
+                DiagnosticEventManager.logReasonCode(DiagnosticCategory.PERSISTENCE_FAILED, DiagnosticReasonCode.EXTRACTION_FAILED)
                 file.delete()
                 continue
             } catch (_: Exception) {
                 // Storage or Keystore may be temporarily unavailable.
             }
             if (attempt + 1 >= MAX_ATTEMPTS) {
+                DiagnosticEventManager.logReasonCode(DiagnosticCategory.PERSISTENCE_FAILED, DiagnosticReasonCode.EXTRACTION_FAILED)
                 file.delete()
             } else {
-                val retryAt = now() + (60_000L shl attempt)
+                val retryAt = currentNow + (60_000L shl attempt)
                 file.renameTo(File(directory, "${created}_${attempt + 1}_${retryAt}_${fields.last()}.enc"))
             }
         }

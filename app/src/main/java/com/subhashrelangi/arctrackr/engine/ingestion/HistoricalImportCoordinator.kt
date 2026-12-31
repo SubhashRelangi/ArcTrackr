@@ -786,6 +786,30 @@ class HistoricalImportEngine(
         return finalized?.let {
             logState(it, reason = errorCategory, durationMs = clock() - startedAt)
             val snap = HistoricalImportSnapshot(it)
+            val prev = ScanSummaryStore.getCached()
+            ScanSummaryStore.save(
+                context = null,
+                summary = ScanTransparencySummary(
+                    recordedAtMillis = clock(),
+                    startTimeMillis = it.startTimeMillis,
+                    endTimeMillis = it.endTimeMillis,
+                    messagesScanned = prev?.messagesScanned?.takeIf { c -> c > 0 } ?: it.discoveryMessagesScanned,
+                    financialMessages = prev?.financialMessages?.takeIf { c -> c > 0 } ?: it.discoveryFinancialMessages,
+                    nonFinancialMessages = prev?.nonFinancialMessages ?: 0,
+                    noiseMessages = prev?.noiseMessages ?: 0,
+                    candidatesExtracted = prev?.candidatesExtracted?.takeIf { c -> c > 0 } ?: it.totalSelected,
+                    candidatesSelected = it.totalSelected,
+                    insertedCount = it.insertedCount,
+                    updatedCount = it.updatedCount,
+                    enrichedCount = it.enrichedCount,
+                    duplicateCount = it.duplicateCount,
+                    pendingReviewCount = it.pendingReviewCount,
+                    rejectedCount = it.rejectedCount,
+                    failedCount = it.failedCount,
+                    unprocessedCount = it.unprocessedCount,
+                    exclusionReasonCounts = prev?.exclusionReasonCounts.orEmpty()
+                )
+            )
             _state.value = snap
             snap
         }
@@ -807,6 +831,30 @@ class HistoricalImportEngine(
         return finalized?.let {
             logState(it, reason = "RECONCILED_${it.isReconciled()}", durationMs = clock() - startedAt)
             val snap = HistoricalImportSnapshot(it)
+            val prev = ScanSummaryStore.getCached()
+            ScanSummaryStore.save(
+                context = null,
+                summary = ScanTransparencySummary(
+                    recordedAtMillis = clock(),
+                    startTimeMillis = it.startTimeMillis,
+                    endTimeMillis = it.endTimeMillis,
+                    messagesScanned = prev?.messagesScanned?.takeIf { c -> c > 0 } ?: it.discoveryMessagesScanned,
+                    financialMessages = prev?.financialMessages?.takeIf { c -> c > 0 } ?: it.discoveryFinancialMessages,
+                    nonFinancialMessages = prev?.nonFinancialMessages ?: 0,
+                    noiseMessages = prev?.noiseMessages ?: 0,
+                    candidatesExtracted = prev?.candidatesExtracted?.takeIf { c -> c > 0 } ?: it.totalSelected,
+                    candidatesSelected = it.totalSelected,
+                    insertedCount = it.insertedCount,
+                    updatedCount = it.updatedCount,
+                    enrichedCount = it.enrichedCount,
+                    duplicateCount = it.duplicateCount,
+                    pendingReviewCount = it.pendingReviewCount,
+                    rejectedCount = it.rejectedCount,
+                    failedCount = it.failedCount,
+                    unprocessedCount = it.unprocessedCount,
+                    exclusionReasonCounts = prev?.exclusionReasonCounts.orEmpty()
+                )
+            )
             _state.value = snap
             snap
         }
@@ -851,7 +899,7 @@ class HistoricalImportEngine(
             else -> InstrumentType.BANK_ACCOUNT
         }
         val accountId = when (instrumentType) {
-            InstrumentType.WALLET -> item.accountIdentity.institutionId?.let { "${it}_wallet" } ?: "wallet_unknown"
+            InstrumentType.WALLET -> item.accountIdentity.institutionId?.let { "${it}_wallet" } ?: "unknown_wallet"
             InstrumentType.CASH -> "cash_liquid"
             else -> if (safeSuffix != null) {
                 KnownFinancialAccount.generateId(

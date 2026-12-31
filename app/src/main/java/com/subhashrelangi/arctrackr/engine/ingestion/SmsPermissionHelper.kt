@@ -57,16 +57,16 @@ object SmsPermissionHelper {
     }
 
     /**
-     * Calculates the exact start boundary timestamp for 3 calendar months ago relative to current date/time.
+     * Calculates the exact rolling start boundary timestamp for 3 calendar months ago
+     * relative to [anchorMillis], preserving local hour/minute/second/millisecond.
      */
-    fun calculateThreeMonthsAgoTimestamp(anchorMillis: Long = System.currentTimeMillis()): Long {
-        val cal = Calendar.getInstance().apply {
+    fun calculateThreeMonthsAgoTimestamp(
+        anchorMillis: Long = System.currentTimeMillis(),
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): Long {
+        val cal = Calendar.getInstance(timeZone).apply {
             timeInMillis = anchorMillis
             add(Calendar.MONTH, -3)
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
         }
         return cal.timeInMillis
     }

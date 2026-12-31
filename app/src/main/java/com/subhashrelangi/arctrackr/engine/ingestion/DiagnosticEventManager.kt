@@ -28,13 +28,41 @@ enum class DiagnosticCategory {
 }
 
 /**
+ * Privacy-safe structured rejection and review reason codes (Phase 1.8.1 / EXT-029, EXT-030).
+ *
+ * Codes are strictly categorical and never embed raw SMS text, notification content,
+ * OTPs, account numbers, merchant names, amounts, references, or UPI IDs.
+ */
+enum class DiagnosticReasonCode {
+    NON_FINANCIAL,
+    INFORMATIONAL,
+    OTP_ONLY,
+    PROMOTIONAL,
+    FUTURE_TRANSACTION,
+    PAYMENT_REQUEST,
+    FAILED_TRANSACTION,
+    AMOUNT_MISSING,
+    AMOUNT_AMBIGUOUS,
+    INVALID_AMOUNT,
+    DIRECTION_UNKNOWN,
+    CONFLICTING_DIRECTION,
+    ACCOUNT_UNKNOWN,
+    ACCOUNT_EXCLUDED,
+    INSUFFICIENT_EVIDENCE,
+    EXTRACTION_FAILED,
+    VALIDATION_FAILED,
+    NEEDS_REVIEW
+}
+
+/**
  * Privacy-safe diagnostic event record.
  */
 data class DiagnosticEvent(
     val category: DiagnosticCategory,
     val packageName: String? = null,
     val reason: String? = null,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val reasonCode: DiagnosticReasonCode? = null
 )
 
 /**
@@ -52,22 +80,48 @@ object DiagnosticEventManager {
     private val listeners: MutableList<(DiagnosticEvent) -> Unit> =
         Collections.synchronizedList(mutableListOf())
 
+    private val APP_PACKAGE_REGEX = Regex("""^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$""")
+    private val TRAI_HEADER_REGEX = Regex("""^[A-Za-z]{2}-[A-Za-z0-9]{3,12}(?:-[A-Za-z])?$""")
+
+    /**
+     * Strictly sanitizes event source identifiers so phone numbers, raw SMS headers,
+     * OTPs, account suffixes, amounts, or text snippets can NEVER enter diagnostic storage.
+     */
+    fun sanitizeSource(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val trimmed = raw.trim()
+        val digitCount = trimmed.count { it.isDigit() }
+        return when {
+            trimmed.startsWith("+") || (digitCount >= 6 && trimmed.all { it.isDigit() || it == '-' || it == ' ' || it == '(' || it == ')' }) -> "numeric_sender"
+            APP_PACKAGE_REGEX.matches(trimmed) && digitCount < 6 -> trimmed.take(100)
+            TRAI_HEADER_REGEX.matches(trimmed) -> "sms_header"
+            else -> "unknown"
+        }
+    }
+
     /**
      * Records a privacy-safe diagnostic event.
-     * Sanitizes reason and packageName to guarantee no PII/amounts are recorded.
+     * Sanitizes reason and packageName to guarantee no PII/phone numbers/amounts are recorded.
      */
     fun logEvent(
         category: DiagnosticCategory,
         packageName: String? = null,
-        reason: String? = null
+        reason: String? = null,
+        reasonCode: DiagnosticReasonCode? = null
     ): DiagnosticEvent {
-        val safePkg = packageName?.take(100)
-        val safeReason = reason?.let { SensitiveDataSanitizer.sanitize(it).take(200) }
+        val safePkg = sanitizeSource(packageName)
+        // When a categorical reasonCode is provided, strictly store only the code name (zero free text).
+        val safeReason = if (reasonCode != null) {
+            reasonCode.name
+        } else {
+            reason?.let { SensitiveDataSanitizer.sanitize(it).take(200) }
+        }
         val event = DiagnosticEvent(
             category = category,
             packageName = safePkg,
             reason = safeReason,
-            timestamp = System.currentTimeMillis()
+            timestamp = System.currentTimeMillis(),
+            reasonCode = reasonCode
         )
 
         synchronized(eventList) {
@@ -77,7 +131,10 @@ object DiagnosticEventManager {
             eventList.add(event)
         }
 
-        SecureLogger.d(TAG, "Diagnostic: category=${event.category}, pkg=${event.packageName}, reason=${event.reason}")
+        SecureLogger.d(
+            TAG,
+            "Diagnostic: category=${event.category}, code=${event.reasonCode}, pkg=${event.packageName}, reason=${event.reason}"
+        )
 
         synchronized(listeners) {
             for (listener in listeners) {
@@ -90,6 +147,27 @@ object DiagnosticEventManager {
         }
 
         return event
+    }
+
+    /**
+     * Records a strictly code-only privacy-safe rejection/review event (zero raw text).
+     */
+    fun logReasonCode(
+        category: DiagnosticCategory,
+        reasonCode: DiagnosticReasonCode,
+        packageName: String? = null
+    ): DiagnosticEvent = logEvent(
+        category = category,
+        packageName = packageName,
+        reason = reasonCode.name,
+        reasonCode = reasonCode
+    )
+
+    /**
+     * Aggregate counts by [DiagnosticReasonCode] for privacy-safe observability.
+     */
+    fun getReasonCodeCounts(): Map<DiagnosticReasonCode, Int> = synchronized(eventList) {
+        eventList.mapNotNull { it.reasonCode }.groupingBy { it }.eachCount()
     }
 
     /**

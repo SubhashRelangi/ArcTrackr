@@ -62,7 +62,18 @@ internal class IncrementalSmsSync(
                 context.ensureActive()
                 if (activeSince() != since) return SyncOutcome.STOPPED
                 val sender = TraiSenderRegistry.classify(row.address)
-                if (!sender.isHardDrop && !row.toSourceEvent().isMobileSender && !process(row)) return SyncOutcome.RETRY
+                // EXT-004: Only skip confirmed TRAI promotional (-P) headers with a privacy-safe diagnostic code.
+                // Numeric/mobile senders are NEVER silently dropped without evaluating financial evidence
+                // (honoring TransactionSourceEvent.kt contract).
+                if (sender.isPromotional) {
+                    DiagnosticEventManager.logReasonCode(
+                        DiagnosticCategory.NOTIFICATION_IGNORED,
+                        DiagnosticReasonCode.PROMOTIONAL,
+                        row.address
+                    )
+                } else if (!process(row)) {
+                    return SyncOutcome.RETRY
+                }
                 recent[row.id] = row.dateMillis
                 if (row.dateMillis > lastDate || (row.dateMillis == lastDate && row.id > lastId)) {
                     lastDate = row.dateMillis

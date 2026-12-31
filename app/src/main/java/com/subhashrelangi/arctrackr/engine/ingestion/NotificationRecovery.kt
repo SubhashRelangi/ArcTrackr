@@ -5,6 +5,7 @@ import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
+import androidx.core.content.edit
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -24,9 +25,30 @@ import javax.crypto.SecretKey
 internal object NotificationRecovery {
     private const val JOB = 5104
     private const val ALIAS = "ArcTrackr.notification.inbox.v1"
+    private const val PREFS_NAME = "arctrackr_notification_recovery"
+    private const val KEY_DISCONNECTED_AT = "disconnected_at"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val lock = Mutex()
     @Volatile private var disconnectedAt: Long? = null
+
+    private fun saveDisconnectedAt(context: Context, value: Long?) {
+        disconnectedAt = value
+        runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit {
+                if (value == null) remove(KEY_DISCONNECTED_AT)
+                else putLong(KEY_DISCONNECTED_AT, value)
+            }
+        }
+    }
+
+    private fun loadDisconnectedAt(context: Context): Long? {
+        disconnectedAt?.let { return it }
+        return runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (prefs.contains(KEY_DISCONNECTED_AT)) prefs.getLong(KEY_DISCONNECTED_AT, 0L).takeIf { it > 0L } else null
+        }.getOrNull()
+    }
 
     private fun secret(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -43,19 +65,20 @@ internal object NotificationRecovery {
     }
 
     fun disconnected(context: Context) {
-        disconnectedAt = if (NotificationPermissionHelper.isNotificationAccessGranted(context))
+        val value = if (NotificationPermissionHelper.isNotificationAccessGranted(context))
             System.currentTimeMillis() else null
+        saveDisconnectedAt(context, value)
         refresh(context)
     }
 
     fun settingsChanged(context: Context) {
-        disconnectedAt = null
+        saveDisconnectedAt(context, null)
         refresh(context)
     }
 
     fun reconnect(context: Context): Long? {
-        val start = disconnectedAt
-        disconnectedAt = null
+        val start = loadDisconnectedAt(context)
+        saveDisconnectedAt(context, null)
         refresh(context)
         return start?.takeIf { System.currentTimeMillis() - it in 0 until NotificationInbox.TTL &&
             NotificationPermissionHelper.isNotificationAccessGranted(context) }
@@ -109,7 +132,7 @@ internal object NotificationRecovery {
         if (!settings.globalEnabled || !settings.isNotificationTrackingEnabled ||
             settings.enabledPackages.isEmpty() || !NotificationPermissionHelper.isNotificationAccessGranted(app)
         ) {
-            disconnectedAt = null
+            saveDisconnectedAt(app, null)
             return inbox.discardAll()
         }
 

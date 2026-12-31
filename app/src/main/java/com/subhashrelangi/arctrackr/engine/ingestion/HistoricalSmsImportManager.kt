@@ -63,7 +63,8 @@ sealed class SmsScanResult {
         val totalDebitAmount: Double,
         val totalCreditAmount: Double,
         val scannedItems: List<ScannedTransactionItem>,
-        val accountGroups: List<FinancialAccountGroup> = emptyList()
+        val accountGroups: List<FinancialAccountGroup> = emptyList(),
+        val exclusionReasonCounts: Map<DiagnosticReasonCode, Int> = emptyMap()
     ) : SmsScanResult()
 
     data object Cancelled : SmsScanResult()
@@ -188,6 +189,10 @@ class HistoricalSmsImportManager(
         val scannedItems = mutableListOf<ScannedTransactionItem>()
         val claimedRecordIds = mutableSetOf<String>()
         val inScanSeenRecords = SmsPreviewIndex()
+        val exclusionReasonCounts = mutableMapOf<DiagnosticReasonCode, Int>()
+        fun recordReason(code: DiagnosticReasonCode) {
+            exclusionReasonCounts[code] = (exclusionReasonCounts[code] ?: 0) + 1
+        }
         val tombstonedKeys = dao.getAllTombstonedSmsSourceKeys().toSet()
         val totalEstimatedMessages = smsReader.getMessageCount(startTimeMillis, endTimeMillis)
         dispatchScanProgress(0, totalEstimatedMessages, 0, 0, 0, progressCallback)
@@ -203,6 +208,7 @@ class HistoricalSmsImportManager(
                 is TransactionAnalysis.Candidates -> analysis.items
                 is TransactionAnalysis.Ignored -> {
                     if (analysis.isNoise) noiseMessages++ else nonFinancialMessages++
+                    recordReason(classifyDiagnosticReason(analysis.reason, analysis.isNoise))
                     val cont = dispatchScanProgress(messagesScanned, totalEstimatedMessages, financialMessages, noiseMessages, duplicatesCount, progressCallback)
                     if (!cont) isCancelled = true
                     return@readSms cont
@@ -216,17 +222,18 @@ class HistoricalSmsImportManager(
 
                 if (validated.isRejected || amount == null || amount <= 0.0 || amount.isNaN() || amount.isInfinite()) {
                     rejectedCount++
+                    val rejReason = validated.rejectionReasons.firstOrNull()
+                        ?: if (amount == null || amount <= 0.0) "amount_missing" else "validation_failed"
+                    recordReason(classifyDiagnosticReason(rejReason, isNoise = false))
                     continue
                 }
 
                 transactionCandidatesCount++
 
-                // Milestone P2 Step 4: Check if this SMS transaction source was intentionally deleted by user
+                // Milestone P2 Step 4 / Phase 1.8 EXT-017: Check exact candidate key tombstone so deleting
+                // one sibling in a multi-transaction SMS (sms_X#0) does NOT suppress surviving siblings (sms_X#1).
                 val candKey = candidate.sourceNotificationKey
-                val isTombstoned = candKey.isNotBlank() && (
-                    tombstonedKeys.contains(candKey) ||
-                    (candKey.contains("#") && tombstonedKeys.contains(candKey.substringBefore("#")))
-                )
+                val isTombstoned = candKey.isNotBlank() && tombstonedKeys.contains(candKey)
 
                 if (isTombstoned) {
                     duplicatesCount++
@@ -351,7 +358,31 @@ class HistoricalSmsImportManager(
                         totalDebitAmount = totalDebitAmount.toDouble(),
                         totalCreditAmount = totalCreditAmount.toDouble(),
                         scannedItems = scannedItems,
-                        accountGroups = accountGroups
+                        accountGroups = accountGroups,
+                        exclusionReasonCounts = exclusionReasonCounts.toMap()
+                    )
+                    ScanSummaryStore.save(
+                        context = null,
+                        summary = ScanTransparencySummary(
+                            recordedAtMillis = System.currentTimeMillis(),
+                            startTimeMillis = startTimeMillis,
+                            endTimeMillis = endTimeMillis,
+                            messagesScanned = messagesScanned,
+                            financialMessages = financialMessages,
+                            nonFinancialMessages = nonFinancialMessages,
+                            noiseMessages = noiseMessages,
+                            candidatesExtracted = transactionCandidatesCount,
+                            candidatesSelected = scannedItems.size,
+                            insertedCount = 0,
+                            updatedCount = 0,
+                            enrichedCount = 0,
+                            duplicateCount = duplicatesCount,
+                            pendingReviewCount = pendingReviewCount,
+                            rejectedCount = rejectedCount,
+                            failedCount = 0,
+                            unprocessedCount = newTransactionsCount + correlationsCount,
+                            exclusionReasonCounts = exclusionReasonCounts.toMap()
+                        )
                     )
                     SecureLogger.i(TAG, "Scan completed successfully: $messagesScanned scanned, $financialMessages financial, $transactionCandidatesCount candidates")
                     _state.value = HistoricalSmsImportState.ScanComplete(result)
@@ -445,7 +476,7 @@ class HistoricalSmsImportManager(
                     else -> InstrumentType.BANK_ACCOUNT
                 }
                 val accountId = when (instrumentType) {
-                    InstrumentType.WALLET -> item.accountIdentity.institutionId?.let { "${it}_wallet" } ?: "wallet_unknown"
+                    InstrumentType.WALLET -> item.accountIdentity.institutionId?.let { "${it}_wallet" } ?: "unknown_wallet"
                     InstrumentType.CASH -> "cash_liquid"
                     else -> if (safeSuffix != null) {
                         com.subhashrelangi.arctrackr.data.KnownFinancialAccount.generateId(
