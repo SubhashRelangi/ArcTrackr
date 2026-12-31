@@ -35,6 +35,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -44,6 +45,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -117,6 +119,16 @@ sealed class StartImportOutcome {
     data class Rejected(val reason: String) : StartImportOutcome()
 }
 
+private sealed class StartReservation {
+    data class Claimed(val sessionId: String, val snapshot: HistoricalImportSnapshot) : StartReservation()
+    data class Busy(val outcome: StartImportOutcome.AlreadyRunning) : StartReservation()
+}
+
+private sealed class ResumeReservation {
+    data class Claimed(val sessionId: String) : ResumeReservation()
+    data class Done(val snapshot: HistoricalImportSnapshot?) : ResumeReservation()
+}
+
 /**
  * Testable, process-independent historical SMS import engine (Phase 1.6).
  *
@@ -146,6 +158,7 @@ class HistoricalImportEngine(
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + dispatcher)
 ) {
+    private val startMutex = Mutex()
     private val sessionMutex = Mutex()
     private val _state = MutableStateFlow<HistoricalImportSnapshot?>(null)
     val state: StateFlow<HistoricalImportSnapshot?> = _state.asStateFlow()
@@ -160,9 +173,59 @@ class HistoricalImportEngine(
     private val inMemoryCandidates = ConcurrentHashMap<String, Map<String, ScannedTransactionItem>>()
 
     /**
+     * Reconciles any active/RECOVERING session whose candidates are already all processed
+     * (unprocessedCount == 0) without reprocessing committed financial records.
+     */
+    suspend fun reconcileStaleActiveSession(): HistoricalImportSnapshot? {
+        // If a session is actively executing in this process, never interfere.
+        if (!sessionMutex.tryLock()) return _state.value
+        return try {
+            val active = startMutex.withLock {
+                val row = importDao.getActiveSession() ?: return@withLock null
+                if (activeSessionId == row.sessionId) return@withLock null
+                row
+            } ?: return null
+            val unprocessed = importDao.getUnprocessedItems(active.sessionId)
+            if (unprocessed.isNotEmpty()) return null
+            finalizeStaleSession(active.sessionId)
+        } finally {
+            sessionMutex.unlock()
+        }
+    }
+
+    private suspend fun finalizeStaleSession(sessionId: String): HistoricalImportSnapshot? {
+        val current = importDao.getSession(sessionId) ?: return null
+        if (current.stateEnum == HistoricalImportState.CANCELLED ||
+            current.stateEnum == HistoricalImportState.COMPLETED
+        ) {
+            return HistoricalImportSnapshot(current)
+        }
+        val recomputed = importDao.recomputeSession(
+            sessionId = sessionId,
+            nowMillis = clock(),
+            explicitState = null
+        ) ?: return null
+        if (recomputed.unprocessedCount > 0) {
+            return HistoricalImportSnapshot(recomputed)
+        }
+        val terminal = deriveTerminalState(recomputed)
+        val finalized = importDao.recomputeSession(
+            sessionId = sessionId,
+            nowMillis = clock(),
+            explicitState = terminal
+        ) ?: return null
+        logState(finalized, reason = "STALE_SESSION_RECONCILED")
+        val snap = HistoricalImportSnapshot(finalized)
+        _state.value = snap
+        return snap
+    }
+
+    /**
      * Loads the latest persisted session from Room into [state] without mutating anything.
+     * Reconciles stale RECOVERING/IMPORTING sessions that already have zero unprocessed items.
      */
     suspend fun refreshLatest(): HistoricalImportSnapshot? {
+        reconcileStaleActiveSession()
         val latest = importDao.getLatestSession()?.let { HistoricalImportSnapshot(it) }
         _state.value = latest
         return latest
@@ -171,6 +234,10 @@ class HistoricalImportEngine(
     /**
      * Creates a durable import session for the approved selection and launches execution
      * independently of the caller's UI lifecycle.
+     *
+     * DEF-161-02: Both launchAsync=true and launchAsync=false claim [activeSessionId] under
+     * [startMutex] so concurrent async, sync, and mixed callers cannot create duplicate sessions.
+     * Lock ordering: [startMutex] is released before [runSession] acquires [sessionMutex].
      */
     suspend fun startImport(
         scanResult: SmsScanResult.Success,
@@ -185,65 +252,75 @@ class HistoricalImportEngine(
             return StartImportOutcome.Rejected("No transactions selected for import")
         }
 
-        // Prevent accidental duplicate concurrent sessions from repeated taps / recompositions.
-        val existingActive = activeSessionId
-        if (existingActive != null && activeJob?.isActive == true) {
-            return StartImportOutcome.AlreadyRunning(existingActive, _state.value)
-        }
-        val dbActive = importDao.getActiveSession()
-        if (dbActive != null && activeJob?.isActive == true) {
-            return StartImportOutcome.AlreadyRunning(dbActive.sessionId, HistoricalImportSnapshot(dbActive))
-        }
+        val reservation = startMutex.withLock<StartReservation> {
+            val existingActive = activeSessionId
+            if (existingActive != null) {
+                return@withLock StartReservation.Busy(
+                    StartImportOutcome.AlreadyRunning(existingActive, _state.value)
+                )
+            }
+            val now = clock()
+            val newSessionId = UUID.randomUUID().toString().replace("-", "").take(16)
+            // Stable sort matches HistoricalSmsImportManager: non-returns in ascending date order, then returns.
+            val ordered = selectedItems.sortedBy { it.candidate.candidate.returnType != null }
+            val itemsByKey = LinkedHashMap<String, ScannedTransactionItem>(ordered.size)
+            val itemEntities = ordered.mapIndexed { index, item ->
+                val key = candidateKeyFor(item)
+                itemsByKey[key] = item
+                HistoricalImportItem(
+                    sessionId = newSessionId,
+                    candidateKey = key,
+                    ordinal = index,
+                    smsId = item.sourceEvent.sourceId,
+                    smsDateMillis = item.sourceEvent.eventTimestamp,
+                    groupId = AccountIdentityExtractor.generateGroupId(item.accountIdentity),
+                    isReturn = item.candidate.candidate.returnType != null,
+                    outcome = HistoricalImportItemOutcome.UNPROCESSED.name,
+                    expenseId = null,
+                    errorCategory = null,
+                    updatedAt = now
+                )
+            }
 
-        val now = clock()
-        val sessionId = UUID.randomUUID().toString().replace("-", "").take(16)
-        // Stable sort matches HistoricalSmsImportManager: non-returns in ascending date order, then returns.
-        val ordered = selectedItems.sortedBy { it.candidate.candidate.returnType != null }
-        val itemsByKey = LinkedHashMap<String, ScannedTransactionItem>(ordered.size)
-        val itemEntities = ordered.mapIndexed { index, item ->
-            val key = candidateKeyFor(item)
-            itemsByKey[key] = item
-            HistoricalImportItem(
-                sessionId = sessionId,
-                candidateKey = key,
-                ordinal = index,
-                smsId = item.sourceEvent.sourceId,
-                smsDateMillis = item.sourceEvent.eventTimestamp,
-                groupId = AccountIdentityExtractor.generateGroupId(item.accountIdentity),
-                isReturn = item.candidate.candidate.returnType != null,
-                outcome = HistoricalImportItemOutcome.UNPROCESSED.name,
-                expenseId = null,
-                errorCategory = null,
-                updatedAt = now
+            val session = HistoricalImportSession(
+                sessionId = newSessionId,
+                createdAt = now,
+                updatedAt = now,
+                startTimeMillis = scanResult.startTimeMillis,
+                endTimeMillis = scanResult.endTimeMillis,
+                origin = origin,
+                state = HistoricalImportState.QUEUED.name,
+                totalSelected = itemEntities.size,
+                unprocessedCount = itemEntities.size,
+                discoveryMessagesScanned = scanResult.messagesScanned,
+                discoveryFinancialMessages = scanResult.financialMessages
             )
+
+            importDao.createSessionWithItems(session, itemEntities)
+            inMemoryCandidates[newSessionId] = itemsByKey
+            // Claim ownership synchronously before releasing startMutex (covers both async and sync modes).
+            activeSessionId = newSessionId
+            val createdSnapshot = HistoricalImportSnapshot(session)
+            _state.value = createdSnapshot
+            logState(session, "START", durationMs = 0L)
+
+            if (launchAsync) {
+                launchSession(newSessionId, isRecovery = false)
+            }
+            StartReservation.Claimed(newSessionId, createdSnapshot)
         }
 
-        val session = HistoricalImportSession(
-            sessionId = sessionId,
-            createdAt = now,
-            updatedAt = now,
-            startTimeMillis = scanResult.startTimeMillis,
-            endTimeMillis = scanResult.endTimeMillis,
-            origin = origin,
-            state = HistoricalImportState.QUEUED.name,
-            totalSelected = itemEntities.size,
-            unprocessedCount = itemEntities.size,
-            discoveryMessagesScanned = scanResult.messagesScanned,
-            discoveryFinancialMessages = scanResult.financialMessages
-        )
+        val (sessionId, snapshot) = when (reservation) {
+            is StartReservation.Busy -> return reservation.outcome
+            is StartReservation.Claimed -> reservation.sessionId to reservation.snapshot
+        }
 
-        importDao.createSessionWithItems(session, itemEntities)
-        inMemoryCandidates[sessionId] = itemsByKey
-        val snapshot = HistoricalImportSnapshot(session)
-        _state.value = snapshot
-        logState(session, "START", durationMs = 0L)
-
-        if (launchAsync) {
-            launchSession(sessionId, isRecovery = false)
-        } else {
+        if (!launchAsync) {
             runSession(sessionId, isRecovery = false)
         }
-        val latestSnapshot = _state.value ?: snapshot
+        val latestSnapshot = _state.value?.takeIf { it.sessionId == sessionId }
+            ?: importDao.getSession(sessionId)?.let { HistoricalImportSnapshot(it) }
+            ?: snapshot
         return StartImportOutcome.Started(sessionId, latestSnapshot)
     }
 
@@ -255,35 +332,49 @@ class HistoricalImportEngine(
         sessionId: String? = null,
         launchAsync: Boolean = true
     ): HistoricalImportSnapshot? {
-        val target = if (sessionId != null) {
-            importDao.getSession(sessionId)
-        } else {
-            importDao.getResumableSession()
-        } ?: return null
+        val reservation = startMutex.withLock<ResumeReservation> {
+            val target = if (sessionId != null) {
+                importDao.getSession(sessionId)
+            } else {
+                importDao.getResumableSession()
+            } ?: return@withLock ResumeReservation.Done(null)
 
-        val unprocessed = importDao.getUnprocessedItems(target.sessionId)
-        if (unprocessed.isEmpty()) {
-            val finalized = importDao.recomputeSession(
-                sessionId = target.sessionId,
-                nowMillis = clock(),
-                explicitState = deriveTerminalState(target.copy(unprocessedCount = 0))
-            )
-            val snap = finalized?.let { HistoricalImportSnapshot(it) }
-            _state.value = snap
-            return snap
+            // Never revive an explicitly cancelled session.
+            if (target.stateEnum == HistoricalImportState.CANCELLED) {
+                val snap = HistoricalImportSnapshot(target)
+                _state.value = snap
+                return@withLock ResumeReservation.Done(snap)
+            }
+
+            // If already claimed in this process (foreground or recovery), do not double-execute.
+            val currentOwner = activeSessionId
+            if (currentOwner != null) {
+                val ownerSnap = _state.value?.takeIf { it.sessionId == currentOwner }
+                    ?: importDao.getSession(currentOwner)?.let { HistoricalImportSnapshot(it) }
+                return@withLock ResumeReservation.Done(ownerSnap)
+            }
+
+            val unprocessed = importDao.getUnprocessedItems(target.sessionId)
+            if (unprocessed.isEmpty()) {
+                val finalized = finalizeStaleSession(target.sessionId)
+                return@withLock ResumeReservation.Done(finalized)
+            }
+
+            cancelRequestedSessions.remove(target.sessionId)
+            activeSessionId = target.sessionId
+            _state.value = HistoricalImportSnapshot(target)
+            if (launchAsync) {
+                launchSession(target.sessionId, isRecovery = true)
+            }
+            ResumeReservation.Claimed(target.sessionId)
         }
 
-        if (activeSessionId == target.sessionId && activeJob?.isActive == true) {
-            return _state.value
+        val claimedId = when (reservation) {
+            is ResumeReservation.Done -> return reservation.snapshot
+            is ResumeReservation.Claimed -> reservation.sessionId
         }
-
-        cancelRequestedSessions.remove(target.sessionId)
-        val snap = HistoricalImportSnapshot(target)
-        _state.value = snap
-        if (launchAsync) {
-            launchSession(target.sessionId, isRecovery = true)
-        } else {
-            runSession(target.sessionId, isRecovery = true)
+        if (!launchAsync) {
+            return runSession(claimedId, isRecovery = true)
         }
         return _state.value
     }
@@ -315,6 +406,11 @@ class HistoricalImportEngine(
         sessionId: String,
         reason: String = "USER_CANCELLED"
     ): HistoricalImportSnapshot? {
+        val target = importDao.getSession(sessionId) ?: return null
+        if (target.stateEnum.isTerminal) {
+            cancelRequestedSessions.remove(sessionId)
+            return HistoricalImportSnapshot(target)
+        }
         cancelRequestedSessions.add(sessionId)
         if (activeSessionId == sessionId) {
             activeJob?.cancel(CancellationException("User cancelled import session"))
@@ -325,7 +421,9 @@ class HistoricalImportEngine(
             explicitState = HistoricalImportState.CANCELLED,
             cancellationReason = reason
         )
-        cancelRecovery()
+        if (importDao.getActiveSession() == null) {
+            cancelRecovery()
+        }
         inMemoryCandidates.remove(sessionId)
         if (updated != null) {
             logState(updated, reason = reason)
@@ -358,8 +456,9 @@ class HistoricalImportEngine(
         val job = scope.launch {
             runSession(sessionId, isRecovery)
         }
-        activeSessionId = sessionId
-        activeJob = job
+        if (activeSessionId == sessionId && job.isActive) {
+            activeJob = job
+        }
         job.invokeOnCompletion {
             if (activeSessionId == sessionId) {
                 activeSessionId = null
@@ -572,26 +671,46 @@ class HistoricalImportEngine(
             }
 
             inMemoryCandidates.remove(sessionId)
-            cancelRecovery()
-            return@withLock finalizeSession(sessionId, startedAt, lastErrorCategory = null)
-        } catch (cancelled: CancellationException) {
-            val isUserCancel = cancelRequestedSessions.remove(sessionId)
-            val targetState = if (isUserCancel) HistoricalImportState.CANCELLED else HistoricalImportState.RECOVERING
-            val updated = importDao.recomputeSession(
-                sessionId = sessionId,
-                nowMillis = clock(),
-                explicitState = targetState,
-                cancellationReason = if (isUserCancel) "USER_CANCELLED" else "INTERRUPTED"
-            )
-            if (isUserCancel) {
-                inMemoryCandidates.remove(sessionId)
+            // DEF-161-01: Durably persist terminal state FIRST before canceling future recovery jobs.
+            // Never invoke JobScheduler.cancel() from inside the executing recovery job itself;
+            // HistoricalImportRecoveryJob finishes cleanly via jobFinished(params, needsReschedule=false).
+            val finalized = finalizeSession(sessionId, startedAt, lastErrorCategory = null)
+            if (!isRecovery && finalized?.isActive == false && importDao.getActiveSession() == null) {
                 cancelRecovery()
-            } else {
-                scheduleRecovery()
             }
-            updated?.let {
-                _state.value = HistoricalImportSnapshot(it)
-                logState(it, reason = if (isUserCancel) "USER_CANCELLED" else "INTERRUPTED", durationMs = clock() - startedAt)
+            return@withLock finalized
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) {
+                val isUserCancel = cancelRequestedSessions.remove(sessionId)
+                val currentDb = importDao.getSession(sessionId)
+                // Never overwrite an already-terminal session (e.g., if cancelled after durable finalize).
+                if (currentDb != null && !currentDb.stateEnum.isTerminal) {
+                    val targetState = if (isUserCancel) {
+                        HistoricalImportState.CANCELLED
+                    } else if (importDao.getUnprocessedItems(sessionId).isEmpty()) {
+                        deriveTerminalState(currentDb.copy(unprocessedCount = 0))
+                    } else {
+                        HistoricalImportState.RECOVERING
+                    }
+                    val updated = importDao.recomputeSession(
+                        sessionId = sessionId,
+                        nowMillis = clock(),
+                        explicitState = targetState,
+                        cancellationReason = if (isUserCancel) "USER_CANCELLED" else if (targetState.isActive) "INTERRUPTED" else null
+                    )
+                    if (isUserCancel) {
+                        inMemoryCandidates.remove(sessionId)
+                        if (importDao.getActiveSession() == null) {
+                            cancelRecovery()
+                        }
+                    } else if (targetState.isActive) {
+                        scheduleRecovery()
+                    }
+                    updated?.let {
+                        _state.value = HistoricalImportSnapshot(it)
+                        logState(it, reason = if (isUserCancel) "USER_CANCELLED" else if (targetState.isActive) "INTERRUPTED" else "RECONCILED_ON_CANCEL", durationMs = clock() - startedAt)
+                    }
+                }
             }
             throw cancelled
         } finally {
@@ -883,12 +1002,15 @@ object HistoricalImportCoordinator {
         val app = context.applicationContext
         processScope.launch {
             try {
+                val engine = getEngine(app)
+                // Reconcile stale RECOVERING/IMPORTING sessions with zero unprocessed items first.
+                engine.reconcileStaleActiveSession()
                 val db = AppDatabase.getDatabase(app)
                 val active = db.historicalImportDao().getActiveSession()
                 if (active != null && SmsPermissionHelper.isSmsPermissionGranted(app)) {
                     HistoricalImportRecoveryJob.schedule(app)
                 } else if (active == null) {
-                    getEngine(app).refreshLatest()
+                    engine.refreshLatest()
                 }
             } catch (_: Exception) {
                 SecureLogger.w(HistoricalImportEngine.TAG, "recovery_check_deferred")

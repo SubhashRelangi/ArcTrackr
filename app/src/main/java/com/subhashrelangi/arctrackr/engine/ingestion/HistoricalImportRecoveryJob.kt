@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
  */
 class HistoricalImportRecoveryJob : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
     private var activeWork: Job? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
@@ -28,6 +29,8 @@ class HistoricalImportRecoveryJob : JobService() {
             var needsReschedule = false
             try {
                 val engine = HistoricalImportCoordinator.getEngine(this@HistoricalImportRecoveryJob)
+                // Reconcile any stale RECOVERING session with zero unprocessed items first.
+                engine.reconcileStaleActiveSession()
                 val result = engine.resumeSession(sessionId = null, launchAsync = false)
                 needsReschedule = result?.isActive == true
             } catch (cancelled: CancellationException) {
