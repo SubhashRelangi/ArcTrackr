@@ -71,7 +71,7 @@ object TraiSenderRegistry {
 
     private val TIER_1_BANK_TOKENS = setOf(
         "HDFCBK", "HDFC",
-        "SBINB", "SBIINB", "SBISMS", "SBIUPI", "SBIPSG", "SBI",
+        "SBINB", "SBIINB", "SBISMS", "SBIUPI", "SBIPSG", "SBIBNK", "SBI",
         "ICICIB", "ICICI",
         "AXISBK", "AXIS",
         "KOTAKB", "KOTAK",
@@ -80,8 +80,9 @@ object TraiSenderRegistry {
         "CANBNK", "CANARA",
         "INDUSB", "INDUSIND",
         "YESBNK", "YESBANK", "YES",
-        "UNIONB", "UNION",
+        "UNIONB", "UNION", "UBIN",
         "IDFCFB", "IDFC",
+        "IDBIBK", "IDBI",
         "FEDBNK", "FEDERAL",
         "SCISMS", "SCBL", "STANCHAR",
         "CITIBK", "CITI",
@@ -98,7 +99,8 @@ object TraiSenderRegistry {
         "DBSBNK", "DBS",
         "PAYTMB",
         "AIRTELPB",
-        "IPPBMS", "IPPB",
+        "IPPBMS", "IPBMSG", "IPPB",
+        "APGBANK", "APGB",
         "BOISMS", "BOIIND", "BOI",
         "CBIN", "CENTRAL",
         "INDBNK", "INDIANB",
@@ -121,7 +123,7 @@ object TraiSenderRegistry {
 
     private val TIER_3_MERCHANT_CARRIER_TOKENS = setOf(
         // Telecom Carriers & Service Info
-        "AIRINF", "AIRTEL", "JIOINF", "JIORCH", "JIONET", "VODAIN", "BSNL", "VI", "IDEAIN", "MTNL",
+        "AIRINF", "AIRTEL", "JIOINF", "JIORCH", "JIONET", "VODAIN", "BSNL", "VI", "VICARE", "IDEAIN", "MTNL",
         // Food & Quick-Commerce
         "SWIGGY", "ZOMATO", "ZEPTOR", "BLINKT", "BIGBSK", "DUNZO", "DOMINO", "PIZZAH", "EATCLB",
         // E-commerce & Retail
@@ -139,7 +141,7 @@ object TraiSenderRegistry {
         "com.dreamplug.androidapp",
         "in.amazon.mShop.android.shopping",
         "com.mobikwik_new",
-        "org.npci.upi.security.pinactivity"
+        "in.org.npci.upiapp"
     )
 
     /**
@@ -246,8 +248,15 @@ object TraiSenderRegistry {
 
     private fun matchesToken(entity: String, tokens: Set<String>): Boolean {
         if (tokens.contains(entity)) return true
+        // EXT-021: Prevent 2-char/broad tokens ("FI", "VI", "UNION", "CENTRAL", "GOOGLE") from colliding
+        // with unrelated headers such as AD-WIFI-S, AD-VIDEO-S, or AD-REUNION-S!
+        val exactOnly = setOf("FI", "VI", "YES", "BOB", "PNB", "BOI", "IOB", "UCO", "KVB", "RBL", "DBS", "UNION", "CENTRAL", "GOOGLE")
         return tokens.any { token ->
-            entity.startsWith(token) || entity.endsWith(token) || (token.length >= 4 && entity.contains(token))
+            when {
+                token in exactOnly || token.length <= 2 -> false
+                token.length == 3 -> entity.startsWith(token) || entity.endsWith(token)
+                else -> entity.startsWith(token) || entity.endsWith(token) || entity.contains(token)
+            }
         }
     }
 }

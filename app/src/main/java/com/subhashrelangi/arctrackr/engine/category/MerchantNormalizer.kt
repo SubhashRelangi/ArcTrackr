@@ -21,7 +21,7 @@ object MerchantNormalizer {
     )
 
     private val GATEWAY_TRANSPORT_PREFIXES = listOf(
-        Regex("""^(razorpay|paytm|phonepe|googlepay|gpay|bharatpe|pinelabs)(\s*[*#_/\-:]\s*|\s+)""", RegexOption.IGNORE_CASE)
+        Regex("""^(razorpay|rzp|cashfree|payu|billdesk|ccavenue|paytm|phonepe|google\s*pay|gpay|bharatpe|pinelabs)(\s*[*#_/\-:]\s*|\s+)""", RegexOption.IGNORE_CASE)
     )
 
     private val TRAILING_NOISE = Regex("""[\s*#\-:.]+$""")
@@ -72,6 +72,13 @@ object MerchantNormalizer {
         var s = text.trim()
 
         if (stripPrefixes) {
+            // EXT-023: Strip transactional headers (e.g., "UPI/", "POS ") BEFORE gateway prefixes,
+            // so "UPI/RAZORPAY*SWIGGY" -> "RAZORPAY*SWIGGY" -> "swiggy"!
+            for (pattern in PREFIX_PATTERNS) {
+                val replaced = pattern.replace(s, "")
+                if (replaced.isNotBlank()) s = replaced
+            }
+
             // Strip verified gateway transport prefixes
             for (pattern in GATEWAY_TRANSPORT_PREFIXES) {
                 val replaced = pattern.replace(s, "")
@@ -79,11 +86,6 @@ object MerchantNormalizer {
                     s = replaced
                     break
                 }
-            }
-
-            // Strip known transactional prefix headers
-            for (pattern in PREFIX_PATTERNS) {
-                s = pattern.replace(s, "")
             }
         }
 
@@ -128,15 +130,14 @@ object MerchantNormalizer {
             s = handle.replace(Regex("""\.(paytm|rzp|ybl|axl|ibl|upi|okaxis|okhdfcbank|okicici|oksbi)$""", RegexOption.IGNORE_CASE), "")
         }
 
-        // 2. Strip transport gateway prefixes if followed by a merchant string
-        for (pattern in GATEWAY_TRANSPORT_PREFIXES) {
+        // 2. Strip transactional prefixes BEFORE gateway transport prefixes (EXT-023)
+        for (pattern in PREFIX_PATTERNS) {
             val stripped = pattern.replace(s, "")
             if (stripped.isNotBlank()) {
                 s = stripped
-                break
             }
         }
-        for (pattern in PREFIX_PATTERNS) {
+        for (pattern in GATEWAY_TRANSPORT_PREFIXES) {
             val stripped = pattern.replace(s, "")
             if (stripped.isNotBlank()) {
                 s = stripped
@@ -156,8 +157,9 @@ object MerchantNormalizer {
 
         if (s.isEmpty()) return emptyList()
 
-        // 6. Tokenize and filter legal noise
-        val baseTokens = s.split(" ").filter { it.isNotBlank() && !LEGAL_SUFFIXES.contains(it) }
+        // 6. Tokenize and filter legal noise (never collapse legal-only strings like "Pvt Ltd" to empty!)
+        val rawTokens = s.split(" ").filter { it.isNotBlank() }
+        val baseTokens = rawTokens.filter { !LEGAL_SUFFIXES.contains(it) }.ifEmpty { rawTokens }
 
         // 7. Morphological stem decomposition for concatenated tokens (e.g. "rnrkfoods", "sribalajisweets", "apsrtconline", "apsrtc")
         val decomposed = mutableListOf<String>()

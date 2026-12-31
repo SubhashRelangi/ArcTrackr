@@ -118,14 +118,15 @@ class AccountReconciliationBackfiller(
             candidateAccounts
         }
 
-        // Disambiguate by bank name if explicit in note or raw text
+        // EXT-012: Always verify bank compatibility even when compatibleAccounts.size == 1!
+        // Never link an explicit HDFC expense to a lone APGB registry account sharing suffix 9020.
         val bankName = extractBankEvidence(expense)
-        val finalCandidates = if (!bankName.isNullOrBlank() && compatibleAccounts.size > 1) {
+        val finalCandidates = if (!bankName.isNullOrBlank()) {
             val matchingBank = compatibleAccounts.filter {
                 it.institutionName.equals(bankName, ignoreCase = true) ||
                     it.institutionId.equals(bankName, ignoreCase = true)
             }
-            if (matchingBank.isNotEmpty()) matchingBank else compatibleAccounts
+            matchingBank // empty -> Outcome.UNMATCHED instead of wrong-bank linkage!
         } else {
             compatibleAccounts
         }
@@ -189,8 +190,8 @@ class AccountReconciliationBackfiller(
         return when {
             note.contains("wallet") || raw.contains("wallet") || note.contains("gift card") || raw.contains("gift card") || raw.contains("amazon pay balance") -> InstrumentType.WALLET
             note.contains("liquid cash") || raw.contains("liquid cash") || expense.source.equals("MANUAL_CASH", ignoreCase = true) -> InstrumentType.CASH
-            note.contains("card:") || raw.contains("card ending") || raw.contains("debit card") || raw.contains("credit card") -> InstrumentType.CARD
-            note.contains("a/c:") || raw.contains("a/c") || raw.contains("account") -> InstrumentType.BANK_ACCOUNT
+            note.contains("a/c:") || Regex("""\b(?:a/c|account|acct)\b""").containsMatchIn(raw) -> InstrumentType.BANK_ACCOUNT
+            note.contains("card:") || raw.contains("card ending") || raw.contains("card no") || raw.contains("debit card") || raw.contains("credit card") -> InstrumentType.CARD
             else -> InstrumentType.UNKNOWN
         }
     }

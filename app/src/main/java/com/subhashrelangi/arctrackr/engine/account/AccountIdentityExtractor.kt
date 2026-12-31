@@ -40,7 +40,7 @@ object AccountIdentityExtractor {
                 Regex("""(?i)\b(?:State\s+Bank\s+of\s+India|SBIINB|SBIUPI|SBI)\b"""),
                 Regex("""(?i)[-–—]\s*SBI\b""")
             ),
-            senderTokens = listOf("SBIINB", "SBIUPI", "SBIPSG", "SBI", "SBIBNK")
+            senderTokens = listOf("SBIINB", "SBIUPI", "SBIPSG", "SBISMS", "SBINB", "SBI", "SBIBNK")
         ),
         BankDefinition(
             id = "icici",
@@ -121,7 +121,7 @@ object AccountIdentityExtractor {
                 Regex("""(?i)\b(?:Union\s*Bank(?:\s*of\s*India)?|UNIONB)\b"""),
                 Regex("""(?i)[-–—]\s*UNIONB?\b""")
             ),
-            senderTokens = listOf("UNIONB", "UBIN")
+            senderTokens = listOf("UNIONB", "UNION", "UBIN")
         ),
         BankDefinition(
             id = "indusind",
@@ -166,7 +166,7 @@ object AccountIdentityExtractor {
                 Regex("""(?i)\b(?:Bank\s+of\s+India|BOISMS|BOI)\b"""),
                 Regex("""(?i)[-–—]\s*BOI\b""")
             ),
-            senderTokens = listOf("BOISMS", "BOIIND")
+            senderTokens = listOf("BOISMS", "BOIIND", "BOI")
         ),
         BankDefinition(
             id = "cbin",
@@ -203,22 +203,54 @@ object AccountIdentityExtractor {
                 Regex("""(?i)[-–—]\s*JioPay\b""")
             ),
             senderTokens = listOf("JIOPAY", "JIOBNK")
+        ),
+        BankDefinition(
+            id = "idbi",
+            canonicalName = "IDBI Bank",
+            bodyPatterns = listOf(
+                Regex("""(?i)\b(?:IDBI\s*Bank|IDBIBK|IDBI)\b"""),
+                Regex("""(?i)[-–—]\s*IDBI(?:BK)?\b""")
+            ),
+            senderTokens = listOf("IDBIBK", "IDBI")
+        ),
+        BankDefinition(
+            id = "airtelpb",
+            canonicalName = "Airtel Payments Bank",
+            bodyPatterns = listOf(
+                Regex("""(?i)\b(?:Airtel\s*Payments?\s*Bank|AIRTELPB)\b"""),
+                Regex("""(?i)[-–—]\s*Airtel\s*Payments?\s*Bank\b""")
+            ),
+            senderTokens = listOf("AIRTELPB")
+        ),
+        BankDefinition(
+            id = "paytmpb",
+            canonicalName = "Paytm Payments Bank",
+            bodyPatterns = listOf(
+                Regex("""(?i)\b(?:Paytm\s*Payments?\s*Bank|PAYTMB)\b"""),
+                Regex("""(?i)[-–—]\s*PAYTMB\b""")
+            ),
+            senderTokens = listOf("PAYTMB")
         )
     )
 
     // Regex for card suffix in raw SMS body
     private val CARD_PATTERN = Regex(
-        """(?i)\b(?:card)\s*(?:no\.?|num(?:ber)?\.?)?\s*(?:ending\s*(?:with|in)?)?\s*[:\-]?\s*([xX*]*\d{3,20})\b"""
+        """(?i)\b(?:card)\s*(?:no\.?|num(?:ber)?\.?)?\s*(?:ending\s*(?:with|in)?)?\s*[:\-#]?\s*([xX*\u2022\u25CF.]*\s*\d{3,20})\b"""
     )
 
     // Regex for bank account suffix in raw SMS body
     private val ACCOUNT_PATTERN = Regex(
-        """(?i)\b(?:a/c|account|acct)\s*(?:no\.?|num(?:ber)?\.?)?\s*(?:ending\s*(?:with|in)?)?\s*[:\-]?\s*([xX*]*\d{3,20})\b"""
+        """(?i)\b(?:a/c\.?|account|acct)\s*(?:no\.?|num(?:ber)?\.?)?\s*(?:ending\s*(?:with|in)?)?\s*[:\-#]?\s*([xX*\u2022\u25CF.]*\s*\d{3,20})\b"""
     )
 
-    // Masked standalone account pattern e.g. "XX4381", "**1234", "XXXXXX1234"
+    // Masked standalone account pattern e.g. "XX4381", "**1234", "XXXXXX1234" (works after whitespace!)
     private val MASKED_ACCOUNT_PATTERN = Regex(
-        """(?i)\b([xX*]{2,}\d{3,6})\b"""
+        """(?i)(?:^|[\s:(\-])([xX*\u2022\u25CF]{2,}\s*\d{3,6})(?=\b|$)"""
+    )
+
+    // EXT-013: Prevent non-account masked identifiers (Ref XX1234, OTP XX1234, Mobile ******8713) becoming accounts
+    private val NON_ACCOUNT_MASK_PREFIX = Regex(
+        """(?i)\b(?:ref\s*(?:no\.?|num(?:ber)?\.?)?|refno\.?|reference\s*(?:no\.?|num(?:ber)?\.?)?|txn\s*(?:id)?|transaction\s*(?:id)?|utr|rrn|otp|pin|code|order\s*(?:id|no\.?)?|inv(?:oice)?\s*(?:id|no\.?)?|receipt\s*(?:no\.?)?|mobile\s*(?:no\.?)?|mob\s*(?:no\.?)?|phone\s*(?:no\.?)?|upi\s*(?:id)?|vpa|bill\s*(?:no\.?)?|loan\s*(?:no\.?)?|policy\s*(?:no\.?)?|folio\s*(?:no\.?)?)\s*[:\-#]?\s*$"""
     )
 
     /**
@@ -235,8 +267,11 @@ object AccountIdentityExtractor {
     ): FinancialAccountIdentity {
         val struct = candidate.candidate
 
-        // 0. Priority Zero: Digital Wallet Identification (Zero Suffix)
-        val walletProvider = WalletProviderRegistry.findProviderFromText(rawBody, sender)
+        // 0. Priority Zero: Digital Wallet Identification (Zero Suffix).
+        // EXT-018: Never misclassify Paytm Payments Bank (PAYTMB) SMS mentioning "balance" as Paytm Wallet!
+        val isPaymentsBankSender = sender?.uppercase()?.contains("PAYTMB") == true ||
+            sender?.uppercase()?.contains("AIRTELPB") == true
+        val walletProvider = if (isPaymentsBankSender) null else WalletProviderRegistry.findProviderFromText(rawBody, sender)
         if (walletProvider != null && struct.cardSuffix.isNullOrBlank() && struct.accountSuffix.isNullOrBlank()) {
             val hasCardOrAccPattern = CARD_PATTERN.containsMatchIn(rawBody) || ACCOUNT_PATTERN.containsMatchIn(rawBody)
             if (!hasCardOrAccPattern) {
@@ -302,7 +337,10 @@ object AccountIdentityExtractor {
                         suffixSource = "BODY_ACCOUNT"
                     }
                 } else {
-                    val maskedMatch = MASKED_ACCOUNT_PATTERN.find(rawBody)
+                    val maskedMatch = MASKED_ACCOUNT_PATTERN.findAll(rawBody).firstOrNull { m ->
+                        val prefix = rawBody.substring(maxOf(0, m.range.first - 25), m.range.first + 1)
+                        !NON_ACCOUNT_MASK_PREFIX.containsMatchIn(prefix)
+                    }
                     if (maskedMatch != null) {
                         val safe = safeSuffix(maskedMatch.groupValues[1])
                         if (safe != null) {

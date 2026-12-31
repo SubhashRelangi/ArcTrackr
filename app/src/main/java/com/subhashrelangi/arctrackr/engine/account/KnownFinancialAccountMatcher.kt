@@ -208,6 +208,10 @@ class KnownFinancialAccountMatcher(
             lower.contains("central bank") || lower.contains("cbin") -> "cbin"
             lower.contains("indian bank") -> "indianbank"
             lower.contains("rbl") -> "rbl"
+            lower.contains("jiopay") || lower.contains("jio payment") -> "jiopay"
+            lower.contains("idbi") -> "idbi"
+            lower.contains("airtel payment") || lower == "airtelpb" -> "airtelpb"
+            lower.contains("paytm payment") || lower == "paytmpb" -> "paytmpb"
             else -> lower.filter { it.isLetterOrDigit() }
         }
     }

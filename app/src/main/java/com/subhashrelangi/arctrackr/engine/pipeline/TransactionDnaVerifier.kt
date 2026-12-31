@@ -23,7 +23,7 @@ object TransactionDnaVerifier {
         Regex("""\b[a-zA-Z0-9._-]+@(okaxis|okhdfcbank|okicici|oksbi|paytm|ybl|ibl|axl|upi)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:debited\s+from\s+(?:your\s+)?(?:account|a/c)|credited\s+to\s+(?:your\s+)?(?:account|a/c))\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:from\s+(?:your\s+)?(?:account|a/c)|to\s+(?:your\s+)?(?:account|a/c))\b""", RegexOption.IGNORE_CASE),
-        Regex("""\b(?:HDFC\s+Bank|State\s+Bank\s+of\s+India|SBI|ICICI\s+Bank|Axis\s+Bank|Kotak\s+Bank|Punjab\s+National\s+Bank|PNB|Bank\s+of\s+Baroda|BOB|Canara\s+Bank|Union\s+Bank|IndusInd\s+Bank|IDFC\s+FIRST\s+Bank|Federal\s+Bank|RBL\s+Bank)\b""", RegexOption.IGNORE_CASE)
+        Regex("""\b(?:HDFC\s+Bank|State\s+Bank\s+of\s+India|SBI|ICICI\s+Bank|Axis\s+Bank|Kotak\s+Bank|Punjab\s+National\s+Bank|PNB|Bank\s+of\s+Baroda|BOB|Canara\s+Bank|Union\s+Bank|IndusInd\s+Bank|IDFC\s+FIRST\s+Bank|Federal\s+Bank|RBL\s+Bank|IPPB|India\s+Post\s+Payments\s+Bank|APGBank|APGB|Bank\s+of\s+India|Indian\s+Bank|IDBI\s+Bank|IDBI|Airtel\s+Payments\s+Bank)\b""", RegexOption.IGNORE_CASE)
     )
 
     // 2. Audit Trail Patterns (RRN, UTR, Txn ID, Ref No, Auth Code)
@@ -72,7 +72,9 @@ object TransactionDnaVerifier {
         "com.phonepe.app",                       // PhonePe
         "net.one97.paytm",                       // Paytm
         "com.dreamplug.androidapp",              // CRED
-        "in.org.npci.upiapp"                     // BHIM
+        "in.org.npci.upiapp",                    // BHIM
+        "in.amazon.mShop.android.shopping",      // Amazon Pay (EXT-020)
+        "com.mobikwik_new"                       // MobiKwik (EXT-020)
     )
 
     // 6. Currency / Monetary presence pattern
