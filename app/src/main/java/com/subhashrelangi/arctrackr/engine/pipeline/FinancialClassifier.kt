@@ -29,8 +29,9 @@ object FinancialClassifier {
 
     // Debit / Outgoing action indicators
     private val DEBIT_ACTION_PATTERNS = listOf(
-        Regex("""\b(paid|debited|deducted|spent|sent(?!\s+you)|transferred(?!\s+to\s+(?:your|my))|withdrawn|purchased|charged)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(paid|debited|deducted|spent|sent(?!\s+you)|transferred(?!\s+to\s+(?:your|my))|withdrawn|withdrawal|purchased|charged)\b""", RegexOption.IGNORE_CASE),
         Regex("""\bdebit\b(?!\s*(?:card|limit|offer|option))""", RegexOption.IGNORE_CASE),
+        Regex("""\bdr(?=\s+(?:from|to|a/c|acct|acc|account))\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(paid to|sent to(?!\s+(?:your|my))|transferred to(?!\s+(?:your|my))|payment to(?!\s+(?:your|my))|transfer to(?!\s+(?:your|my))|debited from|debited by|debited for|debited in|spent at|purchase at|purchase on|recharge of|recharged with|recharged for|credited to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))\b""", RegexOption.IGNORE_CASE),
         Regex("""\bpayment\s+of\b(?!\s*(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?(?:/-)?\s+received)""", RegexOption.IGNORE_CASE)
     )
@@ -39,6 +40,7 @@ object FinancialClassifier {
     private val CREDIT_ACTION_PATTERNS = listOf(
         Regex("""\b(credited(?!\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))|deposited|received|refunded|refund|cashback received|money received|money added|payment received|sent you)\b""", RegexOption.IGNORE_CASE),
         Regex("""\bcredit\b(?!\s*(?:card|score|limit|bill|line|facility|offer|option))""", RegexOption.IGNORE_CASE),
+        Regex("""\bcr(?=\s+(?:to|in|into|a/c|acct|acc|account|(?:rs\.?|inr|₹)))\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(received from|credited to(?!\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))|credited with|credited by|credited for|credited in|credited into|added to wallet|added to your|sent you|transferred to your|payment received from)\b""", RegexOption.IGNORE_CASE)
     )
 

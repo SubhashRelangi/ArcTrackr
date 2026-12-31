@@ -79,6 +79,18 @@ object NoiseDetector {
         Regex("""\bapprove\s+(?:this\s+)?(?:collect|payment)\s+request\b""", RegexOption.IGNORE_CASE)
     )
 
+    // Fraud-warning footer referencing OTP (must NOT suppress a genuine completed transaction)
+    private val OTP_WARNING_FOOTER_PATTERN = Regex(
+        """\b(?:never|do\s+not|don't|avoid)\s+shar(?:e|ing)\s+(?:your\s+)?(?:otp|pin|cvv|password)\b[^.!?\n]*""",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Future/scheduled action phrases (must never count as completed debit/credit/refund!)
+    private val FUTURE_ACTION_PHRASE_PATTERN = Regex(
+        """\b(?:(?:will|would|may|shall|to)\s+be\s+(?:debited|credited|deducted|charged|refunded|reversed)|is\s+scheduled(?:\s+for|\s+on)?|will\s+execute|scheduled\s+(?:for|on|to\s+be))\b""",
+        RegexOption.IGNORE_CASE
+    )
+
     // 10. Balance inquiry / Balance only patterns
     private val BALANCE_INQUIRY_PATTERNS = listOf(
         Regex("""\b(available balance|current balance|clear balance|acc balance|a/c balance|bal is|balance is|bal\s*[:=\-]|account balance is|your account balance is)\b""", RegexOption.IGNORE_CASE)
@@ -86,19 +98,19 @@ object NoiseDetector {
 
     // Completed transaction action pattern (to differentiate a transaction notification that mentions remaining balance)
     private val COMPLETED_TRANSACTION_ACTION_PATTERN = Regex(
-        """\b(debited|debit(?!\s*(?:card|limit|offer|option))|credited|credit(?!\s*(?:card|limit|score|bill|line|facility|offer|option))|paid|spent|sent|transferred|withdrawn|deposited|refunded|transaction|txn)\b""",
+        """\b(debited|debit(?!\s*(?:card|limit|offer|option))|credited|credit(?!\s*(?:card|limit|score|bill|line|facility|offer|option))|paid|spent|sent|transferred|withdrawn|withdrawal|deposited|refunded|deducted|charged|purchased|transaction|txn|upi/(?:dr|cr)/)\b""",
         RegexOption.IGNORE_CASE
     )
 
     // Strong confirmed completed transaction pattern (to prevent true recharge/payment confirmations from being flagged as promo offers)
     private val CONFIRMED_COMPLETED_TRANSACTION_PATTERN = Regex(
-        """\b(?:(?:is\s+|was\s+|has been\s+)?debited|credited|paid\s+(?:rs\.?|inr|₹)?\s*[\d,]+|paid\s+(?:to|at|for|towards)|paid\s+using\s+(?:card|a/c|account)|transferred\s+to|spent\s+(?:rs\.?|inr|₹)?\s*[\d,]+|spent\s+(?:at|on|for)|sent\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?\s+to|transferred\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?\s+to|withdrawn\s+from|deposited\s+(?:in|into|to)|refunded\s+to|refund\s+of|recharge(?:d)?\s+(?:was\s+|is\s+|has been\s+)?(?:successful|completed|processed)|payment\s+(?:was\s+|is\s+|has been\s+)?(?:successful|completed|processed)|transaction\s+(?:was\s+|is\s+|has been\s+)?(?:successful|completed|processed)|recharge of\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?\s+(?:was\s+|is\s+|has been\s+)?(?:successful|completed|processed))\b""",
+        """\b(?:(?:is\s+|was\s+|has been\s+)?debited|debit\s+(?:rs\.?|inr|₹)|credited|credit\s+(?:rs\.?|inr|₹)|paid\s+(?:rs\.?|inr|₹)?\s*[\d,]+|paid\s+(?:to|at|for|towards)|paid\s+using\s+(?:card|a/c|account)|transferred\s+(?:to|from)|spent\s+(?:rs\.?|inr|₹)?\s*[\d,]+|spent\s+(?:at|on|for)|sent\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?\s+(?:to|from)|withdrawn\s+(?:from|via|at)|withdrawal\s+from|deposited\s+(?:in|into|to|at)|deducted\s+(?:from|for)|charged\s+(?:on|to|for)|purchased\s+(?:at|on|for)|refunded\s+to|refund\s+of\s+(?:rs\.?|inr|₹)?\s*[\d,]+[^.!?\n]{0,30}\b(?:credited|processed|received)|cashback\s+(?:of\s+(?:rs\.?|inr|₹)?\s*[\d,]+[^.!?\n]{0,20})?(?:credited|received)|recharge(?:d)?\s+(?:was\s+|is\s+|has been\s+)?(?:successful|completed|processed)|payment\s+(?:was\s+|is\s+|has been\s+)?(?:successful|completed|processed)|transaction\s+(?:was\s+|is\s+|has been\s+)?(?:successful|completed|processed)|upi/(?:dr|cr)/\d{6,})\b""",
         RegexOption.IGNORE_CASE
     )
 
     // 6. Informational statement patterns
     private val INFORMATIONAL_PATTERNS = listOf(
-        Regex("""\b(statement generated|statement available|monthly statement|e-statement|account summary|transaction history available|bill reminder|payment reminder|reminder\s*[:\-]|due date is|due date|bill is generated|bill due|amount due|payment due|due on|pay by|pay before|upcoming payment)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(statement generated|statement available|monthly statement|e-statement|account summary|transaction history available|bill reminder|payment reminder|reminder\s*[:\-]|due date is|due date|bill is generated|bill due|amount due|payment due|minimum\s+(?:amount\s+)?due|min\s+due|total\s+due|outstanding\s+(?:bill|amount|balance)|due on|pay by|pay before|upcoming payment|mandate\s+(?:has\s+been\s+)?registered|mandate\s+registered|mandate\s+successfully\s+created)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:credit\s+card\s+payment\s+options|payment\s+options?\s+available|options?\s+available)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:credit\s+limit|debit\s+limit|transaction\s+limit|daily\s+limit)\b""", RegexOption.IGNORE_CASE)
     )
@@ -211,21 +223,37 @@ object NoiseDetector {
             }
         }
 
-        // 2. Check OTP / Authentication
-        for (pattern in OTP_PATTERNS) {
-            if (pattern.containsMatchIn(text)) {
+        // Compute confirmed completed transaction per sentence/clause so future phrases or conditional footers
+        // (e.g. "5% off on orders paid with HDFC Card") never globally kill a genuine posting!
+        // Never split inside decimal amounts ("188.00") or abbreviations ("Rs.", "No.", "Amt.").
+        val sentences = text.split(Regex("""(?<!\bRs)(?<!\bNo)(?<!\bAmt)\.(?=\s|$)|[!?\n;]+\s*""", RegexOption.IGNORE_CASE)).filter { it.isNotBlank() }
+        val conditionalPaidRegex = Regex("""\b(?:when\s+paid|if\s+paid|orders?\s+paid)\b""", RegexOption.IGNORE_CASE)
+        val hasConfirmedTransaction = sentences.any { clause ->
+            val strippedFuture = FUTURE_ACTION_PHRASE_PATTERN.replace(clause, " ")
+            !conditionalPaidRegex.containsMatchIn(clause) &&
+                !PAYMENT_REQUEST_PATTERNS.any { it.containsMatchIn(clause) } &&
+                CONFIRMED_COMPLETED_TRANSACTION_PATTERN.containsMatchIn(strippedFuture)
+        }
+        val hasCompletedAction = sentences.any { clause ->
+            val strippedFuture = FUTURE_ACTION_PHRASE_PATTERN.replace(clause, " ")
+            !conditionalPaidRegex.containsMatchIn(clause) &&
+                COMPLETED_TRANSACTION_ACTION_PATTERN.containsMatchIn(strippedFuture)
+        }
+
+        // 2. Check OTP / Authentication (allow confirmed transactions carrying a fraud-warning OTP footer)
+        val textWithoutOtpWarning = OTP_WARNING_FOOTER_PATTERN.replace(text, " ")
+        val hasBlockingOtp = OTP_PATTERNS.any { it.containsMatchIn(textWithoutOtpWarning) } ||
+            (!hasConfirmedTransaction && OTP_PATTERNS.any { it.containsMatchIn(text) })
+        if (hasBlockingOtp) {
+            // Multi-line/multi-sentence InboxStyle notifications may mix a real payment line with an OTP line.
+            if (sentences.size <= 1 || !hasConfirmedTransaction) {
                 matchedSignals.add("OTP_OR_AUTHENTICATION")
                 reasons.add("Contains OTP or verification code pattern")
                 if (primaryCategory == NoiseCategory.NONE || primaryCategory == NoiseCategory.IGNORE_RULE_MATCH) {
                     primaryCategory = NoiseCategory.OTP_OR_AUTHENTICATION
                 }
-                break
             }
         }
-
-        val hasCompletedAction = COMPLETED_TRANSACTION_ACTION_PATTERN.containsMatchIn(text)
-        val hasConditionalPaid = Regex("""\b(?:when\s+paid|if\s+paid|orders?\s+paid)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
-        val hasConfirmedTransaction = CONFIRMED_COMPLETED_TRANSACTION_PATTERN.containsMatchIn(text) && !hasConditionalPaid
 
         // 3. Check Promotional / Offers
         for (pattern in PROMOTIONAL_PATTERNS) {
@@ -239,9 +267,9 @@ object NoiseDetector {
             }
         }
 
-        // 4. Check Loan / Credit Marketing
+        // 4. Check Loan / Credit Marketing (never drop a confirmed bank debit carrying an upsell footer)
         for (pattern in LOAN_PATTERNS) {
-            if (pattern.containsMatchIn(text)) {
+            if (pattern.containsMatchIn(text) && !hasConfirmedTransaction) {
                 matchedSignals.add("LOAN_OR_CREDIT_MARKETING")
                 reasons.add("Contains loan or credit marketing pattern")
                 if (primaryCategory == NoiseCategory.NONE) {
@@ -251,9 +279,9 @@ object NoiseDetector {
             }
         }
 
-        // 5. Check Security / Login Alerts
+        // 5. Check Security / Login Alerts (never drop a confirmed bank debit carrying a security-alert header/footer)
         for (pattern in SECURITY_PATTERNS) {
-            if (pattern.containsMatchIn(text)) {
+            if (pattern.containsMatchIn(text) && !hasConfirmedTransaction) {
                 matchedSignals.add("SECURITY_OR_LOGIN")
                 reasons.add("Contains login or security alert pattern")
                 if (primaryCategory == NoiseCategory.NONE) {
@@ -301,7 +329,7 @@ object NoiseDetector {
 
         // 8. Check Carrier / Service Fulfillment Status notices
         for (pattern in SERVICE_STATUS_PATTERNS) {
-            if (pattern.containsMatchIn(text) && !hasExplicitBankDebit(text)) {
+            if (pattern.containsMatchIn(text) && !hasConfirmedTransaction && !hasExplicitBankDebit(text)) {
                 matchedSignals.add("SERVICE_STATUS_NOTICE")
                 reasons.add("Contains carrier service or order fulfillment status notice")
                 if (primaryCategory == NoiseCategory.NONE) {
@@ -313,7 +341,7 @@ object NoiseDetector {
 
         // 9. Check Bill Reminders & Mandates
         for (pattern in BILL_REMINDER_AND_MANDATE_PATTERNS) {
-            if (pattern.containsMatchIn(text) && !hasExplicitBankDebit(text)) {
+            if (pattern.containsMatchIn(text) && !hasConfirmedTransaction && !hasExplicitBankDebit(text)) {
                 matchedSignals.add("BILL_REMINDER_OR_MANDATE")
                 reasons.add("Contains unpaid bill reminder or future mandate schedule notice")
                 if (primaryCategory == NoiseCategory.NONE) {

@@ -32,24 +32,37 @@ import kotlin.math.min
  */
 object StructuredTransactionExtractor {
 
-    // Regex for recognizing monetary values with explicit currency prefix or suffix
+    // Regex for recognizing monetary values with explicit currency prefix or suffix (incl. lakh/crore multipliers, EXT-008)
     private val CURRENCY_PREFIX_AMOUNT_PATTERN = Regex(
-        """(?i)(₹|rs\.?|inr|rupees?)\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b"""
+        """(?i)(₹|rs\.?|inr|rupees?)\s*([0-9][0-9,]*(?:\.[0-9]+)?)(?:\s*(lakhs?|lacs?|crores?))?(?=\s|[^0-9A-Za-z]|$)"""
     )
 
     private val CURRENCY_SUFFIX_AMOUNT_PATTERN = Regex(
-        """(?i)\b([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*(₹|rs\.?|inr|rupees?)\b"""
+        """(?i)\b([0-9][0-9,]*(?:\.[0-9]+)?)(?:/-)?\s*(₹|rs\.?|inr|rupees?)\b"""
     )
 
     // Numbers preceded directly by action verbs (without currency symbols)
     private val ACTION_PRECEDED_AMOUNT_PATTERN = Regex(
-        """(?i)\b(?:debited|debit|credited|credit|paid|spent|sent|transferred|withdrawn|deposited|refunded|deducted|received|payment of|txn of|transfer of)\s*(?:by|of|for|is|:)?\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b"""
+        """(?i)\b(?:debited|debit|credited|credit|paid|spent|sent|transferred|withdrawn|deposited|refunded|deducted|received|payment of|txn of|transfer of)\s*(?:by|of|for|is|:)?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\b"""
+    )
+
+    // Valid Indian/Western comma grouping (reject malformed e.g. "1,2,34.00")
+    private val VALID_AMOUNT_NUMBER = Regex("""^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{2,3})*)(?:\.[0-9]{1,2})?$""")
+
+    // Post-labeled inline secondary spans (e.g. "including Rs.10 fee", "got Rs.50 cashback", "+ Rs.90 GST")
+    private val SUFFIX_SECONDARY_AMOUNT_PATTERN = Regex(
+        """(?i)(?:\b(?:including|with|plus|got|earned|saved)\s+|\+\s*)(?:(?:rs\.?|inr|₹)\s*)?([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s+(fee|charges?|gst|cgst|sgst|tax|vat|cashback|discount|off)\b"""
+    )
+
+    // Universal inline secondary labeled monetary spans (Phase 1.8 EXT-001 / FND-006 / EXT-015).
+    // Works with OR without currency markers, with dot/colon/slash punctuation, BEFORE or AFTER the primary transaction!
+    private val INLINE_SECONDARY_AMOUNT_PATTERN = Regex(
+        """(?i)\b(available\s+bal(?:ance)?|avl\.?\s*bal(?:ance)?|closing\s+bal(?:ance)?|opening\s+bal(?:ance)?|ledger\s+bal(?:ance)?|remaining\s+bal(?:ance)?|rem\.?\s*bal(?:ance)?|current\s+bal(?:ance)?|clear\s+bal(?:ance)?|a/c\s+bal(?:ance)?|acc(?:ount)?\s+bal(?:ance)?|bal(?:ance)?|available\s+(?:credit\s+)?(?:limit|lmt)|avl\.?\s*(?:limit|lmt)|credit\s+limit|card\s+limit|daily\s+limit|transaction\s+limit|transfer\s+limit|minimum\s+(?:amount\s+)?due|min\.?\s+due|total\s+due|outstanding\s+(?:bill|amount|balance)|convenience\s+fee|processing\s+fee|transaction\s+fee|service\s+charge|surcharge|fee(?:\s+of)?|cgst|sgst|gst|vat|tax|got|earned|you\s+saved|discount)\s*(?:is|of|[:=-])?\s*(?:(?:rs\.?|inr|₹)\s*)?([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?:\s*(lakhs?|lacs?|crores?))?(?:\s+(?:cashback|rewards?|discount|off|fee|charges?|gst|tax))?\b"""
     )
 
     // Context detection patterns for amount categorization
-    // Bank alerts often omit punctuation before the balance or remaining card limit.
     private val INLINE_LEDGER_FIELD = Regex(
-        """(?i)\b(?:(?:available|avl|closing|remaining|current|ledger)\s+(?:bal(?:ance)?|limit|lmt)|bal(?:ance)?|credit\s+limit)\s*(?:is|[:=-])?\s*(?=(?:rs\.?|inr|₹)\s*\d)"""
+        """(?i)\b(?:(?:available|avl\.?|closing|opening|remaining|rem\.?|current|ledger)\s+(?:bal(?:ance)?|limit|lmt)|a/c\s+bal(?:ance)?|bal(?:ance)?|credit\s+limit|minimum\s+(?:amount\s+)?due|min\.?\s+due|total\s+due|outstanding\s+(?:bill|amount|balance)|convenience\s+fee|processing\s+fee|service\s+charge|gst|cgst|sgst|tax|vat)\s*(?:is|of|[:=-])?"""
     )
 
     private val BALANCE_CONTEXT_PATTERN = Regex(
@@ -77,7 +90,7 @@ object StructuredTransactionExtractor {
     )
 
     private val TRANSACTION_ACTION_CONTEXT_PATTERN = Regex(
-        """(?i)\b(paid|debited|debit(?!\s*(?:card|limit|offer|option))|spent|sent|transferred|credited|credit(?!\s*(?:card|limit|score|bill|line|facility|offer|option))|received|withdrawn|deposited|refunded|deducted|payment of|txn of|transfer of|purchase|order payment|payment successful|transaction successful|recharge(?:d)?\s+(?:was\s+|is\s+|has been\s+)?(?:successful|completed)|recharge of)\b"""
+        """(?i)\b(paid|debited|debit(?!\s*(?:card|limit|offer|option))|spent|sent|transferred|credited|credit(?!\s*(?:card|limit|score|bill|line|facility|offer|option))|received|withdrawn|withdrawal|deposited|refunded|deducted|charged|payment of|txn of|transfer of|purchase|order payment|payment successful|transaction successful|recharge(?:d)?\s+(?:was\s+|is\s+|has been\s+)?(?:successful|completed)|recharge of)\b"""
     )
 
     private val PLAN_OR_OFFER_CONTEXT_PATTERN = Regex(
@@ -86,9 +99,9 @@ object StructuredTransactionExtractor {
 
     private val INR_CURRENCY_MARKER = Regex("""(?i)(?:₹|\binr\b|\brs\.?(?=\s|\d|$)|\brupees?\b)""")
 
-    // Status patterns
+    // Status patterns (avoid matching "Processing Fee" as PENDING, EXT-008/027)
     private val STATUS_PENDING_PATTERN = Regex(
-        """(?i)\b(payment pending|transaction pending|pending|in progress|processing)\b"""
+        """(?i)\b(payment pending|transaction pending|pending|in progress|processing(?!\s+fee))\b"""
     )
 
     private val STATUS_REFUNDED_PATTERN = Regex(
@@ -170,7 +183,7 @@ object StructuredTransactionExtractor {
 
     // Context prefix immediately preceding a masked candidate that indicates non-account metadata (reference, OTP, PIN)
     private val NON_ACCOUNT_PREFIX_PATTERN = Regex(
-        """(?i)\b(?:ref\s*(?:no\.?|num(?:ber)?\.?)?|refno\.?|reference\s*(?:no\.?|num(?:ber)?\.?)?|txn\s*(?:id)?|transaction\s*(?:id)?|utr|rrn|otp|pin|code)\s*[:\-#]?\s*$"""
+        """(?i)\b(?:ref\s*(?:no\.?|num(?:ber)?\.?)?|refno\.?|reference\s*(?:no\.?|num(?:ber)?\.?)?|txn\s*(?:id)?|transaction\s*(?:id)?|utr|rrn|otp|pin|code|order\s*(?:id|no\.?)?|inv(?:oice)?\s*(?:id|no\.?)?|receipt\s*(?:no\.?)?|mobile\s*(?:no\.?)?|mob\s*(?:no\.?)?|phone\s*(?:no\.?)?|upi\s*(?:id)?|vpa|bill\s*(?:no\.?)?|loan\s*(?:no\.?)?|policy\s*(?:no\.?)?|folio\s*(?:no\.?)?)\s*[:\-#]?\s*$"""
     )
 
     private val CARD_SUFFIX_PATTERN = Regex(
@@ -263,9 +276,10 @@ object StructuredTransactionExtractor {
                     continue
                 }
                 val segDnaProfile = TransactionDnaVerifier.verify(segment, packageName = notification.packageName)
-                if (!segDnaProfile.meetsExtractionThreshold && !notifDnaProfile.meetsExtractionThreshold) {
-                    continue
-                }
+                // EXT-032: When a multi-line message is anchored overall, allow concise sibling lines
+                // (e.g. "Paid Rs.500 to Amazon\nPaid Rs.200 to Uber") to inherit anchor, while still dropping
+                // pure unanchored lines that failed EventGate above.
+                val finalProfile = if (segDnaProfile.meetsExtractionThreshold) segDnaProfile else notifDnaProfile
                 val candidate = extractFromSegment(
                     segmentText = segment,
                     wholeNotification = notification,
@@ -273,7 +287,6 @@ object StructuredTransactionExtractor {
                     totalSegments = segments.size
                 )
                 if (candidate != null) {
-                    val finalProfile = if (segDnaProfile.meetsExtractionThreshold) segDnaProfile else notifDnaProfile
                     candidates.add(candidate.copy(eventAssessment = segAssessment, confidenceProfile = finalProfile))
                 }
             }
@@ -397,8 +410,27 @@ object StructuredTransactionExtractor {
         return listOf(fullText)
     }
 
+    private fun isSameAccountConflictingPair(fullText: String): Boolean {
+        val txLines = fullText.split('\n').map { it.trim() }.filter { it.isNotBlank() && hasTransactionActionOrAmount(it) && !isPureSummaryLine(it) }
+        if (txLines.size != 1) return false
+        val line = txLines.single()
+        val hasDebit = Regex("""(?i)\b(?:debited|debit)\b""").containsMatchIn(line)
+        val hasCredit = Regex("""(?i)\b(?:credited|credit)\b""").containsMatchIn(line)
+        if (!hasDebit || !hasCredit) return false
+        if (Regex("""(?i)\b(?:reversed|reversal|refund|cashback)\b""").containsMatchIn(line)) return false
+        val accts = EXPLICIT_ACCOUNT_PATTERN.findAll(line)
+            .mapNotNull { it.groups[1]?.value?.let { d -> d.filter(Char::isDigit).takeLast(4) } }
+            .toSet()
+        val amts = CURRENCY_PREFIX_AMOUNT_PATTERN.findAll(line)
+            .mapNotNull { parseExactAmount(it.groups[2]?.value.orEmpty(), it.groups[3]?.value) }
+            .toSet()
+        // Ignore abbreviation/decimal dots like "Rs.300" or "300.00"; only skip multi-sentence texts with ". "
+        val hasSentenceBoundary = Regex("""(?<!\bRs)(?<!\bNo)(?<!\bAmt)\.\s+\S""", RegexOption.IGNORE_CASE).containsMatchIn(line)
+        return accts.size <= 1 && amts.size == 1 && !hasSentenceBoundary
+    }
+
     private fun splitIntoActionClauses(fullText: String): List<String> {
-        val clauseRegex = Regex("""(?<=[.!?;])\s+(?=(?:transaction\s*[0-9]*\s*[:\-]?\s*)?(?:(?:₹|rs\.?|inr)\s*[0-9]+.*?\b(?:paid|debited|spent|sent|transferred|credited|received|refunded)\b|(?:paid|debited|spent|sent|transferred|credited|received|refunded|payment of|txn of|transfer of)\b))""", RegexOption.IGNORE_CASE)
+        val clauseRegex = Regex("""(?<=[.!?;,])\s+(?=(?:transaction\s*[0-9]*\s*[:\-]?\s*)?(?:(?:(?:a/c|acct|acc|account|card)\s+[x*]*\d{3,6}\s+)|(?:₹|rs\.?|inr)\s*[0-9]+.*?\b(?:paid|debited|debit|spent|sent|transferred|credited|credit|received|refunded|charged|deducted|withdrawn|deposited)\b|(?:paid|debited|debit|spent|sent|transferred|credited|credit|received|refunded|charged|deducted|withdrawn|deposited|payment of|txn of|transfer of)\b))""", RegexOption.IGNORE_CASE)
         val clauses = fullText.split(clauseRegex).map { it.trim() }.filter { it.isNotBlank() }
         if (clauses.size > 1) {
             val valid = clauses.filter { hasTransactionActionOrAmount(it) && !isPureSummaryLine(it) }
@@ -407,10 +439,26 @@ object StructuredTransactionExtractor {
             }
         }
 
-        val conjRegex = Regex("""\s+(?:and|&)\s+(?=(?:transaction\s*[0-9]*\s*[:\-]?\s*)?(?:paid|debited|spent|sent|transferred|credited|received|refunded|payment of|txn of|transfer of|(?:₹|rs\.?|inr)\s*[0-9]+)\b)""", RegexOption.IGNORE_CASE)
+        // X097: Do NOT split a single-sentence same-account contradictory debit+credit pair of identical amount
+        // (e.g. "A/c XX4821 debited Rs.300 and credited Rs.300") so conflicting-direction guard catches it!
+        if (isSameAccountConflictingPair(fullText)) {
+            return listOf(fullText)
+        }
+
+        val conjRegex = Regex("""\s+(?:and|&)\s+(?=(?:transaction\s*[0-9]*\s*[:\-]?\s*)?(?:paid|debited|debit|spent|sent|transferred|credited|credit|received|refunded|charged|deducted|withdrawn|deposited|payment of|txn of|transfer of|(?:₹|rs\.?|inr)\s*[0-9]+)\b)""", RegexOption.IGNORE_CASE)
         val conjClauses = fullText.split(conjRegex).map { it.trim() }.filter { it.isNotBlank() }
         if (conjClauses.size > 1) {
-            val valid = conjClauses.filter { hasTransactionActionOrAmount(it) && !isPureSummaryLine(it) }
+            // Propagate leading verb to a second amount sharing the verb (e.g. "Paid Rs.500 and Rs.200 to Ravi")
+            val leadVerb = Regex("""(?i)\b(paid|debited|credited|spent|sent|transferred|received)\b""").find(conjClauses.first())?.value
+            val normalized = conjClauses.mapIndexed { idx, part ->
+                if (idx > 0 && leadVerb != null &&
+                    !Regex("""(?i)\b(paid|debited|debit|spent|sent|transferred|credited|credit|received|refunded|charged|deducted|withdrawn|deposited|fee|gst|tax|cashback)\b""").containsMatchIn(part) &&
+                    (CURRENCY_PREFIX_AMOUNT_PATTERN.containsMatchIn(part) || CURRENCY_SUFFIX_AMOUNT_PATTERN.containsMatchIn(part))
+                ) {
+                    "$leadVerb $part"
+                } else part
+            }
+            val valid = normalized.filter { hasTransactionActionOrAmount(it) && !isPureSummaryLine(it) }
             if (valid.size > 1) {
                 return valid
             }
@@ -420,7 +468,7 @@ object StructuredTransactionExtractor {
     }
 
     private fun hasTransactionActionOrAmount(line: String): Boolean {
-        val hasAction = Regex("""(?i)\b(paid|debited|spent|sent|transferred|credited|received|refunded|payment|txn)\b""").containsMatchIn(line)
+        val hasAction = Regex("""(?i)\b(paid|debited|debit|spent|sent|transferred|credited|credit|received|refunded|charged|deducted|withdrawn|withdrawal|deposited|reversed|reversal|fee|payment|txn)\b""").containsMatchIn(line)
         val hasAmount = CURRENCY_PREFIX_AMOUNT_PATTERN.containsMatchIn(line) ||
                 CURRENCY_SUFFIX_AMOUNT_PATTERN.containsMatchIn(line) ||
                 ACTION_PRECEDED_AMOUNT_PATTERN.containsMatchIn(line)
@@ -429,9 +477,10 @@ object StructuredTransactionExtractor {
 
     private fun isPureSummaryLine(line: String): Boolean {
         val trimmed = line.trim()
-        val isTotalOnly = Regex("""(?i)^(?:grand\s+)?total\s*[:\-]?\s*(?:(?:rs\.?|inr|₹)\s*)?[0-9,]+(?:\.[0-9]{1,2})?\s*[.!?]?$""").matches(trimmed)
-        val isBalanceOnly = Regex("""(?i)^(?:available\s+balance|avl\s+bal|balance|bal)\s*[:\-]?\s*(?:(?:rs\.?|inr|₹)\s*)?[0-9,]+(?:\.[0-9]{1,2})?\s*[.!?]?$""").matches(trimmed)
-        return isTotalOnly || isBalanceOnly
+        val isTotalOnly = Regex("""(?i)^(?:grand\s+)?total(?:\s+spent)?\s*[:\-]?\s*(?:(?:rs\.?|inr|₹)\s*)?[0-9,]+(?:\.[0-9]{1,2})?(?:\s+(?:today|this\s+(?:week|month|year)))?\s*[.!?]?$""").matches(trimmed)
+        val isYouSpentSummary = Regex("""(?i)^you\s+(?:have\s+)?spent\s+(?:(?:rs\.?|inr|₹)\s*)?[0-9,]+(?:\.[0-9]{1,2})?\s+(?:today|this\s+(?:week|month|year)|in\s+total)\s*[.!?]?$""").matches(trimmed)
+        val isBalanceOnly = Regex("""(?i)^(?:available\s+balance|avl\.?\s*bal(?:ance)?|balance|bal)\s*[:\-]?\s*(?:(?:rs\.?|inr|₹)\s*)?[0-9,]+(?:\.[0-9]{1,2})?\s*[.!?]?$""").matches(trimmed)
+        return isTotalOnly || isYouSpentSummary || isBalanceOnly
     }
 
     private fun extractFromSegment(
@@ -632,6 +681,39 @@ object StructuredTransactionExtractor {
         var hasCurrencyMarker: Boolean = false
     )
 
+    private fun parseExactAmount(rawNum: String, unit: String? = null): Double? {
+        val trimmed = rawNum.trim()
+        if (!VALID_AMOUNT_NUMBER.matches(trimmed)) return null // Rejects malformed commas & 3+ decimal digits (EXT-008)
+        val clean = trimmed.replace(",", "")
+        var bd = clean.toBigDecimalOrNull() ?: return null
+        if (!unit.isNullOrBlank()) {
+            val mult = when (unit.lowercase()) {
+                "lakh", "lakhs", "lac", "lacs" -> java.math.BigDecimal(100_000)
+                "crore", "crores" -> java.math.BigDecimal(10_000_000)
+                else -> java.math.BigDecimal.ONE
+            }
+            bd = bd.multiply(mult)
+        }
+        if (bd.signum() <= 0) return null
+        // Reject overflow above Long.MAX_VALUE / 100 paise
+        val maxRupees = java.math.BigDecimal("90000000000000")
+        if (bd > maxRupees) return null
+        return bd.toDouble()
+    }
+
+    private fun classifyInlineLabel(label: String): SecondaryAmountType {
+        val l = label.lowercase()
+        return when {
+            l.contains("bal") -> SecondaryAmountType.BALANCE
+            l.contains("limit") || l.contains("lmt") -> SecondaryAmountType.LIMIT
+            l.contains("fee") || l.contains("charge") || l.contains("surcharge") -> SecondaryAmountType.FEE
+            l.contains("gst") || l.contains("tax") || l.contains("vat") -> SecondaryAmountType.TAX_OR_GST
+            l.contains("discount") -> SecondaryAmountType.DISCOUNT
+            l.contains("cashback") || l.contains("got") || l.contains("earned") || l.contains("saved") -> SecondaryAmountType.CASHBACK
+            else -> SecondaryAmountType.OTHER // due / outstanding amounts (EXT-015)
+        }
+    }
+
     private fun extractAmount(
         text: String,
         secondaryAmounts: MutableList<SecondaryAmount>,
@@ -642,29 +724,45 @@ object StructuredTransactionExtractor {
         }
 
         val candidates = mutableListOf<ParsedAmountCandidate>()
+        // Step 0 (EXT-001 / FND-006 / EXT-015): Extract & exclude ALL inline secondary labeled fields FIRST,
+        // whether BEFORE or AFTER the primary transaction and WITH or WITHOUT repeated currency markers!
+        val secondarySpans = mutableListOf<IntRange>()
+        for (match in INLINE_SECONDARY_AMOUNT_PATTERN.findAll(text)) {
+            val label = match.groups[1]?.value ?: continue
+            val numStr = match.groups[2]?.value ?: continue
+            val unit = match.groups[3]?.value
+            val parsed = parseExactAmount(numStr, unit) ?: continue
+            val secType = classifyInlineLabel(label)
+            secondarySpans.add(match.range)
+            secondaryAmounts.add(SecondaryAmount(secType, parsed, match.value.trim(), match.value.trim()))
+        }
+        for (match in SUFFIX_SECONDARY_AMOUNT_PATTERN.findAll(text)) {
+            if (secondarySpans.any { match.range.first <= it.last && match.range.last >= it.first }) continue
+            val numStr = match.groups[1]?.value ?: continue
+            val label = match.groups[2]?.value ?: continue
+            val parsed = parseExactAmount(numStr) ?: continue
+            secondarySpans.add(match.range)
+            secondaryAmounts.add(SecondaryAmount(classifyInlineLabel(label), parsed, match.value.trim(), match.value.trim()))
+        }
 
         val ledgerFields = INLINE_LEDGER_FIELD.findAll(text).map { it.range.first }.toSet()
 
-        // Helper to extract clause containing a range (split by sentence boundaries and newlines)
+        fun overlapsSecondary(start: Int, end: Int): Boolean =
+            secondarySpans.any { start <= it.last && end >= it.first }
+
         fun findClause(start: Int, end: Int): String {
             fun isSentenceBoundary(index: Int): Boolean {
                 if (index in ledgerFields) return true
                 val c = text[index]
                 if (c == '\n' || c == ';') return true
                 if (c == '.') {
-                    // Do not split within decimals (e.g. 2500.00)
                     if (index + 1 < text.length && text[index + 1].isDigit()) return false
-                    // Do not split after "Rs."
                     if (index >= 2 && text.substring(maxOf(0, index - 2), index).equals("rs", ignoreCase = true)) return false
-                    // Do not split after "A/c."
                     if (index >= 3 && text.substring(maxOf(0, index - 3), index).equals("a/c", ignoreCase = true)) return false
-                    // Boundary when followed by whitespace or at text boundary
                     if (index + 1 == text.length || text[index + 1].isWhitespace()) return true
                 }
                 return false
             }
-
-            // Find closest sentence boundary before start
             var clauseStart = 0
             for (i in (start - 1) downTo 0) {
                 if (isSentenceBoundary(i)) {
@@ -672,7 +770,6 @@ object StructuredTransactionExtractor {
                     break
                 }
             }
-            // Find closest sentence boundary after end
             var clauseEnd = text.length
             for (i in end until text.length) {
                 if (isSentenceBoundary(i)) {
@@ -683,11 +780,27 @@ object StructuredTransactionExtractor {
             return text.substring(clauseStart, clauseEnd).trim()
         }
 
-        // 1. Check Currency-Prefixed amounts (e.g. ₹500, Rs. 1,200)
+        // Check for negative-prefixed amounts (EXT-008: never flip "-Rs.500" into "+500"!)
+        fun isNegativePrefixed(start: Int): Boolean {
+            if (start <= 0) return false
+            val prev = text[start - 1]
+            if (prev == '-') {
+                val beforePrev = if (start >= 2) text[start - 2] else ' '
+                // Exclude bank/SMS dash separators like "Bank-Rs.500" or "Txn - Rs.500"
+                return beforePrev.isWhitespace() || beforePrev == ':' || beforePrev == '(' || start == 1
+            }
+            return false
+        }
+
+        // 1. Check Currency-Prefixed amounts (e.g. ₹500, Rs. 1,200, Rs 10 lakh)
         for (match in CURRENCY_PREFIX_AMOUNT_PATTERN.findAll(text)) {
+            if (overlapsSecondary(match.range.first, match.range.last)) continue
+            if (isNegativePrefixed(match.range.first)) return null // Ambiguous negative amount -> Review
             val numStr = match.groups[2]?.value ?: continue
-            val clean = numStr.replace(",", "")
-            val parsed = clean.toDoubleOrNull() ?: continue
+            val unit = match.groups[3]?.value
+            // Reject negative sign inside currency marker e.g. "Rs.-500"
+            if (match.value.contains(".-") || match.value.contains(" -")) return null
+            val parsed = parseExactAmount(numStr, unit) ?: return null // Reject malformed decimals/commas -> Review
             val clause = findClause(match.range.first, match.range.last)
 
             candidates.add(
@@ -702,13 +815,12 @@ object StructuredTransactionExtractor {
             )
         }
 
-        // 2. Check Currency-Suffixed amounts (e.g. 500 INR, 500 Rs)
+        // 2. Check Currency-Suffixed amounts (e.g. 500 INR, 500/- INR, 0.50 rupees)
         for (match in CURRENCY_SUFFIX_AMOUNT_PATTERN.findAll(text)) {
-            // Avoid duplicate range
+            if (overlapsSecondary(match.range.first, match.range.last)) continue
             if (candidates.any { it.startIndex == match.range.first }) continue
             val numStr = match.groups[1]?.value ?: continue
-            val clean = numStr.replace(",", "")
-            val parsed = clean.toDoubleOrNull() ?: continue
+            val parsed = parseExactAmount(numStr) ?: return null
             val clause = findClause(match.range.first, match.range.last)
 
             candidates.add(
@@ -723,28 +835,40 @@ object StructuredTransactionExtractor {
             )
         }
 
-        // 3. Check Action-Preceded amounts without currency (e.g. "debited by 250", "debited by 10.00")
+        // 3. Check Action-Preceded amounts without currency (e.g. "debited by 250.0")
         for (match in ACTION_PRECEDED_AMOUNT_PATTERN.findAll(text)) {
+            if (overlapsSecondary(match.range.first, match.range.last)) continue
             val numStr = match.groups[1]?.value ?: continue
-            val clean = numStr.replace(",", "")
-            val parsed = clean.toDoubleOrNull() ?: continue
-            if (parsed <= 0.0) continue
-
-            // Ensure not a phone number or reference number (10+ digits without decimal point)
-            if (clean.length >= 10 && !clean.contains(".")) continue
-
-            // Ensure not inside already matched currency amount or account suffix
             val numStart = match.value.lastIndexOf(numStr) + match.range.first
+            val numEnd = numStart + numStr.length
+            // EXT-009: Reject dates (20-11-26), times (10:30), phone country codes (+91), and numeric IDs
+            if (numStart > 0 && text[numStart - 1] == '+') continue
+            if (numEnd < text.length && (text[numEnd] == '-' || text[numEnd] == '/' || text[numEnd] == ':')) continue
+            val clean = numStr.replace(",", "")
+            if (clean.length >= 10 && !clean.contains(".")) continue
+            val intVal = clean.toLongOrNull()
+            // Reject 4-digit year (e.g. "Refunded 2026 summary") without currency marker
+            if (intVal != null && intVal in 1900L..2100L && !clean.contains(".")) {
+                val after = text.substring(numEnd).trimStart()
+                if (after.startsWith("summary", true) || after.startsWith("statement", true) || after.startsWith("bill", true)) continue
+            }
+            // Reject 6-digit OTP when followed by otp/pin/code
+            if (intVal != null && clean.length in 4..8 && !clean.contains(".")) {
+                val after = text.substring(numEnd).trimStart().lowercase()
+                if (after.startsWith("otp") || after.startsWith("pin") || after.startsWith("code")) continue
+            }
+
+            val parsed = parseExactAmount(numStr) ?: continue
             if (candidates.any { numStart >= it.startIndex && numStart <= it.endIndex }) continue
 
-            // Ensure text between action verb and number does not contain account/card/ref markers
             val verbToNum = match.value.substring(0, match.value.lastIndexOf(numStr))
-            if (verbToNum.contains("a/c", ignoreCase = true) ||
-                verbToNum.contains("account", ignoreCase = true) ||
-                verbToNum.contains("card", ignoreCase = true) ||
-                verbToNum.contains("ref", ignoreCase = true) ||
-                verbToNum.contains("vpa", ignoreCase = true) ||
-                verbToNum.contains("xx", ignoreCase = true)) {
+            if (verbToNum.contains("a/c", true) || verbToNum.contains("account", true) ||
+                verbToNum.contains("card", true) || verbToNum.contains("ref", true) ||
+                verbToNum.contains("utr", true) || verbToNum.contains("rrn", true) ||
+                verbToNum.contains("otp", true) || verbToNum.contains("pin", true) ||
+                verbToNum.contains("order", true) || verbToNum.contains("invoice", true) ||
+                verbToNum.contains("inv", true) || verbToNum.contains("vpa", true) ||
+                verbToNum.contains("xx", true)) {
                 continue
             }
 
@@ -761,25 +885,29 @@ object StructuredTransactionExtractor {
             )
         }
 
-        // Categorize each candidate using its isolated clause and immediate local context
+        // Categorize remaining (already secondary-scrubbed!) candidates.
+        // Do NOT falsely taint primary cashback credits (e.g. "Cashback of ₹50 credited") as secondary!
+        val isStandaloneCashbackCredit = Regex("""(?i)\b(?:cashback\s+of|cashback\s+credited|cashback\s+received)\b""").containsMatchIn(text) &&
+            Regex("""(?i)\b(?:credited|received|added)\b""").containsMatchIn(text) &&
+            !Regex("""(?i)\b(?:paid|debited|spent|charged|deducted)\b""").containsMatchIn(text)
+
         for (candidate in candidates) {
             val clause = candidate.clauseSnippet
-
-            candidate.isBalance = BALANCE_CONTEXT_PATTERN.containsMatchIn(clause)
-            candidate.isLimit = LIMIT_CONTEXT_PATTERN.containsMatchIn(clause)
-            candidate.isFee = FEE_CONTEXT_PATTERN.containsMatchIn(clause)
-            candidate.isCashback = CASHBACK_CONTEXT_PATTERN.containsMatchIn(clause)
-            candidate.isTax = TAX_CONTEXT_PATTERN.containsMatchIn(clause)
-            candidate.isTotal = TOTAL_CONTEXT_PATTERN.containsMatchIn(clause)
-
-            candidate.hasActionVerb = TRANSACTION_ACTION_CONTEXT_PATTERN.containsMatchIn(clause)
-            val isConditionalOffer = Regex("""(?i)\bpay\s+(?:rs\.?|inr|₹)?\s*\d+.*(?:and get|to get|and receive)\b""").containsMatchIn(clause)
-            candidate.isPlanOrOffer = (PLAN_OR_OFFER_CONTEXT_PATTERN.containsMatchIn(clause) || isConditionalOffer) && !candidate.hasActionVerb
-
-            // If an action verb exists in the clause and it's not explicitly labeled balance/fee/tax/cashback/limit
-            if (candidate.hasActionVerb && !candidate.isBalance && !candidate.isFee && !candidate.isTax && !candidate.isCashback && !candidate.isLimit) {
-                // e.g. "₹500 paid" in "₹500 paid. GST ₹90. Total ₹590."
-            }
+            // Only apply balance/limit/fee/tax flags if the label is NOT already consumed in secondarySpans
+            val cleanClause = SUFFIX_SECONDARY_AMOUNT_PATTERN.replace(
+                INLINE_SECONDARY_AMOUNT_PATTERN.replace(clause, " "),
+                " "
+            )
+            candidate.isBalance = BALANCE_CONTEXT_PATTERN.containsMatchIn(cleanClause)
+            candidate.isLimit = LIMIT_CONTEXT_PATTERN.containsMatchIn(cleanClause)
+            val isStandaloneFeeDebit = Regex("""(?i)\bfee\s+(?:charged|debited|deducted)\b""").containsMatchIn(cleanClause)
+            candidate.isFee = !isStandaloneFeeDebit && FEE_CONTEXT_PATTERN.containsMatchIn(cleanClause)
+            candidate.isCashback = !isStandaloneCashbackCredit && CASHBACK_CONTEXT_PATTERN.containsMatchIn(cleanClause)
+            candidate.isTax = TAX_CONTEXT_PATTERN.containsMatchIn(cleanClause)
+            candidate.isTotal = TOTAL_CONTEXT_PATTERN.containsMatchIn(cleanClause)
+            candidate.hasActionVerb = TRANSACTION_ACTION_CONTEXT_PATTERN.containsMatchIn(cleanClause)
+            val isConditionalOffer = Regex("""(?i)\bpay\s+(?:rs\.?|inr|₹)?\s*\d+.*(?:and get|to get|and receive)\b""").containsMatchIn(cleanClause)
+            candidate.isPlanOrOffer = (PLAN_OR_OFFER_CONTEXT_PATTERN.containsMatchIn(cleanClause) || isConditionalOffer) && !candidate.hasActionVerb
         }
 
         // Record secondary amounts
@@ -847,10 +975,10 @@ object StructuredTransactionExtractor {
     ): TransactionStatus? {
         val status = when {
             PaymentFailure.declined.containsMatchIn(text) -> TransactionStatus.DECLINED
-            PaymentFailure.failed.containsMatchIn(text) -> TransactionStatus.FAILED
+            PaymentFailure.failed.containsMatchIn(text) && !PaymentFailure.isPriorAttemptOnly(text) -> TransactionStatus.FAILED
             STATUS_PENDING_PATTERN.containsMatchIn(text) -> TransactionStatus.PENDING
             STATUS_REVERSED_PATTERN.containsMatchIn(text) -> TransactionStatus.REVERSED
-            STATUS_REFUNDED_PATTERN.containsMatchIn(text) -> TransactionStatus.REFUNDED
+            STATUS_REFUNDED_PATTERN.containsMatchIn(text) && !PaymentReturn.isFutureOrInitiated(text) -> TransactionStatus.REFUNDED
             STATUS_SUCCESS_PATTERN.containsMatchIn(text) -> TransactionStatus.SUCCESS
             else -> null
         }
@@ -967,16 +1095,30 @@ object StructuredTransactionExtractor {
             return TransactionDirection.DEBIT
         }
 
-        // 2c. Explicit user account credited vs debited dominance
-        val hasSenderDebit = Regex("""\bdebited\s+from\s+(?:sender|remitter|[a-zA-Z0-9.\-_]+@)""", RegexOption.IGNORE_CASE).containsMatchIn(text)
-        val hasMerchantPayeeCredit = Regex("""\bcredited\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@)""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        // 2b-bis. Cashback credit referencing an earlier purchase (e.g. "Rs.200 cashback received for Rs.2000 purchase")
+        if (Regex("""(?i)\bcashback\s+(?:of\s+(?:rs\.?|inr|₹)?\s*[\d,.]+\s+)?(?:received|credited)\b""").containsMatchIn(text) &&
+            !Regex("""(?i)\b(?:paid|debited|spent|charged|deducted)\b""").containsMatchIn(text)
+        ) {
+            evidenceMap["direction"] = FieldEvidence(
+                fieldName = "direction",
+                extractedValue = TransactionDirection.CREDIT.name,
+                sourceSnippet = "Cashback credited/received",
+                ruleOrPattern = "CASHBACK_CREDIT"
+            )
+            return TransactionDirection.CREDIT
+        }
+
+        // 2c. Explicit user account credited vs debited dominance (ignore future passive phrases like "will be debited")
+        val directionText = Regex("""(?i)\b(?:will|would|may|might|shall|to)\s+be\s+(?:debited|credited|deducted|charged|refunded|reversed)\b""").replace(text, " ")
+        val hasSenderDebit = Regex("""\bdebited\s+from\s+(?:sender|remitter|[a-zA-Z0-9.\-_]+@)""", RegexOption.IGNORE_CASE).containsMatchIn(directionText)
+        val hasMerchantPayeeCredit = Regex("""\bcredited\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@)""", RegexOption.IGNORE_CASE).containsMatchIn(directionText)
 
         val isUserAccountCredited = (Regex(
-            """(?i)\b(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b.*?\b(?:is\s+|was\s+|has been\s+)?credited\b|\b(?:is\s+|was\s+|has been\s+)?credited\s+(?:in|into|to|with|by|for|on)\s+(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b|\bcredited\s+to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet)\b|\bcredited\s+to\s+[x*]*\d{3,6}\b|\bpayment\s+(?:of\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?(?:/-)?\s+)?to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet)\b"""
-        ).containsMatchIn(text)) && !hasMerchantPayeeCredit && !hasPrimarySpendWithCashback
+            """(?i)\b(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b.*?\b(?:is\s+|was\s+|has been\s+)?credited\b|\b(?:is\s+|was\s+|has been\s+)?credited\s+(?:in|into|to|with|by|for|on)\s+(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b|\bcredited\s+to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet)\b|\bcredited\s+to\s+[x*]*\d{3,6}\b|\b(?:payment|transfer)\s+(?:of\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?(?:/-)?\s+)?to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet)\b|\btransferred\s+to\s+(?:your\s+|my\s+)?(?:a/c|acct|acc|account|wallet)\b"""
+        ).containsMatchIn(directionText)) && !hasMerchantPayeeCredit && !hasPrimarySpendWithCashback
         val isUserAccountDebited = (Regex(
             """(?i)\b(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b.*?\b(?:is\s+|was\s+|has been\s+)?debited\b|\b(?:is\s+|was\s+|has been\s+)?debited\s+(?:from|in|by|for)\s+(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b|\bdebited\s+from\s+[x*]*\d{3,6}\b"""
-        ).containsMatchIn(text)) && !hasSenderDebit
+        ).containsMatchIn(directionText)) && !hasSenderDebit
 
         if (isUserAccountCredited && !isUserAccountDebited) {
             evidenceMap["direction"] = FieldEvidence(
@@ -1010,8 +1152,8 @@ object StructuredTransactionExtractor {
             return TransactionDirection.CREDIT
         }
 
-        val hasDebitWord = Regex("""(?i)\b(debited|debit(?!\s*(?:card|ending|limit|offer|option))|paid|spent|withdrawn|made on|payment\s+to\s+(?!(?:your|my)\s+(?:a/c|account|wallet))|credited\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))\b""").containsMatchIn(text)
-        val hasCreditWord = Regex("""(?i)\b(credited(?!\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))|credit(?!\s*(?:card|score|limit|bill|line|facility|offer|option))|deposited|received|refunded)\b""").containsMatchIn(text)
+        val hasDebitWord = Regex("""(?i)\b(debited|debit(?!\s*(?:card|ending|limit|offer|option))|dr(?=\s+(?:from|to|a/c))|paid|spent|withdrawn|withdrawal|deducted|charged|made on|payment\s+to\s+(?!(?:your|my)\s+(?:a/c|account|wallet))|credited\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))\b""").containsMatchIn(directionText)
+        val hasCreditWord = Regex("""(?i)\b(credited(?!\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))|credit(?!\s*(?:card|score|limit|bill|line|facility|offer|option))|cr(?=\s+(?:to|in|into|a/c))|deposited|received|refunded)\b""").containsMatchIn(directionText)
 
         // Ambiguous when both debit and credit words are present
         if (hasDebitWord && hasCreditWord) {
@@ -1036,8 +1178,8 @@ object StructuredTransactionExtractor {
             return gateAssessment.directionHint
         }
 
-        val hasDebitExplicit = Regex("""(?i)\b(paid to|sent to(?!\s+(?:your|my))|transferred to(?!\s+(?:your|my))|debited from|spent at|spent on|purchase at|paid at|debited by|debited for|paid using|is debited|was debited|has been debited|debited|debit(?!\s*(?:card|limit|offer|option))|payment\s+made|made on(?:\s+[A-Za-z0-9 &._-]+)?\s+card|payment\s+to\s+(?!(?:your|my)\s+(?:a/c|acct|acc|account|wallet))[A-Za-z0-9 &._-]+|credited\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))\b""").containsMatchIn(text)
-        val hasCreditExplicit = Regex("""(?i)\b(received from|credited to\s+(?:(?:your|my|our)\s+(?:a/c|account|wallet)|[x*]*\d{3,6})|credited in|credited into|credited with|credited by|credited for|deposited|refund of .* received|cashback received|cashback credited|is credited|was credited|has been credited|credited(?!\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))|credit(?!\s*(?:card|limit|score|bill|line|facility|offer|option))|added to wallet|added to your (?:account|a/c|wallet)|payment\s+to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet))\b""").containsMatchIn(text)
+        val hasDebitExplicit = Regex("""(?i)\b(paid to|sent to(?!\s+(?:your|my))|transferred to(?!\s+(?:your|my))|debited from|spent at|spent on|purchase at|paid at|debited by|debited for|paid using|is debited|was debited|has been debited|debited|debit(?!\s*(?:card|limit|offer|option))|dr(?=\s+(?:from|to|a/c))|deducted|charged|withdrawn|withdrawal|payment\s+made|made on(?:\s+[A-Za-z0-9 &._-]+)?\s+card|payment\s+to\s+(?!(?:your|my)\s+(?:a/c|acct|acc|account|wallet))[A-Za-z0-9 &._-]+|credited\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))\b""").containsMatchIn(directionText)
+        val hasCreditExplicit = Regex("""(?i)\b(received from|credited to\s+(?:(?:your|my|our)\s+(?:a/c|account|wallet)|[x*]*\d{3,6})|credited in|credited into|credited with|credited by|credited for|deposited|refund of .* received|cashback received|cashback credited|is credited|was credited|has been credited|credited(?!\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))|credit(?!\s*(?:card|limit|score|bill|line|facility|offer|option))|cr(?=\s+(?:to|in|into|a/c))|added to wallet|added to your (?:account|a/c|wallet)|payment\s+to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet))\b""").containsMatchIn(directionText)
 
         if (hasCreditExplicit && !hasDebitExplicit) {
             evidenceMap["direction"] = FieldEvidence(
@@ -1059,7 +1201,8 @@ object StructuredTransactionExtractor {
             return TransactionDirection.DEBIT
         }
 
-        // A compact bank narration is directional only for one successful account movement.
+        // A compact bank narration is directional only for one successful account movement on a Tier-1 bank.
+        // Preserves Stage7ParserTest invariant: bare unanchored UPI/CR or UPI/DR without bank/completion stays UNKNOWN.
         if (!hasDebitWord && !hasCreditWord && status == TransactionStatus.SUCCESS) {
             val record = COMPACT_UPI.findAll(text).singleOrNull()
             if (record != null && EXPLICIT_ACCOUNT_PATTERN.containsMatchIn(text)) {
@@ -1109,8 +1252,10 @@ object StructuredTransactionExtractor {
         for (match in matches) {
             val handle = match.value
             val domain = handle.substringAfter("@")
-            // Must not contain a dot (avoid standard web emails like example@domain.com)
-            if (!domain.contains(".")) {
+            // EXT-024: Check the ORIGINAL text after match end too so "support@amazon.in" is never truncated to "support@amazon"!
+            val nextChar = text.getOrNull(match.range.last + 1)
+            val followedByTld = nextChar == '.'
+            if (!domain.contains(".") && !followedByTld) {
                 evidenceMap["upiId"] = FieldEvidence(
                     fieldName = "upiId",
                     extractedValue = handle,
@@ -1895,7 +2040,7 @@ object StructuredTransactionExtractor {
         }
 
         // 4. Any hyphenated bank code in text: e.g. "-IPPB", "-SBI", "-APGBank"
-        val anyHyphenMatch = Regex("""(?i)[-–—](IPPB|SBI|APGBank|APGB|HDFC|ICICI|AXIS|PNB|BOB|KOTAK|CANARA)\b""").find(textWithoutUrls)
+        val anyHyphenMatch = Regex("""(?i)[-–—](IPPB|SBI|APGBank|APGB|HDFC|ICICI|AXIS|PNB|BOB|KOTAK|CANARA|UNIONB|UBIN|BOISMS|BOI|INDBNK|INDIANB|FEDBNK|IDBI|IDBIBK|AIRTELPB|PAYTMB)\b""").find(textWithoutUrls)
         if (anyHyphenMatch != null) {
             return normalizeBankName(anyHyphenMatch.groupValues[1])
         }
@@ -1903,7 +2048,7 @@ object StructuredTransactionExtractor {
         // 5. Sender / Header (e.g. "AD-IPPB", "SBIUPI", "VK-SBI", "APGB", "APGBank")
         if (!sender.isNullOrBlank()) {
             val cleanSender = sender.substringAfter("-").trim()
-            for (candidate in listOf("IPPB", "SBI", "APGBank", "APGB", "HDFC", "ICICI", "AXIS", "PNB", "BOB", "KOTAK", "CANARA")) {
+            for (candidate in listOf("IPPB", "IPBMSG", "SBI", "APGBank", "APGB", "HDFC", "ICICI", "AXIS", "PNB", "BOB", "KOTAK", "CANARA", "UNIONB", "UBIN", "BOISMS", "BOI", "INDBNK", "INDIANB", "FEDBNK", "IDBI", "AIRTELPB", "PAYTMB")) {
                 if (cleanSender.contains(candidate, ignoreCase = true)) {
                     return normalizeBankName(candidate)
                 }
@@ -1917,6 +2062,7 @@ object StructuredTransactionExtractor {
         return when {
             raw.equals("APGBank", ignoreCase = true) -> "APGBank"
             raw.equals("APGB", ignoreCase = true) -> "APGB"
+            raw.equals("IPBMSG", ignoreCase = true) -> "IPPB"
             else -> raw.uppercase()
         }
     }
@@ -1926,8 +2072,9 @@ object StructuredTransactionExtractor {
         val noise = setOf(
             "sms", "otp", "call", "info", "team", "app", "alert", "care", "help",
             "bills", "bill", "recharge", "plan", "pack", "status", "order", "mobile",
-            "payment", "update", "track", "link", "click", "web", "online"
+            "payment", "update", "track", "link", "click", "web", "online",
+            "upi", "imps", "neft", "rtgs", "atm", "pos", "card", "netbanking"
         )
-        return token.length in 2..15 && token !in noise
+        return token.length in 2..15 && lower !in noise
     }
 }

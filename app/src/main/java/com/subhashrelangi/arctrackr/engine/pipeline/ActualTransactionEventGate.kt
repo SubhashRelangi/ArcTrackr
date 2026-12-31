@@ -11,8 +11,10 @@ object ActualTransactionEventGate {
     // 1. Positive Evidence: Completed Debit Actions
     private val COMPLETED_DEBIT_PATTERNS = listOf(
         Regex("""\b(?:paid|sent(?!\s+you)|transferred(?!\s+to\s+(?:your|my)))\s+(?:to|at|for)\b""", RegexOption.IGNORE_CASE),
-        Regex("""\b(?:debited\s+(?:from|by|for|in)|spent\s+at|purchase\s+(?:at|on|of)|withdrawn\s+from)\b""", RegexOption.IGNORE_CASE),
-        Regex("""\b(paid|debited|deducted|spent|withdrawn|charged)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(?:debited\s+(?:from|by|for|in)|spent\s+at|purchase\s+(?:at|on|of)|withdrawn\s+from|withdrawal\s+from)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(paid|debited|deducted|spent|withdrawn|withdrawal|charged)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\bdebit\s+(?:rs\.?|inr|₹)\s*[\d,]+""", RegexOption.IGNORE_CASE),
+        Regex("""\b(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?(?:/-)?\s+dr\b""", RegexOption.IGNORE_CASE),
         Regex("""\bpayment\s+(?:processing|pending|successful|completed)?\s*(?:at|to(?!\s+(?:your|my))|for|towards)\s+[A-Za-z0-9 &._-]+\b""", RegexOption.IGNORE_CASE),
         Regex("""\bpayment\s+(?:processing|pending|successful)\b""", RegexOption.IGNORE_CASE),
         Regex("""\bpayment\s+of\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?(?:/-)?\s+(?:made|to(?!\s+(?:your|my))|debited|sent(?!\s+you))\b""", RegexOption.IGNORE_CASE),
@@ -32,6 +34,8 @@ object ActualTransactionEventGate {
         Regex("""\b(credited(?!\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@))|deposited)\b""", RegexOption.IGNORE_CASE),
         Regex("""\bcredit\b(?!\s*(?:card|score|limit|bill|line|facility|offer|option))""", RegexOption.IGNORE_CASE),
         Regex("""\bUPI/CREDIT/\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?(?:/-)?\s+cr\b""", RegexOption.IGNORE_CASE),
+        Regex("""\bcr\s+(?:rs\.?|inr|₹)\s*[\d,]+(?:\.\d{1,2})?\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:received\s+(?:a\s+)?payment\s+(?:of\s+)?(?:rs\.?|inr|₹)?\s*[\d,]+|payment\s+(?:of\s+)?(?:rs\.?|inr|₹)?\s*[\d,]+.*?\breceived)\b""", RegexOption.IGNORE_CASE),
         Regex("""(?:rs\.?|inr|₹)\s*[\d,]+(?:\.\d{1,2})?(?:/-)?\s+(?:was\s+|is\s+|has been\s+)?(?:credited|deposited|refunded)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:credited|deposited|refunded)\s+(?:with\s+|in\s+|into\s+|to\s+|by\s+|for\s+)?(?:rs\.?|inr|₹)\s*[\d,]+""", RegexOption.IGNORE_CASE),
@@ -53,7 +57,7 @@ object ActualTransactionEventGate {
     private val STATUS_PENDING_PATTERNS = listOf(
         Regex("""\b(?:payment|transaction|transfer)\s+(?:pending|under process|in process|processing)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:payment|transaction)\s+pending\s*[:\-]?\s*(?:rs\.?|inr|₹)?\s*[\d,]+""", RegexOption.IGNORE_CASE),
-        Regex("""\b(?:pending|under process|in process|processing)\b""", RegexOption.IGNORE_CASE)
+        Regex("""\b(?:pending|under process|in process|processing(?!\s+fee))\b""", RegexOption.IGNORE_CASE)
     )
 
     private val STATUS_REVERSED_PATTERNS = listOf(
@@ -72,7 +76,7 @@ object ActualTransactionEventGate {
         Regex("""\b(?:when\s+paid\s+(?:using|with|via)|if\s+paid\s+(?:using|with|via)|on\s+orders?\s+paid\s+(?:using|with|via)|paid\s+orders?\s+above|orders?\s+paid\s+with)\b""", RegexOption.IGNORE_CASE),
         Regex("""\blearn\s+how\s+to\s+make\s+a(?:\s+.*?)?\s+payment\b""", RegexOption.IGNORE_CASE),
         Regex("""\bis\s+one\s+bill\s+away\b""", RegexOption.IGNORE_CASE),
-        Regex("""\b(?:is\s+scheduled\s+for|scheduled\s+for|will\s+be\s+debited|will\s+be\s+deducted|autopay\s+reminder|mandate\s+reminder)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(?:is\s+scheduled(?:\s+for|\s+on)?|scheduled\s+(?:for|on)|will\s+be\s+(?:debited|deducted|charged|credited|refunded|reversed)|would\s+be\s+(?:debited|deducted|charged|credited|refunded|reversed)|will\s+execute|debit\s+due\s+on|due\s+in\s+\d+\s+(?:days?|hrs?|hours?)|refund\s+(?:of\s+[^.!?;]{0,30})?(?:expected|initiated)|autopay\s+reminder|mandate\s+reminder)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:recharge\s+now|recharge\s+today|recharge\s+online|tap\s+to\s+recharge|click\s+to\s+recharge)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:subscribe\s+now|subscribe\s+today|buy\s+now|order\s+now)\b""", RegexOption.IGNORE_CASE)
     )
@@ -117,8 +121,21 @@ object ActualTransactionEventGate {
         Regex("""\b(?:minimum\s+amount\s+due|bill\s+amount|amount\s+due|statement\s+total|bill\s+due|payment\s+due|due\s+date|total\s+due|due\s+on)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:statement\s+generated|statement\s+available|monthly\s+statement|e-statement|account\s+summary|bill\s+reminder|payment\s+reminder|reminder\b|reminder\s*[:\-])""", RegexOption.IGNORE_CASE),
         Regex("""\b(?:credit\s+card\s+payment\s+options|payment\s+options?\s+available|options?\s+available)\b""", RegexOption.IGNORE_CASE),
-        Regex("""\b(?:mandate|autopay|standing instruction|e-mandate)\s+(?:of\s+(?:rs\.?|inr|₹)\s*[\d,]+(?:\.\d{1,2})?\s+)?(?:is scheduled|will be debited|due on|created successfully)\b""", RegexOption.IGNORE_CASE),
-        Regex("""\b(?:auto-debit scheduled for tomorrow|scheduled for auto-debit|standing instruction scheduled)\b""", RegexOption.IGNORE_CASE)
+        Regex("""\b(?:mandate|autopay|standing instruction|e-mandate)\s+(?:of\s+(?:rs\.?|inr|₹)\s*[\d,]+(?:\.\d{1,2})?\s+)?(?:is scheduled|will be debited|due on|created successfully|successfully created|has been registered|registered)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(?:auto-debit scheduled for tomorrow|scheduled for auto-debit|standing instruction scheduled|payment\s+request\s+received|collect\s+request\s+received|payment\s+link\s+.*?\bexpired\b|bonus\s+points?\s+added|rewards?\s+wallet)\b""", RegexOption.IGNORE_CASE)
+    )
+
+    private val FUTURE_PASSIVE_PHRASE = Regex(
+        """\b(?:will|would|may|might|shall|to)\s+be\s+(?:debited|credited|deducted|charged|refunded|reversed)\b|\b(?:not|never)\s+(?:been\s+)?(?:debited|credited|deducted|charged|refunded|reversed)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val OTP_WARNING_FOOTER = Regex(
+        """\b(?:never|do\s+not|don't|avoid)\s+shar(?:e|ing)\s+(?:your\s+)?(?:otp|pin|cvv|password)\b[^.!?\n]*""",
+        RegexOption.IGNORE_CASE
+    )
+    private val PAYMENT_REQUEST_PHRASE = Regex(
+        """\b(?:payment\s+request|collect\s+request|upi\s+collect|money\s+request|has\s+requested\s+(?:money|payment|(?:rs\.?|inr|₹)?\s*[\d,]+))\b""",
+        RegexOption.IGNORE_CASE
     )
 
     // 7. Negative Evidence: Authentication / OTP Patterns
@@ -176,16 +193,38 @@ object ActualTransactionEventGate {
         val negativeEvidence = mutableListOf<String>()
         val diagnosticReasons = mutableListOf<String>()
 
-        val hasCompletedDebit = COMPLETED_DEBIT_PATTERNS.any { it.containsMatchIn(text) }
-        val hasCompletedCredit = COMPLETED_CREDIT_PATTERNS.any { it.containsMatchIn(text) }
-        val isSuccess = STATUS_SUCCESS_PATTERNS.any { it.containsMatchIn(text) }
+        // Never split inside decimal amounts ("188.00") or abbreviations ("Rs.", "No.", "Amt.").
+        val clauses = text.split(Regex("""(?<!\bRs)(?<!\bNo)(?<!\bAmt)\.(?=\s|$)|[!?\n;]+\s*""", RegexOption.IGNORE_CASE)).filter { it.isNotBlank() }
+        val conditionalPaidRegex = Regex("""\b(?:when\s+paid|if\s+paid|orders?\s+paid)\b""", RegexOption.IGNORE_CASE)
+        val completedText = FUTURE_PASSIVE_PHRASE.replace(
+            PAYMENT_REQUEST_PHRASE.replace(text, " "),
+            " "
+        )
+        val confirmedActionRegex = Regex(
+            """\b(?:(?:is\s+|was\s+|has been\s+)?debited\s+(?:from|in|by)|(?:is\s+|was\s+|has been\s+)?debited\b|debit\s+(?:rs\.?|inr|₹)\s*[\d,]+|spent\s+(?:at|on|for)|deducted\s+(?:from|for)|charged\s+(?:on|to|for)|withdrawn\s+(?:from|via|at)|withdrawal\s+from|deposited\s+(?:in|into|to|at)|(?:paid|transferred|sent)\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?\s+(?:to|at|for|towards|using|via)\b|(?:paid|transferred|sent)\s+(?:to|at|for)\s+[A-Za-z0-9 &._-]+|transferred\s+to\b|paid\s+using\s+(?:card|a/c|account)|payment\s+to\s+[A-Za-z0-9 &._-]+\s+(?:was\s+|is\s+|has been\s+)?(?:successful|completed)|payment\s+of\s+(?:rs\.?|inr|₹)?\s*[\d,]+.*?(?:was\s+|is\s+|has been\s+)?(?:successful|completed)|(?:is\s+|was\s+|has been\s+)?credited\b|credit\s+(?:rs\.?|inr|₹)\s*[\d,]+|refunded\s+(?:to|and)|upi/(?:dr|cr)/\d{6,}|recharge\s+of\s+(?:rs\.?|inr|₹)?\s*[\d,]+.*?(?:was\s+|is\s+|has been\s+)?(?:successful|completed))\b""",
+            RegexOption.IGNORE_CASE
+        )
+        val hasConfirmedAction = clauses.any { clause ->
+            !conditionalPaidRegex.containsMatchIn(clause) &&
+                !PAYMENT_REQUEST_PHRASE.containsMatchIn(clause) &&
+                !FUTURE_ACTION_PATTERNS.any { it.containsMatchIn(clause) } &&
+                confirmedActionRegex.containsMatchIn(FUTURE_PASSIVE_PHRASE.replace(clause, " "))
+        }
+
+        val hasCompletedDebit = COMPLETED_DEBIT_PATTERNS.any { it.containsMatchIn(completedText) }
+        val hasCompletedCredit = COMPLETED_CREDIT_PATTERNS.any { it.containsMatchIn(completedText) }
+        val isSuccess = STATUS_SUCCESS_PATTERNS.any { it.containsMatchIn(completedText) }
         val isFailed = PaymentFailure.declined.containsMatchIn(text) || PaymentFailure.failed.containsMatchIn(text)
         val isPending = STATUS_PENDING_PATTERNS.any { it.containsMatchIn(text) }
-        val isReversed = STATUS_REVERSED_PATTERNS.any { it.containsMatchIn(text) }
+        val isReversed = STATUS_REVERSED_PATTERNS.any { it.containsMatchIn(completedText) }
         val hasStatus = isSuccess || isFailed || isPending || isReversed
 
-        val hasOtp = OTP_PATTERNS.any { it.containsMatchIn(text) }
-        val hasFutureAction = FUTURE_ACTION_PATTERNS.any { it.containsMatchIn(text) }
+        val textNoOtpWarning = OTP_WARNING_FOOTER.replace(text, " ")
+        val hasOtp = OTP_PATTERNS.any { it.containsMatchIn(textNoOtpWarning) } ||
+            (!hasConfirmedAction && OTP_PATTERNS.any { it.containsMatchIn(text) })
+        val hasFutureAction = FUTURE_ACTION_PATTERNS.any { it.containsMatchIn(text) } ||
+            FUTURE_PASSIVE_PHRASE.containsMatchIn(text) ||
+            PAYMENT_REQUEST_PHRASE.containsMatchIn(text)
         val hasPromotional = PROMOTIONAL_PATTERNS.any { it.containsMatchIn(text) }
         val hasInformational = INFORMATIONAL_PATTERNS.any { it.containsMatchIn(text) }
 
@@ -201,8 +240,8 @@ object ActualTransactionEventGate {
         if (hasPromotional) negativeEvidence.add("PROMOTIONAL_OFFER")
         if (hasInformational) negativeEvidence.add("INFORMATIONAL_STATEMENT")
 
-        // 0. Clear False: OTP / Authentication code
-        if (hasOtp) {
+        // 0. Clear False: OTP / Authentication code (multi-line InboxStyle with a confirmed payment survives per-segment)
+        if (hasOtp && (clauses.size <= 1 || !hasConfirmedAction)) {
             diagnosticReasons.add("Authentication OTP or security code without completed transaction event")
             return TransactionEventAssessment(
                 actualEvent = ActualEventStatus.FALSE,
@@ -217,12 +256,6 @@ object ActualTransactionEventGate {
 
         val hasPositiveSignal = hasCompletedDebit || hasCompletedCredit || hasStatus
         val hasCurrency = CURRENCY_PATTERN.containsMatchIn(text) || candidateAmount != null
-
-        val hasConditionalPaid = Regex("""\b(?:when\s+paid|if\s+paid|orders?\s+paid)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
-        val hasConfirmedAction = Regex(
-            """\b(?:(?:is\s+|was\s+|has been\s+)?debited\s+(?:from|in|by)|(?:is\s+|was\s+|has been\s+)?debited\b|spent\s+(?:at|on|for)|(?:paid|transferred|sent)\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?\s+(?:to|at|for|towards|using|via)\b|(?:paid|transferred|sent)\s+(?:to|at|for)\s+[A-Za-z0-9 &._-]+|transferred\s+to\b|paid\s+using\s+(?:card|a/c|account)|payment\s+to\s+[A-Za-z0-9 &._-]+\s+(?:was\s+|is\s+|has been\s+)?(?:successful|completed)|payment\s+of\s+(?:rs\.?|inr|₹)?\s*[\d,]+.*?(?:was\s+|is\s+|has been\s+)?(?:successful|completed)|credited\s+(?:to|in|into|with)|recharge\s+of\s+(?:rs\.?|inr|₹)?\s*[\d,]+.*?(?:was\s+|is\s+|has been\s+)?(?:successful|completed))\b""",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(text) && !hasConditionalPaid
 
         // 1. Clear False: Promotional or future action without confirmed transaction evidence
         if ((!hasPositiveSignal && (hasFutureAction || hasPromotional || hasInformational)) ||
@@ -303,7 +336,7 @@ object ActualTransactionEventGate {
         val hasMerchantPayeeCredit = Regex("""\bcredited\s+to\s+(?:merchant|beneficiary|payee|vpa|[a-zA-Z0-9.\-_]+@)""", RegexOption.IGNORE_CASE).containsMatchIn(text)
 
         val isUserAccountCredited = (Regex(
-            """(?i)\b(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b.*?\b(?:is\s+|was\s+|has been\s+)?credited\b|\b(?:is\s+|was\s+|has been\s+)?credited\s+(?:in|into|to|with|by|for|on)\s+(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b|\bcredited\s+to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet)\b|\bpayment\s+(?:of\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?(?:/-)?\s+)?to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet)\b"""
+            """(?i)\b(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b.*?\b(?:is\s+|was\s+|has been\s+)?credited\b|\b(?:is\s+|was\s+|has been\s+)?credited\s+(?:in|into|to|with|by|for|on)\s+(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b|\bcredited\s+to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet)\b|\b(?:payment|transfer)\s+(?:of\s+(?:rs\.?|inr|₹)?\s*[\d,]+(?:\.\d{1,2})?(?:/-)?\s+)?to\s+(?:your|my)\s+(?:a/c|acct|acc|account|wallet)\b|\btransferred\s+to\s+(?:your\s+|my\s+)?(?:a/c|acct|acc|account|wallet)\b"""
         ).containsMatchIn(text)) && !hasMerchantPayeeCredit && !hasSecondaryCashback
         val isUserAccountDebited = (Regex(
             """(?i)\b(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b.*?\b(?:is\s+|was\s+|has been\s+)?debited\b|\b(?:is\s+|was\s+|has been\s+)?debited\s+(?:from|in|by|for)\s+(?:your\s+)?(?:a/c|acct|acc|account|wallet)\b"""

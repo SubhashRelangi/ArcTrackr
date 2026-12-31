@@ -92,15 +92,17 @@ object TransactionValidator {
                 }
                 !merchant.any { it.isLetterOrDigit() } -> {
                     isStructurallyValid = false
-                    rejectionReasons.add("Merchant contains no letters or digits: '$merchant'")
+                    rejectionReasons.add("Merchant contains no letters or digits")
                 }
-                merchant.startsWith("A/c", ignoreCase = true) || merchant.startsWith("Account", ignoreCase = true) -> {
+                merchant.startsWith("A/c ", ignoreCase = true) || merchant.startsWith("Acct ", ignoreCase = true) ||
+                    merchant.startsWith("Account ", ignoreCase = true) || merchant.startsWith("Account:", ignoreCase = true) ||
+                    merchant.equals("Account", ignoreCase = true) || merchant.startsWith("Card ", ignoreCase = true) -> {
                     isStructurallyValid = false
-                    rejectionReasons.add("Merchant was erroneously extracted as account: '$merchant'")
+                    rejectionReasons.add("Merchant was erroneously extracted as account identifier")
                 }
                 else -> {
                     supportingSignals.add("VALID_MERCHANT_NAME")
-                    validationReasons.add("Counterparty/merchant identified: $merchant")
+                    validationReasons.add("Counterparty/merchant identified")
                 }
             }
         }
@@ -128,12 +130,12 @@ object TransactionValidator {
             }
         }
 
-        // Account / Card suffix validation
+        // Account / Card suffix validation (privacy-safe: never embed raw suffix values)
         val cardSuffix = candidate.cardSuffix
         if (cardSuffix != null) {
             if (cardSuffix.length > 6) {
                 isStructurallyValid = false
-                rejectionReasons.add("Card suffix exceeds maximum length: $cardSuffix")
+                rejectionReasons.add("Card suffix exceeds maximum length")
             } else {
                 supportingSignals.add("VALID_CARD_SUFFIX")
             }
@@ -143,7 +145,7 @@ object TransactionValidator {
         if (accountSuffix != null) {
             if (accountSuffix.length > 6) {
                 isStructurallyValid = false
-                rejectionReasons.add("Account suffix exceeds maximum length: $accountSuffix")
+                rejectionReasons.add("Account suffix exceeds maximum length")
             } else {
                 supportingSignals.add("VALID_ACCOUNT_SUFFIX")
                 if (userAccounts.isNotEmpty()) {
@@ -253,19 +255,29 @@ object TransactionValidator {
                     snippetLower.contains("pre-approved") ||
                     snippetLower.contains("sent with love")
 
-                if (isBalanceSnippet && !snippetLower.contains("debited") && !snippetLower.contains("paid") && !snippetLower.contains("credited")) {
+                val hasConfirmedVerbInSnippet = Regex(
+                    """\b(?:debited|debit|credited|credit|paid|spent|charged|deducted|withdrawn|withdrawal|transferred|deposited|refunded|received|upi/(?:dr|cr)/)\b""",
+                    RegexOption.IGNORE_CASE
+                ).containsMatchIn(snippetLower)
+                val otpWarningOnly = Regex(
+                    """\b(?:never|do\s+not|don't|avoid)\s+shar(?:e|ing)\s+(?:your\s+)?(?:otp|pin|cvv|password)\b[^.!?\n]*""",
+                    RegexOption.IGNORE_CASE
+                ).replace(snippetLower, " ")
+                val hasBlockingOtpInSnippet = otpWarningOnly.contains("otp") || otpWarningOnly.contains("one time password")
+
+                if (isBalanceSnippet && !hasConfirmedVerbInSnippet) {
                     rejectionReasons.add("Amount evidence corresponds to balance inquiry rather than transaction event")
                     contradictingSignals.add("AMOUNT_FROM_BALANCE")
                 }
-                if (isOtpSnippet) {
+                if (hasBlockingOtpInSnippet || (isOtpSnippet && !hasConfirmedVerbInSnippet)) {
                     rejectionReasons.add("Amount evidence is embedded within an OTP message")
                     contradictingSignals.add("AMOUNT_FROM_OTP")
                 }
-                if (isLimitSnippet) {
+                if (isLimitSnippet && !hasConfirmedVerbInSnippet) {
                     rejectionReasons.add("Amount evidence corresponds to a transaction or credit limit")
                     contradictingSignals.add("AMOUNT_FROM_LIMIT")
                 }
-                if (isPlanOrOfferSnippet && !snippetLower.contains("debited") && !snippetLower.contains("credited") && !snippetLower.contains("was successful")) {
+                if (isPlanOrOfferSnippet && !hasConfirmedVerbInSnippet && !snippetLower.contains("was successful")) {
                     rejectionReasons.add("Amount evidence corresponds to plan or offer price")
                     contradictingSignals.add("AMOUNT_FROM_OFFER")
                 }
@@ -324,15 +336,25 @@ object TransactionValidator {
                     validationReasons.add("Transaction status is SUCCESS")
                 }
                 TransactionStatus.REFUNDED -> {
-                    supportingSignals.add("STATUS_REFUNDED")
-                    validationReasons.add("Transaction status is REFUNDED")
+                    if (PaymentReturn.isFutureOrInitiated(candidate.rawContent.orEmpty())) {
+                        rejectionReasons.add("Refund is future, expected, or initiated without completed credit posting")
+                        contradictingSignals.add("FUTURE_TRANSACTION")
+                    } else {
+                        supportingSignals.add("STATUS_REFUNDED")
+                        validationReasons.add("Transaction status is REFUNDED")
+                    }
                 }
                 TransactionStatus.FAILED, TransactionStatus.DECLINED -> {
-                    contradictingSignals.add("STATUS_$status")
-                    if (PaymentFailure.hasConflictingPosting(candidate.rawContent.orEmpty())) {
-                        warnings.add("Payment outcome $status conflicts with a reported account movement")
+                    if (status == TransactionStatus.FAILED && PaymentFailure.isPriorAttemptOnly(candidate.rawContent.orEmpty())) {
+                        supportingSignals.add("PRIOR_ATTEMPT_ONLY")
+                        validationReasons.add("Prior failed attempt disclaimer ignored for confirmed posting")
                     } else {
-                        rejectionReasons.add("Payment outcome $status without a reported account movement")
+                        contradictingSignals.add("STATUS_$status")
+                        if (PaymentFailure.hasConflictingPosting(candidate.rawContent.orEmpty())) {
+                            warnings.add("Payment outcome $status conflicts with a reported account movement")
+                        } else {
+                            rejectionReasons.add("Payment outcome $status without a reported account movement")
+                        }
                     }
                 }
                 TransactionStatus.PENDING -> {
@@ -382,7 +404,8 @@ object TransactionValidator {
         val hasValidPositiveAmount = amount != null && amount > 0.0 && isStructurallyValid
         val hasKnownDirection = candidate.direction == TransactionDirection.DEBIT || candidate.direction == TransactionDirection.CREDIT
         val hasSuccessfulStatus = status == null || status == TransactionStatus.SUCCESS ||
-            status == TransactionStatus.REFUNDED ||
+            (status == TransactionStatus.REFUNDED && !PaymentReturn.isFutureOrInitiated(candidate.rawContent.orEmpty())) ||
+            (status == TransactionStatus.FAILED && PaymentFailure.isPriorAttemptOnly(candidate.rawContent.orEmpty())) ||
             (status == TransactionStatus.REVERSED && candidate.returnType != null &&
                 PaymentReturn.creditedReversal(candidate.rawContent.orEmpty()))
 
