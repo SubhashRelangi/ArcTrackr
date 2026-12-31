@@ -205,8 +205,14 @@ object StructuredTransactionExtractor {
     )
 
     private val DATE_NAMED_MONTH_PATTERN = Regex(
-        """(?i)\b(?:on\s+(?:date\s+)?)?(\d{1,2})[-/ ]?([A-Za-z]{3,9})[-/ ]?(\d{2,4})\b"""
+        """(?i)\b(?:on\s+(?:date\s+)?)?(\d{1,2})[-/ ]?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:[-/ ]?(\d{2,4}))?\b"""
     )
+
+    private val UNRELATED_DATE_PREFIX_PATTERN = Regex(
+        """(?i)\b(?:bill\s+due|due(?:\s+(?:on|by|date|before))?|pay(?:ment)?\s+(?:due|by|before)|repay\s+by|statement(?:\s+date|\s+period)?|settlement(?:\s+date)?|valid\s+(?:till|thru|until|upto|up\s+to)|expir(?:es?|y|ing)(?:\s+on)?|next\s+(?:bill|due|emi|cycle)|emi\s+date|maturity(?:\s+date)?|last\s+date)\s*[:\-]?\s*(?:on\s+|date\s+)?$"""
+    )
+
+    private val CURRENCY_BEFORE_DAY_PATTERN = Regex("""(?i)(?:₹|\brs\.?|\binr)\s*$""")
 
     private val DATE_NUMERIC_PATTERN = Regex(
         """(?i)\b(?:on\s+(?:date\s+)?)?(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})\b"""
@@ -472,6 +478,7 @@ object StructuredTransactionExtractor {
             postTime = wholeNotification.postTime,
             transactionTimestamp = temporal.timestamp,
             transactionTimestampSource = temporal.source,
+            timestampPrecision = temporal.precision,
             amount = extractedAmount,
             currency = currency,
             merchant = merchant,
@@ -577,6 +584,7 @@ object StructuredTransactionExtractor {
             postTime = notification.postTime,
             transactionTimestamp = temporal.timestamp,
             transactionTimestampSource = temporal.source,
+            timestampPrecision = temporal.precision,
             amount = extractedAmount,
             currency = currency,
             merchant = merchant,
@@ -1501,12 +1509,63 @@ object StructuredTransactionExtractor {
         val source: TimestampSource,
         val dateString: String?,
         val timeString: String?,
-        val temporalEvidence: TemporalTransactionEvidence
+        val temporalEvidence: TemporalTransactionEvidence,
+        val precision: TimestampPrecision = temporalEvidence.timestampPrecision
     )
 
     private fun formatTime(hour: Int, minute: Int, seconds: String): String =
         if (seconds.isEmpty()) String.format(Locale.ROOT, "%02d:%02d", hour, minute)
         else String.format(Locale.ROOT, "%02d:%02d:%02d", hour, minute, seconds.toInt())
+
+    private fun strictCalendar(year: Int, month0: Int, day: Int, hour: Int, minute: Int, second: Int): java.util.Calendar? {
+        if (month0 !in 0..11 || day !in 1..31 || hour !in 0..23 || minute !in 0..59 || second !in 0..59) return null
+        if (year !in 1990..2100) return null
+        return try {
+            java.util.Calendar.getInstance().apply {
+                isLenient = false
+                clear()
+                set(year, month0, day, hour, minute, second)
+                set(java.util.Calendar.MILLISECOND, 0)
+                // Force strict validation immediately.
+                timeInMillis
+            }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private fun isValidCalendarDate(year: Int, month0: Int, day: Int): Boolean =
+        strictCalendar(year, month0, day, 0, 0, 0) != null
+
+    /**
+     * Bounded missing-year inference (TSD-007):
+     * Uses anchor year unless that date is > 7 days in the future relative to anchor (e.g. Dec 31 received Jan 1),
+     * in which case it rolls back to anchorYear - 1.
+     */
+    private fun inferYearForMissingYear(month0: Int, day: Int, baseCal: java.util.Calendar): Int? {
+        val baseYear = baseCal.get(java.util.Calendar.YEAR)
+        val futureLimitMillis = baseCal.timeInMillis + 7L * 24L * 60L * 60L * 1000L
+        val currentYearCal = strictCalendar(baseYear, month0, day, 0, 0, 0)
+        if (currentYearCal != null && currentYearCal.timeInMillis > futureLimitMillis) {
+            val prevYear = baseYear - 1
+            return if (isValidCalendarDate(prevYear, month0, day)) prevYear else null
+        }
+        if (currentYearCal != null) return baseYear
+        val prevYear = baseYear - 1
+        return if (isValidCalendarDate(prevYear, month0, day)) prevYear else null
+    }
+
+    private fun hasUnrelatedDatePrefix(text: String, matchStart: Int): Boolean {
+        val prefixStart = (matchStart - 32).coerceAtLeast(0)
+        val prefix = text.substring(prefixStart, matchStart)
+        return UNRELATED_DATE_PREFIX_PATTERN.containsMatchIn(prefix)
+    }
+
+    private fun hasCurrencyPrefixBeforeDay(text: String, matchStart: Int): Boolean {
+        val prefixStart = (matchStart - 8).coerceAtLeast(0)
+        val prefix = text.substring(prefixStart, matchStart)
+        return CURRENCY_BEFORE_DAY_PATTERN.containsMatchIn(prefix)
+    }
 
     fun extractTemporalDetails(
         text: String,
@@ -1518,35 +1577,29 @@ object StructuredTransactionExtractor {
             timeInMillis = baseTime
         }
 
-        // 1. Try Date + Time (e.g. "02/09/2026 09:59", "15/09/2026 14:57:23", "25-Sep-2026 10:30")
-        val matchDateTime = DATE_TIME_PATTERN.find(text)
-        if (matchDateTime != null) {
-            val day = matchDateTime.groupValues[1].toIntOrNull() ?: 1
+        // 1. Try Date + Time (skip unrelated due/statement/settlement dates & strictly validate calendar dates)
+        for (matchDateTime in DATE_TIME_PATTERN.findAll(text)) {
+            if (hasUnrelatedDatePrefix(text, matchDateTime.range.first)) continue
+            val day = matchDateTime.groupValues[1].toIntOrNull() ?: continue
             val monthStr = matchDateTime.groupValues[2].lowercase()
-            val month = MONTH_MAP[monthStr] ?: (monthStr.toIntOrNull()?.minus(1) ?: baseCal.get(java.util.Calendar.MONTH))
+            val month = MONTH_MAP[monthStr] ?: monthStr.toIntOrNull()?.takeIf { it in 1..12 }?.minus(1) ?: continue
             val yearStr = matchDateTime.groupValues[3]
             val year = if (yearStr.isNotBlank()) {
-                val y = yearStr.toInt()
+                val y = yearStr.toIntOrNull() ?: continue
                 if (y < 100) 2000 + y else y
             } else {
-                baseCal.get(java.util.Calendar.YEAR)
+                inferYearForMissingYear(month, day, baseCal) ?: continue
             }
-            var hour = matchDateTime.groupValues[4].toInt()
-            val minute = matchDateTime.groupValues[5].toInt()
+            var hour = matchDateTime.groupValues[4].toIntOrNull() ?: continue
+            val minute = matchDateTime.groupValues[5].toIntOrNull() ?: continue
             val secondStr = matchDateTime.groupValues[6]
-            val second = if (secondStr.isNotBlank()) secondStr.toInt() else 0
+            val second = if (secondStr.isNotBlank()) secondStr.toIntOrNull() ?: continue else 0
             val amPm = matchDateTime.groupValues[7].lowercase()
             if (amPm == "pm" && hour < 12) hour += 12
             if (amPm == "am" && hour == 12) hour = 0
 
-            val dateCal = java.util.Calendar.getInstance().apply {
-                set(year, month, day, 0, 0, 0)
-                set(java.util.Calendar.MILLISECOND, 0)
-            }
-            val cal = java.util.Calendar.getInstance().apply {
-                set(year, month, day, hour, minute, second)
-                set(java.util.Calendar.MILLISECOND, 0)
-            }
+            val dateCal = strictCalendar(year, month, day, 0, 0, 0) ?: continue
+            val cal = strictCalendar(year, month, day, hour, minute, second) ?: continue
             val ts = cal.timeInMillis
             val dateTs = dateCal.timeInMillis
             val rawDateStr = matchDateTime.groupValues[0].substringBefore(" at ").substringBefore(",").substringBefore(" ").trim()
@@ -1563,7 +1616,8 @@ object StructuredTransactionExtractor {
                 transactionDateMillis = dateTs,
                 transactionTimeMillis = ts,
                 sourceEventTimeMillis = baseTime,
-                timestampSource = TimestampSource.CONTENT
+                timestampSource = TimestampSource.CONTENT,
+                timestampPrecision = TimestampPrecision.EXPLICIT_DATE_TIME
             )
 
             return ExtractedTemporalDetails(
@@ -1571,40 +1625,35 @@ object StructuredTransactionExtractor {
                 source = TimestampSource.CONTENT,
                 dateString = rawDateStr,
                 timeString = rawTimeStr,
-                temporalEvidence = temporal
+                temporalEvidence = temporal,
+                precision = TimestampPrecision.EXPLICIT_DATE_TIME
             )
         }
 
         // 2. Try Time + Date (e.g. "10:30 AM on 25-Sep", "10:30 on 25/09/2026")
-        val matchTimeDate = TIME_DATE_PATTERN.find(text)
-        if (matchTimeDate != null) {
-            var hour = matchTimeDate.groupValues[1].toInt()
-            val minute = matchTimeDate.groupValues[2].toInt()
+        for (matchTimeDate in TIME_DATE_PATTERN.findAll(text)) {
+            if (hasUnrelatedDatePrefix(text, matchTimeDate.range.first)) continue
+            var hour = matchTimeDate.groupValues[1].toIntOrNull() ?: continue
+            val minute = matchTimeDate.groupValues[2].toIntOrNull() ?: continue
             val secondStr = matchTimeDate.groupValues[3]
-            val second = if (secondStr.isNotBlank()) secondStr.toInt() else 0
+            val second = if (secondStr.isNotBlank()) secondStr.toIntOrNull() ?: continue else 0
             val amPm = matchTimeDate.groupValues[4].lowercase()
             if (amPm == "pm" && hour < 12) hour += 12
             if (amPm == "am" && hour == 12) hour = 0
 
-            val day = matchTimeDate.groupValues[5].toIntOrNull() ?: 1
+            val day = matchTimeDate.groupValues[5].toIntOrNull() ?: continue
             val monthStr = matchTimeDate.groupValues[6].lowercase()
-            val month = MONTH_MAP[monthStr] ?: (monthStr.toIntOrNull()?.minus(1) ?: baseCal.get(java.util.Calendar.MONTH))
+            val month = MONTH_MAP[monthStr] ?: monthStr.toIntOrNull()?.takeIf { it in 1..12 }?.minus(1) ?: continue
             val yearStr = matchTimeDate.groupValues[7]
             val year = if (yearStr.isNotBlank()) {
-                val y = yearStr.toInt()
+                val y = yearStr.toIntOrNull() ?: continue
                 if (y < 100) 2000 + y else y
             } else {
-                baseCal.get(java.util.Calendar.YEAR)
+                inferYearForMissingYear(month, day, baseCal) ?: continue
             }
 
-            val dateCal = java.util.Calendar.getInstance().apply {
-                set(year, month, day, 0, 0, 0)
-                set(java.util.Calendar.MILLISECOND, 0)
-            }
-            val cal = java.util.Calendar.getInstance().apply {
-                set(year, month, day, hour, minute, second)
-                set(java.util.Calendar.MILLISECOND, 0)
-            }
+            val dateCal = strictCalendar(year, month, day, 0, 0, 0) ?: continue
+            val cal = strictCalendar(year, month, day, hour, minute, second) ?: continue
             val ts = cal.timeInMillis
             val dateTs = dateCal.timeInMillis
             val rawTimeStr = formatTime(hour, minute, secondStr)
@@ -1621,7 +1670,8 @@ object StructuredTransactionExtractor {
                 transactionDateMillis = dateTs,
                 transactionTimeMillis = ts,
                 sourceEventTimeMillis = baseTime,
-                timestampSource = TimestampSource.CONTENT
+                timestampSource = TimestampSource.CONTENT,
+                timestampPrecision = TimestampPrecision.EXPLICIT_DATE_TIME
             )
 
             return ExtractedTemporalDetails(
@@ -1629,118 +1679,125 @@ object StructuredTransactionExtractor {
                 source = TimestampSource.CONTENT,
                 dateString = rawDateStr,
                 timeString = rawTimeStr,
-                temporalEvidence = temporal
+                temporalEvidence = temporal,
+                precision = TimestampPrecision.EXPLICIT_DATE_TIME
             )
         }
 
-        // 3. Try Date Only (Named Month: e.g. "on date 02Sep26", "on 02-Sep-2026")
-        val matchNamedDate = DATE_NAMED_MONTH_PATTERN.find(text)
-        if (matchNamedDate != null) {
-            val day = matchNamedDate.groupValues[1].toIntOrNull() ?: 1
+        // 3. Try Date Only (Named Month: e.g. "on date 02Sep26", "on 02-Sep-2026", "on 25-Dec")
+        for (matchNamedDate in DATE_NAMED_MONTH_PATTERN.findAll(text)) {
+            if (hasUnrelatedDatePrefix(text, matchNamedDate.range.first)) continue
+            if (hasCurrencyPrefixBeforeDay(text, matchNamedDate.range.first)) continue
+            val day = matchNamedDate.groupValues[1].toIntOrNull() ?: continue
             val monthStr = matchNamedDate.groupValues[2].lowercase()
-            val month = MONTH_MAP[monthStr]
-            if (month != null && day in 1..31) {
-                val yearStr = matchNamedDate.groupValues[3]
-                val year = if (yearStr.isNotBlank()) {
-                    val y = yearStr.toInt()
-                    if (y < 100) 2000 + y else y
-                } else {
-                    baseCal.get(java.util.Calendar.YEAR)
-                }
-
-                val dateCal = java.util.Calendar.getInstance().apply {
-                    set(year, month, day, 0, 0, 0)
-                    set(java.util.Calendar.MILLISECOND, 0)
-                }
-                val dateTs = dateCal.timeInMillis
-                val rawDateStr = matchNamedDate.value.replace(Regex("""(?i)^on\s+(?:date\s+)?"""), "").trim()
-
-                evidenceMap?.put("transactionTimestamp", FieldEvidence(
-                    fieldName = "transactionTimestamp",
-                    extractedValue = dateTs.toString(),
-                    sourceSnippet = matchNamedDate.value,
-                    ruleOrPattern = "DATE_NAMED_MONTH_PATTERN"
-                ))
-
-                val temporal = TemporalTransactionEvidence(
-                    transactionDateMillis = dateTs,
-                    transactionTimeMillis = null, // Explicitly null: message had no time
-                    sourceEventTimeMillis = baseTime,
-                    timestampSource = TimestampSource.CONTENT
-                )
-
-                return ExtractedTemporalDetails(
-                    timestamp = dateTs,
-                    source = TimestampSource.CONTENT,
-                    dateString = rawDateStr,
-                    timeString = null, // Will result in transactionTime = "UNKNOWN"
-                    temporalEvidence = temporal
-                )
+            val month = MONTH_MAP[monthStr] ?: continue
+            val yearStr = matchNamedDate.groupValues[3]
+            // Avoid matching stray "<digits> may" prose without year or separator unless "on/dated" preceded it
+            if (yearStr.isBlank() && monthStr == "may" &&
+                !matchNamedDate.value.contains("-") && !matchNamedDate.value.contains("/") &&
+                !matchNamedDate.value.lowercase().startsWith("on ")) {
+                continue
             }
+            val year = if (yearStr.isNotBlank()) {
+                val y = yearStr.toIntOrNull() ?: continue
+                if (y < 100) 2000 + y else y
+            } else {
+                inferYearForMissingYear(month, day, baseCal) ?: continue
+            }
+
+            val dateCal = strictCalendar(year, month, day, 0, 0, 0) ?: continue
+            val dateTs = dateCal.timeInMillis
+            val rawDateStr = matchNamedDate.value.replace(Regex("""(?i)^on\s+(?:date\s+)?"""), "").trim()
+
+            evidenceMap?.put("transactionTimestamp", FieldEvidence(
+                fieldName = "transactionTimestamp",
+                extractedValue = dateTs.toString(),
+                sourceSnippet = matchNamedDate.value,
+                ruleOrPattern = "DATE_NAMED_MONTH_PATTERN"
+            ))
+
+            val temporal = TemporalTransactionEvidence(
+                transactionDateMillis = dateTs,
+                transactionTimeMillis = null, // Explicitly null: message had no time
+                sourceEventTimeMillis = baseTime,
+                timestampSource = TimestampSource.CONTENT,
+                timestampPrecision = TimestampPrecision.EXPLICIT_DATE_ONLY
+            )
+
+            return ExtractedTemporalDetails(
+                timestamp = dateTs,
+                source = TimestampSource.CONTENT,
+                dateString = rawDateStr,
+                timeString = null, // Will result in transactionTime = "UNKNOWN"
+                temporalEvidence = temporal,
+                precision = TimestampPrecision.EXPLICIT_DATE_ONLY
+            )
         }
 
         // 4. Try Date Only (Numeric Month: e.g. "on 02-09-26", "15/09/2026")
-        val matchNumDate = DATE_NUMERIC_PATTERN.find(text)
-        if (matchNumDate != null) {
-            val day = matchNumDate.groupValues[1].toIntOrNull() ?: 1
-            val monthNum = matchNumDate.groupValues[2].toIntOrNull() ?: 1
-            if (day in 1..31 && monthNum in 1..12) {
-                val yearStr = matchNumDate.groupValues[3]
-                val year = if (yearStr.isNotBlank()) {
-                    val y = yearStr.toInt()
-                    if (y < 100) 2000 + y else y
-                } else {
-                    baseCal.get(java.util.Calendar.YEAR)
-                }
-
-                val dateCal = java.util.Calendar.getInstance().apply {
-                    set(year, monthNum - 1, day, 0, 0, 0)
-                    set(java.util.Calendar.MILLISECOND, 0)
-                }
-                val dateTs = dateCal.timeInMillis
-                val rawDateStr = matchNumDate.value.replace(Regex("""(?i)^on\s+(?:date\s+)?"""), "").trim()
-
-                evidenceMap?.put("transactionTimestamp", FieldEvidence(
-                    fieldName = "transactionTimestamp",
-                    extractedValue = dateTs.toString(),
-                    sourceSnippet = matchNumDate.value,
-                    ruleOrPattern = "DATE_NUMERIC_PATTERN"
-                ))
-
-                val temporal = TemporalTransactionEvidence(
-                    transactionDateMillis = dateTs,
-                    transactionTimeMillis = null, // Explicitly null: message had no time
-                    sourceEventTimeMillis = baseTime,
-                    timestampSource = TimestampSource.CONTENT
-                )
-
-                return ExtractedTemporalDetails(
-                    timestamp = dateTs,
-                    source = TimestampSource.CONTENT,
-                    dateString = rawDateStr,
-                    timeString = null, // Will result in transactionTime = "UNKNOWN"
-                    temporalEvidence = temporal
-                )
+        for (matchNumDate in DATE_NUMERIC_PATTERN.findAll(text)) {
+            if (hasUnrelatedDatePrefix(text, matchNumDate.range.first)) continue
+            val day = matchNumDate.groupValues[1].toIntOrNull() ?: continue
+            val monthNum = matchNumDate.groupValues[2].toIntOrNull() ?: continue
+            if (monthNum !in 1..12) continue
+            val yearStr = matchNumDate.groupValues[3]
+            val year = if (yearStr.isNotBlank()) {
+                val y = yearStr.toIntOrNull() ?: continue
+                if (y < 100) 2000 + y else y
+            } else {
+                inferYearForMissingYear(monthNum - 1, day, baseCal) ?: continue
             }
+
+            val dateCal = strictCalendar(year, monthNum - 1, day, 0, 0, 0) ?: continue
+            val dateTs = dateCal.timeInMillis
+            val rawDateStr = matchNumDate.value.replace(Regex("""(?i)^on\s+(?:date\s+)?"""), "").trim()
+
+            evidenceMap?.put("transactionTimestamp", FieldEvidence(
+                fieldName = "transactionTimestamp",
+                extractedValue = dateTs.toString(),
+                sourceSnippet = matchNumDate.value,
+                ruleOrPattern = "DATE_NUMERIC_PATTERN"
+            ))
+
+            val temporal = TemporalTransactionEvidence(
+                transactionDateMillis = dateTs,
+                transactionTimeMillis = null, // Explicitly null: message had no time
+                sourceEventTimeMillis = baseTime,
+                timestampSource = TimestampSource.CONTENT,
+                timestampPrecision = TimestampPrecision.EXPLICIT_DATE_ONLY
+            )
+
+            return ExtractedTemporalDetails(
+                timestamp = dateTs,
+                source = TimestampSource.CONTENT,
+                dateString = rawDateStr,
+                timeString = null, // Will result in transactionTime = "UNKNOWN"
+                temporalEvidence = temporal,
+                precision = TimestampPrecision.EXPLICIT_DATE_ONLY
+            )
         }
 
-        // 5. Try Time Only (e.g. "at 10:30 AM", "10:30", "time 14:30")
-        val matchTime = TIME_ONLY_PATTERN.find(text)
-        if (matchTime != null) {
-            var hour = matchTime.groupValues[1].toInt()
-            val minute = matchTime.groupValues[2].toInt()
+        // 5. Try Time Only (e.g. "at 10:30 AM", "10:30", "time 14:30") with midnight rollover guard (TSD-007)
+        for (matchTime in TIME_ONLY_PATTERN.findAll(text)) {
+            if (hasUnrelatedDatePrefix(text, matchTime.range.first)) continue
+            var hour = matchTime.groupValues[1].toIntOrNull() ?: continue
+            val minute = matchTime.groupValues[2].toIntOrNull() ?: continue
             val secondStr = matchTime.groupValues[3]
-            val second = if (secondStr.isNotBlank()) secondStr.toInt() else 0
+            val second = if (secondStr.isNotBlank()) secondStr.toIntOrNull() ?: continue else 0
             val amPm = matchTime.groupValues[4].lowercase()
             if (amPm == "pm" && hour < 12) hour += 12
             if (amPm == "am" && hour == 12) hour = 0
 
-            val cal = java.util.Calendar.getInstance().apply {
-                timeInMillis = baseTime
-                set(java.util.Calendar.HOUR_OF_DAY, hour)
-                set(java.util.Calendar.MINUTE, minute)
-                set(java.util.Calendar.SECOND, second)
-                set(java.util.Calendar.MILLISECOND, 0)
+            val cal = strictCalendar(
+                baseCal.get(java.util.Calendar.YEAR),
+                baseCal.get(java.util.Calendar.MONTH),
+                baseCal.get(java.util.Calendar.DAY_OF_MONTH),
+                hour, minute, second
+            ) ?: continue
+            // If time-only alert arrives just after midnight (e.g. 23:55 received at 00:02),
+            // roll back 1 day instead of shifting the transaction forward ~24 hours.
+            if (cal.timeInMillis > baseTime + 15L * 60L * 1000L) {
+                cal.add(java.util.Calendar.DAY_OF_MONTH, -1)
             }
             val ts = cal.timeInMillis
             val rawTimeStr = matchTime.value.trim()
@@ -1755,7 +1812,8 @@ object StructuredTransactionExtractor {
                 transactionDateMillis = null,
                 transactionTimeMillis = ts,
                 sourceEventTimeMillis = baseTime,
-                timestampSource = TimestampSource.CONTENT
+                timestampSource = TimestampSource.CONTENT,
+                timestampPrecision = TimestampPrecision.EXPLICIT_TIME_ONLY
             )
 
             return ExtractedTemporalDetails(
@@ -1763,7 +1821,8 @@ object StructuredTransactionExtractor {
                 source = TimestampSource.CONTENT,
                 dateString = null,
                 timeString = rawTimeStr,
-                temporalEvidence = temporal
+                temporalEvidence = temporal,
+                precision = TimestampPrecision.EXPLICIT_TIME_ONLY
             )
         }
 
@@ -1773,7 +1832,8 @@ object StructuredTransactionExtractor {
             transactionDateMillis = null,
             transactionTimeMillis = null,
             sourceEventTimeMillis = baseTime,
-            timestampSource = fallbackSource
+            timestampSource = fallbackSource,
+            timestampPrecision = TimestampPrecision.RECEIPT_FALLBACK
         )
 
         return ExtractedTemporalDetails(
@@ -1781,10 +1841,12 @@ object StructuredTransactionExtractor {
             source = fallbackSource,
             dateString = null,
             timeString = null,
-            temporalEvidence = temporal
+            temporalEvidence = temporal,
+            precision = TimestampPrecision.RECEIPT_FALLBACK
         )
     }
 
+    @Deprecated("Prefer extractTemporalDetails() which preserves TimestampPrecision and receipt anchor.")
     fun extractTransactionTimestamp(
         text: String,
         postTime: Long,

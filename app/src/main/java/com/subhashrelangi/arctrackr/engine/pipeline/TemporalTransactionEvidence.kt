@@ -21,7 +21,14 @@ data class TemporalTransactionEvidence(
     val transactionTimeMillis: Long? = null,
     val sourceEventTimeMillis: Long,
     val observedTimeMillis: Long = System.currentTimeMillis(),
-    val timestampSource: TimestampSource = TimestampSource.FALLBACK
+    val timestampSource: TimestampSource = TimestampSource.FALLBACK,
+    val timestampPrecision: TimestampPrecision = when {
+        transactionDateMillis != null && transactionTimeMillis != null -> TimestampPrecision.EXPLICIT_DATE_TIME
+        transactionTimeMillis != null -> TimestampPrecision.EXPLICIT_TIME_ONLY
+        transactionDateMillis != null -> TimestampPrecision.EXPLICIT_DATE_ONLY
+        timestampSource == TimestampSource.CONTENT -> TimestampPrecision.EXPLICIT_DATE_TIME
+        else -> TimestampPrecision.RECEIPT_FALLBACK
+    }
 ) {
     /**
      * True if the message body contained an explicit, verifiable transaction time.
@@ -50,19 +57,27 @@ data class TemporalTransactionEvidence(
         /**
          * Creates temporal evidence from extracted content timestamp, anchor, and observation time.
          */
+        @Deprecated("Prefer StructuredTransactionExtractor.extractTemporalDetails() which preserves explicit TimestampPrecision.")
         fun fromExtracted(
             extractedTimestamp: Long?,
             extractedSource: TimestampSource?,
             sourceEventTime: Long,
-            observedTime: Long = System.currentTimeMillis()
+            observedTime: Long = System.currentTimeMillis(),
+            precision: TimestampPrecision? = null
         ): TemporalTransactionEvidence {
             val isFromContent = extractedTimestamp != null && extractedSource == TimestampSource.CONTENT
+            val resolvedPrecision = precision ?: if (isFromContent) {
+                TimestampPrecision.EXPLICIT_DATE_TIME
+            } else {
+                TimestampPrecision.RECEIPT_FALLBACK
+            }
             return TemporalTransactionEvidence(
                 transactionDateMillis = if (isFromContent) extractedTimestamp else null,
-                transactionTimeMillis = if (isFromContent) extractedTimestamp else null,
+                transactionTimeMillis = if (isFromContent && resolvedPrecision.hasExplicitTime) extractedTimestamp else null,
                 sourceEventTimeMillis = sourceEventTime,
                 observedTimeMillis = observedTime,
-                timestampSource = extractedSource ?: if (sourceEventTime > 0) TimestampSource.SMS_RECEIVE_TIME else TimestampSource.FALLBACK
+                timestampSource = extractedSource ?: if (sourceEventTime > 0) TimestampSource.SMS_RECEIVE_TIME else TimestampSource.FALLBACK,
+                timestampPrecision = resolvedPrecision
             )
         }
     }
