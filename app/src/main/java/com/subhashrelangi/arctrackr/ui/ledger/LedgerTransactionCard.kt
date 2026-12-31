@@ -63,9 +63,6 @@ fun LedgerTransactionRow(
     }
     val sign = if (isCredit) "+" else "-"
 
-    val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.US) }
-    val timeStr = remember(expense.dateMillis) { timeFormatter.format(Date(expense.dateMillis)) }
-
     // Resolve Category display
     val categoryName = remember(expense.tag, expense.category, expense.merchant, expense.movementLabel) {
         val cat = expense.tag ?: expense.category ?: expense.movementLabel
@@ -112,6 +109,10 @@ fun LedgerTransactionRow(
             expense.rawText?.contains("UPI", true) == true || expense.rawText?.contains("GPay", true) == true -> "UPI / GPay"
             else -> "Account"
         }
+    }
+
+    val subtitleStr = remember(expense.dateMillis, expense.timestampPrecision, categoryName, acctSuffix) {
+        com.subhashrelangi.arctrackr.ui.core.TransactionTimeFormatter.formatSubtitle(expense, categoryName, acctSuffix)
     }
 
     // Status subtitle label
@@ -219,9 +220,9 @@ fun LedgerTransactionRow(
 
             Spacer(modifier = Modifier.height(2.dp))
 
-            // Subtitle: "Dining • 14:32 • ICICI ••1092"
+            // Subtitle: "Dining • 14:32 • ICICI ••1092" (omits inferred 00:00 for date-only rows)
             Text(
-                text = "$categoryName • $timeStr • $acctSuffix",
+                text = subtitleStr,
                 color = LedgerColors.TextMuted,
                 fontSize = 11.5.sp,
                 maxLines = 1,

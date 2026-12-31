@@ -44,21 +44,10 @@ fun ReviewTransactionCard(
 ) {
     var showCategoryPicker by remember { mutableStateOf(false) }
 
-    val formattedTime = remember(expense.dateMillis) {
-        val date = Date(expense.dateMillis)
-        val cal = java.util.Calendar.getInstance()
-        val todayYear = cal.get(java.util.Calendar.YEAR)
-        val todayDay = cal.get(java.util.Calendar.DAY_OF_YEAR)
-        cal.time = date
-        val isToday = cal.get(java.util.Calendar.YEAR) == todayYear && cal.get(java.util.Calendar.DAY_OF_YEAR) == todayDay
-
-        val timeFormat = SimpleDateFormat("h:mm a", Locale.US).format(date)
-        if (isToday) {
-            "Today, $timeFormat"
-        } else {
-            val dateFormat = SimpleDateFormat("dd MMM, h:mm a", Locale.US).format(date)
-            dateFormat
-        }
+    val formattedTime = remember(expense.dateMillis, expense.timestampPrecision) {
+        com.subhashrelangi.arctrackr.ui.core.TransactionTimeFormatter.formatReviewDateTime(
+            expense.dateMillis, expense.timestampPrecision
+        )
     }
 
     val sourceDisplay = remember(expense.source, expense.rawText) {

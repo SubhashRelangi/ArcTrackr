@@ -47,14 +47,10 @@ fun TransactionActionSheet(
     val isCredit = expense.type.equals("Credit", ignoreCase = true)
     val sign = if (isCredit) "+" else "-"
     val amountColor = if (isCredit) ArcColors.Credit else ArcColors.TextPrimary
-    val formattedDateTime = remember(expense.dateMillis) {
-        if (expense.dateMillis > 0) {
-            val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(expense.dateMillis))
-            val timeStr = SimpleDateFormat("h:mm a", Locale.US).format(Date(expense.dateMillis))
-            "$dateStr • $timeStr IST"
-        } else {
-            "-"
-        }
+    val formattedDateTime = remember(expense.dateMillis, expense.timestampPrecision) {
+        com.subhashrelangi.arctrackr.ui.core.TransactionTimeFormatter.formatDetailDateTime(
+            expense.dateMillis, expense.timestampPrecision, includeWeekday = false, includeSeconds = false
+        )
     }
     val currencyFormatter = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply {

@@ -129,11 +129,15 @@ fun TransactionDetailDialog(
     val sign = if (isCredit) "+" else "-"
 
     val dateMillis = if (currentExpense.dateMillis > 0) currentExpense.dateMillis else System.currentTimeMillis()
-    val formattedHeroDate = remember(dateMillis) {
-        SimpleDateFormat("EEEE, MMM dd, yyyy • hh:mm a", Locale.US).format(Date(dateMillis))
+    val formattedHeroDate = remember(dateMillis, currentExpense.timestampPrecision) {
+        com.subhashrelangi.arctrackr.ui.core.TransactionTimeFormatter.formatDetailDateTime(
+            dateMillis, currentExpense.timestampPrecision, includeWeekday = true, includeSeconds = false
+        )
     }
-    val formattedParserDate = remember(dateMillis) {
-        SimpleDateFormat("MMM dd, yyyy • hh:mm:ss a", Locale.US).format(Date(dateMillis))
+    val formattedParserDate = remember(dateMillis, currentExpense.timestampPrecision) {
+        com.subhashrelangi.arctrackr.ui.core.TransactionTimeFormatter.formatDetailDateTime(
+            dateMillis, currentExpense.timestampPrecision, includeWeekday = false, includeSeconds = true
+        )
     }
     val dateCode = remember(dateMillis) {
         SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(dateMillis))

@@ -300,18 +300,30 @@ fun SmsSetupScreen(
             0 -> {
                 cal.timeInMillis = now
                 cal.add(Calendar.DAY_OF_YEAR, -30)
+                cal.set(Calendar.HOUR_OF_DAY, 0)
+                cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
                 startDateMillis = cal.timeInMillis
                 endDateMillis = now
             }
             1 -> {
                 cal.timeInMillis = now
                 cal.add(Calendar.MONTH, -3)
+                cal.set(Calendar.HOUR_OF_DAY, 0)
+                cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
                 startDateMillis = cal.timeInMillis
                 endDateMillis = now
             }
             2 -> {
                 cal.timeInMillis = now
                 cal.add(Calendar.MONTH, -6)
+                cal.set(Calendar.HOUR_OF_DAY, 0)
+                cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
                 startDateMillis = cal.timeInMillis
                 endDateMillis = now
             }
