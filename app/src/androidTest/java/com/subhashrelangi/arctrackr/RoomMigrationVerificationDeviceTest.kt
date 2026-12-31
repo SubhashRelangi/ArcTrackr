@@ -424,7 +424,7 @@ class RoomMigrationVerificationDeviceTest {
             AppDatabase::class.java,
             dbName
         )
-        .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11)
+        .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12)
         .build()
 
         // 3. Verify Room operations succeed without schema mismatch
@@ -535,6 +535,7 @@ class RoomMigrationVerificationDeviceTest {
         AppDatabase.MIGRATION_8_9.migrate(db)
         AppDatabase.MIGRATION_9_10.migrate(db)
         AppDatabase.MIGRATION_10_11.migrate(db)
+        AppDatabase.MIGRATION_11_12.migrate(db)
 
         // 3. Verify original transaction survived and was properly transformed:
         // - amount, merchant, note intact

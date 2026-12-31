@@ -46,6 +46,7 @@ class CandidateDeduplicationDeviceTest {
 
     @After
     fun tearDown() {
+        TransactionPersistenceManager.reset()
         testDb.close()
         NotificationPermissionHelper.permissionOverrideForTesting = null
         NotificationReaderService.clearActiveNotifications()
@@ -67,7 +68,9 @@ class CandidateDeduplicationDeviceTest {
         }
         val expectedTimeA = calMorning.timeInMillis
 
-        // 1. Pre-existing transaction A: ₹500 to Amazon at 10:30 AM
+        // 1. Pre-existing transaction A: ₹500 to Amazon at 10:30 AM from bank alert (corroborating account suffix)
+        //    Note (Phase 1.7 Batch 2 Checkpoint B): bare rows with zero account/UPI/ref identity must NOT
+        //    silently auto-merge with another uncorroborated notification purely on matching clock time.
         val preExistingExpenseA = Expense(
             id = 1,
             amount = 500.0,
@@ -75,9 +78,35 @@ class CandidateDeduplicationDeviceTest {
             dateMillis = expectedTimeA,
             type = "Debit",
             notificationKey = "notif_prev_amazon",
-            source = "NOTIFICATION"
+            source = "NOTIFICATION",
+            accountSuffix = "4821",
+            timestampSource = "CONTENT",
+            timestampPrecision = "EXPLICIT_TIME_ONLY"
         )
         dao.insert(preExistingExpenseA)
+        dao.saveEvidence(
+            com.subhashrelangi.arctrackr.data.TransactionEvidence(
+                expenseId = 1,
+                sourceType = "NOTIFICATION",
+                sourceKey = "notif_prev_amazon",
+                provider = "com.hdfc.app",
+                receivedAt = expectedTimeA,
+                transactionAt = expectedTimeA,
+                timestampSource = "CONTENT",
+                status = "SUCCESS",
+                currency = "INR",
+                paymentRail = "UPI",
+                referenceId = null,
+                utr = null,
+                rrn = null,
+                upiTransactionId = null,
+                upiId = null,
+                bank = "HDFC",
+                cardSuffix = null,
+                parserVersion = 1,
+                timestampPrecision = "EXPLICIT_TIME_ONLY"
+            )
+        )
         assertEquals(1, dao.getCount())
 
         // 2. Later notification arrives containing Transaction A (₹500 Amazon at 10:30) and Transaction B (₹250 Flipkart at 10:32)

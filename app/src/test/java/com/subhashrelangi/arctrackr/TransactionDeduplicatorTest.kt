@@ -150,8 +150,9 @@ class TransactionDeduplicatorTest {
 
     @Test
     fun test09_sameAmountDirectionMerchantAccountTime_isCorrelated() {
-        val candidate1 = createValidatedCandidate("₹500 paid to Ravi using card XX1234", notificationKey = "key_1", postTime = 1000000L)
-        val candidate2 = createValidatedCandidate("₹500 paid to Ravi. A/c XX1234", notificationKey = "key_2", postTime = 1010000L)
+        // Phase 1.7 (TSD-011): Matching instrument type (both A/c XX1234) across distinct providers correlates.
+        val candidate1 = createValidatedCandidate("₹500 paid to Ravi using A/c XX1234", notificationKey = "key_1", postTime = 1000000L, packageName = "com.phonepe.app")
+        val candidate2 = createValidatedCandidate("₹500 paid to Ravi. A/c XX1234", notificationKey = "sms_2", postTime = 1010000L, packageName = "VK-HDFCBK")
 
         val existing = listOf(TransactionRecord.fromValidated(candidate1))
         val result = TransactionDeduplicator.evaluate(candidate2, existing)
@@ -305,8 +306,10 @@ class TransactionDeduplicatorTest {
 
     @Test
     fun test20_sameAmountDirectionSameAccountSuffixCompatible_isCorrelated() {
-        val candidate1 = createValidatedCandidate("₹500 debited from A/c XX1234", notificationKey = "key_acc_1", postTime = 1000000L)
-        val candidate2 = createValidatedCandidate("Paid ₹500 to Ravi using card XX1234", notificationKey = "key_acc_2", postTime = 1005000L)
+        // Phase 1.7 (TSD-011): Matching account suffix (both A/c XX1234) across distinct providers correlates.
+        // Bank account XX1234 vs Card XX1234 without a shared reference is verified separately as NOT correlated.
+        val candidate1 = createValidatedCandidate("₹500 debited from A/c XX1234", notificationKey = "key_acc_1", postTime = 1000000L, packageName = "com.phonepe.app")
+        val candidate2 = createValidatedCandidate("Paid ₹500 to Ravi from A/c XX1234", notificationKey = "sms_acc_2", postTime = 1005000L, packageName = "VK-HDFCBK")
 
         val existing = listOf(TransactionRecord.fromValidated(candidate1))
         val result = TransactionDeduplicator.evaluate(candidate2, existing)
@@ -331,8 +334,9 @@ class TransactionDeduplicatorTest {
 
     @Test
     fun test22_sameAmountDirectionSameUpiId_isCorrelated() {
-        val candidate1 = createValidatedCandidate("₹500 sent to ravi@upi", notificationKey = "key_upi_1", postTime = 1000000L)
-        val candidate2 = createValidatedCandidate("Payment of ₹500 to ravi@upi", notificationKey = "key_upi_2", postTime = 1005000L)
+        // Phase 1.7 (TSD-008): Cross-provider UPI ID correlation (distinct providers).
+        val candidate1 = createValidatedCandidate("₹500 sent to ravi@upi", notificationKey = "key_upi_1", postTime = 1000000L, packageName = "com.google.android.apps.nbu.paisa.user")
+        val candidate2 = createValidatedCandidate("Payment of ₹500 to ravi@upi", notificationKey = "key_upi_2", postTime = 1005000L, packageName = "com.phonepe.app")
 
         val existing = listOf(TransactionRecord.fromValidated(candidate1))
         val result = TransactionDeduplicator.evaluate(candidate2, existing)
@@ -356,8 +360,9 @@ class TransactionDeduplicatorTest {
 
     @Test
     fun test24_merchantCasingNormalizedAsCompatible() {
-        val candidate1 = createValidatedCandidate("Paid ₹500 to Amazon India", notificationKey = "key_1", postTime = 1000000L)
-        val candidate2 = createValidatedCandidate("Paid ₹500 to AMAZON INDIA", notificationKey = "key_2", postTime = 1005000L)
+        // Phase 1.7 (TSD-008): Cross-provider merchant casing normalization with corroborating account.
+        val candidate1 = createValidatedCandidate("Paid ₹500 to Amazon India. A/c XX1234", notificationKey = "key_1", postTime = 1000000L, packageName = "com.google.android.apps.nbu.paisa.user")
+        val candidate2 = createValidatedCandidate("Paid ₹500 to AMAZON INDIA. A/c XX1234", notificationKey = "sms_2", postTime = 1005000L, packageName = "VK-HDFCBK")
 
         val existing = listOf(TransactionRecord.fromValidated(candidate1))
         val result = TransactionDeduplicator.evaluate(candidate2, existing)
@@ -504,15 +509,25 @@ class TransactionDeduplicatorTest {
             timestamp = 10000L
         )
 
-        // Second: Incoming bank SMS within 1 minute with same amount, merchant, and bank account
+        // Second: Incoming bank SMS 60 ms later (simultaneous dual-channel alert) with account & ref corroboration
         val bankSmsCandidate = createValidatedCandidate(
             text = "A/c **1234 debited by Rs. 250 at Chai Point. Ref 998811223344",
             notificationKey = "sms_hdfc_1",
-            postTime = 10060L
+            postTime = 10060L,
+            packageName = "VK-HDFCBK"
         )
 
         val result = TransactionDeduplicator.evaluate(bankSmsCandidate, listOf(existingPush))
         assertEquals(DedupDecision.CORRELATED, result.decision)
         assertEquals("rec_gpay_1", result.matchedRecordId)
+
+        // 60 seconds (60_000 ms) apart without matching account/ref on push must NOT auto-merge
+        val laterSms = createValidatedCandidate(
+            text = "Rs. 250 debited at Chai Point",
+            notificationKey = "sms_hdfc_2",
+            postTime = 10000L + 60_000L,
+            packageName = "VK-HDFCBK"
+        )
+        assertEquals(DedupDecision.NEW_TRANSACTION, TransactionDeduplicator.evaluate(laterSms, listOf(existingPush)).decision)
     }
 }

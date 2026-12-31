@@ -198,9 +198,11 @@ class DailyDigestEvaluatorTest {
         val next = DailyNotificationScheduler.calculateNextTriggerMillis(21, 30, ref)
         assertTrue(next > ref)
 
+        val expectedTomorrow = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
         val nextCal = Calendar.getInstance().apply { timeInMillis = next }
         assertEquals(21, nextCal.get(Calendar.HOUR_OF_DAY))
         assertEquals(30, nextCal.get(Calendar.MINUTE))
-        assertEquals(cal.get(Calendar.DAY_OF_YEAR) + 1, nextCal.get(Calendar.DAY_OF_YEAR))
+        assertEquals(expectedTomorrow.get(Calendar.YEAR), nextCal.get(Calendar.YEAR))
+        assertEquals(expectedTomorrow.get(Calendar.DAY_OF_YEAR), nextCal.get(Calendar.DAY_OF_YEAR))
     }
 }

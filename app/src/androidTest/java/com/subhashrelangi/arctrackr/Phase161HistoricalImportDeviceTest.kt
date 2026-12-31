@@ -67,6 +67,7 @@ class Phase161HistoricalImportDeviceTest {
 
     @After
     fun tearDown() {
+        TransactionPersistenceManager.reset()
         openDbs.forEach { runCatching { it.close() } }
         openDbs.clear()
         cleanupDbs.forEach { context.deleteDatabase(it) }
@@ -94,7 +95,8 @@ class Phase161HistoricalImportDeviceTest {
                 AppDatabase.MIGRATION_7_8,
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
-                AppDatabase.MIGRATION_10_11
+                AppDatabase.MIGRATION_10_11,
+                AppDatabase.MIGRATION_11_12
             )
             .build()
             .also { openDbs.add(it) }
