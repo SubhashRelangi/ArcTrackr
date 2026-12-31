@@ -2,6 +2,7 @@ package com.subhashrelangi.arctrackr.backup
 
 import com.google.gson.annotations.SerializedName
 import com.subhashrelangi.arctrackr.data.*
+import com.subhashrelangi.arctrackr.engine.pipeline.TimestampPrecision
 
 /**
  * Milestone 15: Backup & Export Data Transfer Objects (DTOs) and Domain Models.
@@ -90,28 +91,35 @@ data class ExpenseBackupDto(
     val categoryId: String? = null,
     @SerializedName("categorySource")
     val categorySource: String = "NONE",
+    @SerializedName("timestampSource")
+    val timestampSource: String? = null,
+    @SerializedName("timestampPrecision")
+    val timestampPrecision: String? = null,
     @SerializedName("evidence")
     val evidence: List<TransactionEvidence>? = null
 ) {
+    @Suppress("USELESS_ELVIS")
     fun toExpense(): Expense {
         return Expense(
             id = id,
             amount = amount,
-            merchant = merchant,
+            merchant = merchant ?: "",
             dateMillis = dateMillis,
-            type = type,
-            notificationKey = notificationKey,
+            type = type ?: "Debit",
+            notificationKey = notificationKey ?: "",
             isPending = isPending,
             rawText = null, // Strictly sanitize raw text from backup
             tag = tag,
             note = note,
-            source = source,
+            source = source ?: "MANUAL",
             relationshipType = relationshipType,
             relationshipId = relationshipId,
             accountId = accountId,
             accountSuffix = accountSuffix,
             categoryId = categoryId,
-            categorySource = categorySource
+            categorySource = categorySource ?: "NONE",
+            timestampSource = timestampSource,
+            timestampPrecision = timestampPrecision ?: TimestampPrecision.UNKNOWN_LEGACY.name
         )
     }
 
@@ -133,7 +141,9 @@ data class ExpenseBackupDto(
                 accountId = e.accountId,
                 accountSuffix = e.accountSuffix,
                 categoryId = e.categoryId,
-                categorySource = e.categorySource
+                categorySource = e.categorySource,
+                timestampSource = e.timestampSource,
+                timestampPrecision = e.timestampPrecision
             )
         }
     }
@@ -528,7 +538,8 @@ data class ImportPreview(
     val totalAliases: Int,
     val totalBudgets: Int,
     val totalAlertStates: Int,
-    val validationWarnings: List<String> = emptyList()
+    val validationWarnings: List<String> = emptyList(),
+    val conflictTransactions: Int = 0
 )
 
 /**
@@ -543,7 +554,8 @@ data class ImportSummary(
     val importedRules: Int,
     val importedAliases: Int,
     val importedBudgets: Int,
-    val durationMs: Long
+    val durationMs: Long,
+    val conflictTransactions: Int = 0
 )
 
 /**

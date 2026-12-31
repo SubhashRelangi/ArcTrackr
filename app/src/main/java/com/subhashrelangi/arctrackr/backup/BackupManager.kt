@@ -2,6 +2,7 @@ package com.subhashrelangi.arctrackr.backup
 
 import com.subhashrelangi.arctrackr.engine.category.CategoryKnowledgeCache
 import com.subhashrelangi.arctrackr.engine.category.CategorySource
+import com.subhashrelangi.arctrackr.engine.pipeline.TimestampPrecision
 import androidx.room.withTransaction
 import com.subhashrelangi.arctrackr.data.*
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +11,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.math.BigDecimal
 
 /**
  * Production-quality, fully atomic Export, Import, and Backup Engine (Milestone 15).
@@ -42,11 +44,20 @@ class BackupManager(
 
     private data class TransactionFingerprint(
         val dateMillis: Long,
-        val amountCents: Long,
+        val amountMinor: Long?,
+        val amountExact: BigDecimal,
         val typeNormalized: String,
         val merchantNormalized: String,
         val accountSuffixNormalized: String
     )
+
+    private fun amountsEqual(a: Double, b: Double): Boolean {
+        val pa = a.toPaiseOrNull()
+        val pb = b.toPaiseOrNull()
+        if (pa != null && pb != null) return pa == pb
+        if (!a.isFinite() || !b.isFinite()) return false
+        return BigDecimal.valueOf(a).compareTo(BigDecimal.valueOf(b)) == 0
+    }
 
     private fun txFingerprint(
         dateMillis: Long,
@@ -54,13 +65,232 @@ class BackupManager(
         type: String,
         merchant: String,
         accountSuffix: String?
-    ): TransactionFingerprint = TransactionFingerprint(
-        dateMillis = dateMillis,
-        amountCents = kotlin.math.round(amount * 100.0).toLong(),
-        typeNormalized = type.trim().lowercase(),
-        merchantNormalized = merchant.trim().lowercase(),
-        accountSuffixNormalized = accountSuffix?.trim().orEmpty()
+    ): TransactionFingerprint {
+        val minor = amount.toPaiseOrNull()
+        return TransactionFingerprint(
+            dateMillis = dateMillis,
+            amountMinor = minor,
+            amountExact = if (minor != null) BigDecimal.ZERO else BigDecimal.valueOf(amount).stripTrailingZeros(),
+            typeNormalized = type.trim().lowercase(),
+            merchantNormalized = merchant.trim().lowercase().replace(Regex("\\s+"), " "),
+            accountSuffixNormalized = accountSuffix?.trim().orEmpty()
+        )
+    }
+
+    private val legacyRefRegex = Regex(
+        """(?i)\b(?:utr|rrn|upi\s*ref(?:erence)?|upi\s*txn(?:\s*id)?|ref(?:\s*no|\s*id|\s*num)?|reference(?:\s*no|\s*id)?|txn(?:\s*id)?)\s*[:\-#]?\s*([A-Za-z0-9]{4,32})\b"""
     )
+
+    private fun extractRefs(evidence: List<TransactionEvidence>?, note: String?): Set<String> {
+        val refs = LinkedHashSet<String>()
+        if (!evidence.isNullOrEmpty()) {
+            for (ev in evidence) {
+                listOfNotNull(ev.referenceId, ev.utr, ev.rrn, ev.upiTransactionId)
+                    .map { it.trim() }
+                    .filter { it.length >= 4 }
+                    .forEach { refs.add(it) }
+            }
+        }
+        if (refs.isEmpty() && !note.isNullOrBlank()) {
+            legacyRefRegex.findAll(note).forEach { m ->
+                val v = m.groupValues[1].trim()
+                if (v.length >= 4) refs.add(v)
+            }
+        }
+        return refs
+    }
+
+    private fun hasTypedRefConflict(evA: List<TransactionEvidence>?, evB: List<TransactionEvidence>?): Boolean {
+        if (evA.isNullOrEmpty() || evB.isNullOrEmpty()) return false
+        fun vals(list: List<TransactionEvidence>, pick: (TransactionEvidence) -> String?) =
+            list.mapNotNull { pick(it)?.trim()?.takeIf { s -> s.length >= 4 } }.toSet()
+        fun conflicts(pick: (TransactionEvidence) -> String?): Boolean {
+            val a = vals(evA, pick)
+            val b = vals(evB, pick)
+            return a.isNotEmpty() && b.isNotEmpty() && a.intersect(b).isEmpty()
+        }
+        return conflicts { it.utr } || conflicts { it.rrn } || conflicts { it.upiTransactionId }
+    }
+
+    private sealed class BackupMatchResult {
+        data class Matched(val existing: Expense) : BackupMatchResult()
+        data class Conflict(val reason: String) : BackupMatchResult()
+        data object NewRecord : BackupMatchResult()
+    }
+
+    /**
+     * Collision-aware backup transaction index (TSD-005).
+     * Never collapses multiple legitimate transactions sharing a weak fingerprint via associateBy.
+     */
+    private fun sameCalendarDay(aMillis: Long, bMillis: Long): Boolean {
+        val ca = java.util.Calendar.getInstance().apply { timeInMillis = aMillis }
+        val cb = java.util.Calendar.getInstance().apply { timeInMillis = bMillis }
+        return ca.get(java.util.Calendar.YEAR) == cb.get(java.util.Calendar.YEAR) &&
+            ca.get(java.util.Calendar.DAY_OF_YEAR) == cb.get(java.util.Calendar.DAY_OF_YEAR)
+    }
+
+    private fun shouldUpgradeTimestamp(existing: Expense, txDto: ExpenseBackupDto): Boolean {
+        if (txDto.dateMillis <= 0L) return false
+        if (existing.source == "MANUAL" || existing.timestampSource == "USER_MANUAL") return false
+        val existPrec = TimestampPrecision.fromName(existing.timestampPrecision)
+        val incomingPrec = TimestampPrecision.fromName(txDto.timestampPrecision)
+        if (incomingPrec.rank <= existPrec.rank) return false
+        return when (existPrec) {
+            TimestampPrecision.RECEIPT_FALLBACK ->
+                incomingPrec == TimestampPrecision.EXPLICIT_DATE_TIME ||
+                    incomingPrec == TimestampPrecision.EXPLICIT_DATE_ONLY ||
+                    (incomingPrec == TimestampPrecision.EXPLICIT_TIME_ONLY && sameCalendarDay(existing.dateMillis, txDto.dateMillis))
+            TimestampPrecision.EXPLICIT_DATE_ONLY ->
+                incomingPrec == TimestampPrecision.EXPLICIT_DATE_TIME && sameCalendarDay(existing.dateMillis, txDto.dateMillis)
+            TimestampPrecision.UNKNOWN_LEGACY ->
+                incomingPrec == TimestampPrecision.EXPLICIT_DATE_TIME && sameCalendarDay(existing.dateMillis, txDto.dateMillis)
+            else -> false
+        }
+    }
+
+    private class BackupTransactionIndex(
+        expenses: List<Expense>,
+        private val evidenceByExpense: Map<Int, List<TransactionEvidence>>,
+        private val fpFn: (Long, Double, String, String, String?) -> TransactionFingerprint,
+        private val refsFn: (List<TransactionEvidence>?, String?) -> Set<String>,
+        private val eqAmt: (Double, Double) -> Boolean,
+        private val typedConflictFn: (List<TransactionEvidence>?, List<TransactionEvidence>?) -> Boolean
+    ) {
+        private val byKey = mutableMapOf<String, MutableList<Expense>>()
+        private val batchByKey = mutableMapOf<String, MutableList<Expense>>()
+        private val byRef = mutableMapOf<String, MutableList<Expense>>()
+        private val byFingerprint = mutableMapOf<TransactionFingerprint, MutableList<Expense>>()
+        private val claimedIds = mutableSetOf<Int>()
+        private var nextSyntheticId = -1
+
+        init {
+            for (e in expenses) indexExpense(e)
+        }
+
+        private fun indexExpense(e: Expense) {
+            if (e.notificationKey.isNotBlank()) {
+                byKey.getOrPut(e.notificationKey) { mutableListOf() }.add(e)
+            }
+            val ev = evidenceByExpense[e.id]
+            for (ref in refsFn(ev, e.note)) {
+                byRef.getOrPut(ref) { mutableListOf() }.add(e)
+            }
+            byFingerprint.getOrPut(fpFn(e.dateMillis, e.amount, e.type, e.merchant, e.accountSuffix)) {
+                mutableListOf()
+            }.add(e)
+        }
+
+        private fun isKeyCompatible(txDto: ExpenseBackupDto, existing: Expense): Boolean {
+            if (txDto.notificationKey.startsWith("sms_")) return true
+            val exEv = evidenceByExpense[existing.id]
+            val txRefs = refsFn(txDto.evidence, txDto.note)
+            val exRefs = refsFn(exEv, existing.note)
+            val disjointRefs = txRefs.isNotEmpty() && exRefs.isNotEmpty() && txRefs.intersect(exRefs).isEmpty()
+            return !disjointRefs && !typedConflictFn(txDto.evidence, exEv) &&
+                eqAmt(txDto.amount, existing.amount) &&
+                txDto.type.equals(existing.type, ignoreCase = true)
+        }
+
+        fun match(txDto: ExpenseBackupDto, resolvedAccountId: String?): BackupMatchResult {
+            val txRefs = refsFn(txDto.evidence, txDto.note)
+
+            // 1. Exact notificationKey match (preserving SMS immutability & avoiding collisions)
+            if (txDto.notificationKey.isNotBlank()) {
+                val keyMatches = byKey[txDto.notificationKey].orEmpty().filter { it.id !in claimedIds }
+                if (keyMatches.isNotEmpty()) {
+                    val compatible = keyMatches.filter { isKeyCompatible(txDto, it) }
+                    if (compatible.size == 1) {
+                        val hit = compatible.single()
+                        claimedIds.add(hit.id)
+                        return BackupMatchResult.Matched(hit)
+                    } else if (compatible.size > 1) {
+                        val exact = compatible.filter {
+                            it.dateMillis == txDto.dateMillis &&
+                                it.merchant.trim().equals(txDto.merchant.trim(), ignoreCase = true)
+                        }
+                        if (exact.size == 1) {
+                            val hit = exact.single()
+                            claimedIds.add(hit.id)
+                            return BackupMatchResult.Matched(hit)
+                        }
+                        return BackupMatchResult.Conflict("Multiple local records share notificationKey")
+                    }
+                }
+                // Intra-batch duplicate source event (same notificationKey with different DB IDs in one backup)
+                val batchKeyMatches = batchByKey[txDto.notificationKey].orEmpty().filter { isKeyCompatible(txDto, it) }
+                if (batchKeyMatches.isNotEmpty()) {
+                    return BackupMatchResult.Matched(batchKeyMatches.first())
+                }
+            }
+
+            // 2. Reliable reference match (never silently merge conflicting accounts or amounts)
+            val reliableRefs = txRefs.filter { it.length >= 9 && it.any(Char::isDigit) }
+            if (reliableRefs.isNotEmpty()) {
+                val refCandidates = LinkedHashMap<Int, Expense>()
+                for (ref in reliableRefs) {
+                    for (ex in byRef[ref].orEmpty()) {
+                        if (ex.id !in claimedIds) refCandidates[ex.id] = ex
+                    }
+                }
+                if (refCandidates.isNotEmpty()) {
+                    val compatible = refCandidates.values.filter { ex ->
+                        val exEv = evidenceByExpense[ex.id]
+                        val accountConflict = (resolvedAccountId != null && ex.accountId != null && resolvedAccountId != ex.accountId) ||
+                            (!txDto.accountSuffix.isNullOrBlank() && !ex.accountSuffix.isNullOrBlank() && txDto.accountSuffix != ex.accountSuffix)
+                        !typedConflictFn(txDto.evidence, exEv) &&
+                            eqAmt(txDto.amount, ex.amount) &&
+                            txDto.type.equals(ex.type, ignoreCase = true) &&
+                            !accountConflict
+                    }
+                    if (compatible.size == 1) {
+                        val hit = compatible.single()
+                        claimedIds.add(hit.id)
+                        return BackupMatchResult.Matched(hit)
+                    }
+                    return BackupMatchResult.Conflict("Reference matched existing record(s) with conflicting identity")
+                }
+            }
+
+            // 3. Multiplicity-preserving weak fingerprint fallback (only without conflicting refs or accounts)
+            val fp = fpFn(txDto.dateMillis, txDto.amount, txDto.type, txDto.merchant, txDto.accountSuffix)
+            val fpCandidates = byFingerprint[fp].orEmpty().filter { ex ->
+                if (ex.id in claimedIds) return@filter false
+                val exEv = evidenceByExpense[ex.id]
+                val exRefs = refsFn(exEv, ex.note)
+                val disjointRefs = txRefs.isNotEmpty() && exRefs.isNotEmpty() && txRefs.intersect(exRefs).isEmpty()
+                val accountIdConflict = resolvedAccountId != null && ex.accountId != null && resolvedAccountId != ex.accountId
+                !disjointRefs && !typedConflictFn(txDto.evidence, exEv) && !accountIdConflict
+            }
+            if (fpCandidates.isNotEmpty()) {
+                // Claim exactly ONE unmatched row so 10 identical incoming vs 3 existing -> 3 matched + 7 inserted!
+                val hit = fpCandidates.first()
+                claimedIds.add(hit.id)
+                return BackupMatchResult.Matched(hit)
+            }
+
+            return BackupMatchResult.NewRecord
+        }
+
+        fun registerInserted(e: Expense, ev: List<TransactionEvidence>?) {
+            if (e.notificationKey.isNotBlank()) {
+                byKey.getOrPut(e.notificationKey) { mutableListOf() }.add(e)
+                batchByKey.getOrPut(e.notificationKey) { mutableListOf() }.add(e)
+            }
+            for (ref in refsFn(ev, e.note)) {
+                byRef.getOrPut(ref) { mutableListOf() }.add(e)
+            }
+            byFingerprint.getOrPut(fpFn(e.dateMillis, e.amount, e.type, e.merchant, e.accountSuffix)) {
+                mutableListOf()
+            }.add(e)
+            // Claim newly inserted rows so keyless duplicate items inside the SAME backup preserve multiplicity!
+            claimedIds.add(e.id)
+        }
+
+        fun registerSimulated(txDto: ExpenseBackupDto, resolvedAccountId: String?) {
+            val synthetic = txDto.toExpense().copy(id = nextSyntheticId--, accountId = resolvedAccountId)
+            registerInserted(synthetic, txDto.evidence)
+        }
+    }
 
     private fun canonicalAccountKey(
         institutionId: String?,
@@ -264,27 +494,58 @@ class BackupManager(
             }
 
             val existingExpenses = expenseDao.getAllExpensesList()
-            val existingKeys = existingExpenses.mapNotNull { it.notificationKey.takeIf { k -> k.isNotBlank() } }.toSet()
-            val existingFingerprints = existingExpenses.map {
-                txFingerprint(it.dateMillis, it.amount, it.type, it.merchant, it.accountSuffix)
-            }.toSet()
+            val existingEvidence = expenseDao.evidenceByExpense(existingExpenses.map { it.id })
+            val previewIndex = BackupTransactionIndex(
+                existingExpenses, existingEvidence, ::txFingerprint, ::extractRefs, ::amountsEqual, ::hasTypedRefConflict
+            )
+
+            // Mirror performImport() account canonical remapping so preview matches restore parity.
+            val existingAccounts = accountDao.getAll()
+            val previewAccounts = existingAccounts.toMutableList()
+            val previewById = existingAccounts.associateBy { it.id }
+            val previewByCanonical = existingAccounts.associateBy {
+                canonicalAccountKey(it.institutionId, it.instrumentType.name, it.accountSuffix)
+            }.toMutableMap()
+            val previewAccountIdRemap = mutableMapOf<String, String>()
+            for (accDto in payload.accounts) {
+                val canonicalKey = canonicalAccountKey(accDto.institutionId, accDto.instrumentType, accDto.accountSuffix)
+                val matched = previewById[accDto.id] ?: previewByCanonical[canonicalKey]
+                if (matched != null) {
+                    previewAccountIdRemap[accDto.id] = matched.id
+                } else {
+                    val incoming = accDto.toAccount()
+                    previewAccounts.add(incoming)
+                    previewByCanonical[canonicalKey] = incoming
+                }
+            }
+            val previewUniqueSuffixMap = buildUniqueSuffixMap(previewAccounts)
 
             var newTransactions = 0
             var existingTransactions = 0
+            var conflictTransactions = 0
 
             for (tx in payload.transactions) {
-                val matchesKey = tx.notificationKey.isNotBlank() && existingKeys.contains(tx.notificationKey)
-                val matchesFingerprint = existingFingerprints.contains(
-                    txFingerprint(tx.dateMillis, tx.amount, tx.type, tx.merchant, tx.accountSuffix)
+                val resolvedAccId = resolveAccountRef(
+                    rawAccountId = tx.accountId,
+                    accountSuffix = tx.accountSuffix,
+                    accountIdRemap = previewAccountIdRemap,
+                    validAccounts = previewAccounts,
+                    uniqueSuffixToAccountId = previewUniqueSuffixMap
                 )
-                if (matchesKey || matchesFingerprint) {
-                    existingTransactions++
-                } else {
-                    newTransactions++
+                when (previewIndex.match(tx, resolvedAccId)) {
+                    is BackupMatchResult.Matched -> existingTransactions++
+                    is BackupMatchResult.Conflict -> {
+                        conflictTransactions++
+                        newTransactions++
+                        previewIndex.registerSimulated(tx, resolvedAccId)
+                    }
+                    is BackupMatchResult.NewRecord -> {
+                        newTransactions++
+                        previewIndex.registerSimulated(tx, resolvedAccId)
+                    }
                 }
             }
 
-            val existingAccounts = accountDao.getAll()
             val existingAccountCanonicalKeys = existingAccounts.map {
                 canonicalAccountKey(it.institutionId, it.instrumentType.name, it.accountSuffix)
             }.toSet()
@@ -309,7 +570,8 @@ class BackupManager(
                 totalRules = payload.rules.size,
                 totalAliases = payload.aliases.size,
                 totalBudgets = payload.budgets.size,
-                totalAlertStates = payload.budgetAlertStates.size
+                totalAlertStates = payload.budgetAlertStates.size,
+                conflictTransactions = conflictTransactions
             )
 
             Result.success(preview)
@@ -349,6 +611,7 @@ class BackupManager(
 
             var importedTxCount = 0
             var preservedTxCount = 0
+            var conflictTxCount = 0
             var importedCatCount = 0
             var importedAccCount = 0
             var importedRuleCount = 0
@@ -542,27 +805,16 @@ class BackupManager(
                         }
                     }
 
-                    // 7. Transactions: Deduplicate by notificationKey or content fingerprint (never raw auto-increment id)
+                    // 7. Transactions: Collision-aware hierarchical matching (TSD-005).
+                    // Preserves multiplicity, distinct UTRs, different accounts with same suffix, and evidence.
                     val existingExpenses = expenseDao.getAllExpensesList()
+                    val existingEvidence = expenseDao.evidenceByExpense(existingExpenses.map { it.id })
                     val usedIds = existingExpenses.map { it.id }.toMutableSet()
-                    val existingByKey = existingExpenses.filter { it.notificationKey.isNotBlank() }
-                        .associateBy { it.notificationKey }
-                        .toMutableMap()
-                    val existingByFingerprint = existingExpenses.associateBy {
-                        txFingerprint(it.dateMillis, it.amount, it.type, it.merchant, it.accountSuffix)
-                    }.toMutableMap()
+                    val index = BackupTransactionIndex(
+                        existingExpenses, existingEvidence, ::txFingerprint, ::extractRefs, ::amountsEqual, ::hasTypedRefConflict
+                    )
 
                     for (txDto in payload.transactions) {
-                        val fingerprint = txFingerprint(
-                            txDto.dateMillis,
-                            txDto.amount,
-                            txDto.type,
-                            txDto.merchant,
-                            txDto.accountSuffix
-                        )
-                        val existing = (if (txDto.notificationKey.isNotBlank()) existingByKey[txDto.notificationKey] else null)
-                            ?: existingByFingerprint[fingerprint]
-
                         val (normCatId, normTag) = resolveCategoryRef(txDto.categoryId, txDto.tag, knownCategoryIds)
                         val resolvedAccountId = resolveAccountRef(
                             rawAccountId = txDto.accountId,
@@ -571,6 +823,12 @@ class BackupManager(
                             validAccounts = currentAccounts,
                             uniqueSuffixToAccountId = uniqueSuffixToAccountId
                         )
+
+                        val matchOutcome = index.match(txDto, resolvedAccountId)
+                        if (matchOutcome is BackupMatchResult.Conflict) {
+                            conflictTxCount++
+                        }
+                        val existing = (matchOutcome as? BackupMatchResult.Matched)?.existing
 
                         if (existing != null) {
                             // Existing transaction found: Protect existing user data!
@@ -600,6 +858,10 @@ class BackupManager(
                                 txDto.categorySource
                             }
 
+                            // Preserve manually edited dates & disallow unsafe cross-day/time-only overwrites.
+                            val upgradeTime = shouldUpgradeTimestamp(existing, txDto)
+                            val incomingPrec = TimestampPrecision.fromName(txDto.timestampPrecision)
+
                             val mergedExpense = existing.copy(
                                 note = existing.note ?: txDto.note,
                                 categoryId = finalCategoryId,
@@ -608,11 +870,13 @@ class BackupManager(
                                 accountId = existing.accountId ?: resolvedAccountId,
                                 accountSuffix = existing.accountSuffix?.takeIf { it.isNotBlank() } ?: txDto.accountSuffix,
                                 relationshipType = existing.relationshipType ?: txDto.relationshipType,
-                                relationshipId = existing.relationshipId ?: txDto.relationshipId
+                                relationshipId = existing.relationshipId ?: txDto.relationshipId,
+                                dateMillis = if (upgradeTime) txDto.dateMillis else existing.dateMillis,
+                                timestampSource = if (upgradeTime) txDto.timestampSource else existing.timestampSource,
+                                timestampPrecision = if (upgradeTime) incomingPrec.name else existing.timestampPrecision
                             )
                             expenseDao.update(mergedExpense)
-                            if (!txDto.evidence.isNullOrEmpty() && existing.notificationKey.isNotBlank() &&
-                                existing.notificationKey == txDto.notificationKey) {
+                            if (!txDto.evidence.isNullOrEmpty()) {
                                 val known = expenseDao.evidenceFor(listOf(existing.id))
                                 for (event in txDto.evidence) {
                                     if (known.none { it.sourceType == event.sourceType && it.sourceKey == event.sourceKey }) {
@@ -621,7 +885,7 @@ class BackupManager(
                                 }
                             }
                         } else {
-                            // New transaction: preserve full metadata & exact account link; allocate fresh id if local id collides
+                            // New transaction (or preserved conflict): allocate fresh id if local id collides.
                             val baseExpense = txDto.toExpense().copy(
                                 categoryId = normCatId,
                                 tag = normTag,
@@ -637,10 +901,7 @@ class BackupManager(
                                 expenseDao.saveEvidence(it.copy(expenseId = insertedExpense.id))
                             }
                             usedIds.add(insertedExpense.id)
-                            if (insertedExpense.notificationKey.isNotBlank()) {
-                                existingByKey[insertedExpense.notificationKey] = insertedExpense
-                            }
-                            existingByFingerprint[fingerprint] = insertedExpense
+                            index.registerInserted(insertedExpense, txDto.evidence)
                             importedTxCount++
                         }
                     }
@@ -659,7 +920,8 @@ class BackupManager(
                 importedRules = importedRuleCount,
                 importedAliases = importedAliasCount,
                 importedBudgets = importedBudgetCount,
-                durationMs = System.currentTimeMillis() - startTime
+                durationMs = System.currentTimeMillis() - startTime,
+                conflictTransactions = conflictTxCount
             )
 
             Result.success(summary)

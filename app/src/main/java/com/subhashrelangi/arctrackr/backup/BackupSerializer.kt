@@ -59,6 +59,29 @@ object BackupSerializer {
     }
 
     /**
+     * Normalizes nullable fields produced by Gson when older/minimal JSON omits list properties.
+     */
+    @Suppress("USELESS_ELVIS")
+    private fun normalizePayload(payload: ArcTrackrBackupPayload): ArcTrackrBackupPayload {
+        val rawMeta = payload.metadata ?: BackupMetadata()
+        val meta = rawMeta.copy(
+            appVersion = rawMeta.appVersion ?: APP_VERSION_NAME,
+            checksum = rawMeta.checksum ?: "",
+            entityCounts = rawMeta.entityCounts ?: BackupEntityCounts()
+        )
+        return payload.copy(
+            metadata = meta,
+            categories = payload.categories ?: emptyList(),
+            accounts = payload.accounts ?: emptyList(),
+            rules = payload.rules ?: emptyList(),
+            aliases = payload.aliases ?: emptyList(),
+            budgets = payload.budgets ?: emptyList(),
+            budgetAlertStates = payload.budgetAlertStates ?: emptyList(),
+            transactions = payload.transactions ?: emptyList()
+        )
+    }
+
+    /**
      * Deserializes an [ArcTrackrBackupPayload] from an [InputStream].
      * Throws [IllegalArgumentException] if JSON is malformed or invalid.
      */
@@ -69,7 +92,7 @@ object BackupSerializer {
         return try {
             val payload = gson.fromJson<ArcTrackrBackupPayload>(jsonReader, ArcTrackrBackupPayload::class.java)
                 ?: throw IllegalArgumentException("Backup file is empty or does not contain a valid JSON object")
-            payload
+            normalizePayload(payload)
         } catch (e: Exception) {
             throw IllegalArgumentException("Malformed backup file: ${e.message}", e)
         }
@@ -101,8 +124,9 @@ object BackupSerializer {
      */
     fun fromJsonString(json: String): ArcTrackrBackupPayload {
         return try {
-            gson.fromJson(json, ArcTrackrBackupPayload::class.java)
+            val payload = gson.fromJson(json, ArcTrackrBackupPayload::class.java)
                 ?: throw IllegalArgumentException("JSON string resulted in null payload")
+            normalizePayload(payload)
         } catch (e: Exception) {
             throw IllegalArgumentException("Malformed JSON string: ${e.message}", e)
         }
