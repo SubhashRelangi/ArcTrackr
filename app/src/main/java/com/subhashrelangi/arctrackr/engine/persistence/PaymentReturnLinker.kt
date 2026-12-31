@@ -3,8 +3,10 @@ package com.subhashrelangi.arctrackr.engine.persistence
 import com.subhashrelangi.arctrackr.data.*
 import com.subhashrelangi.arctrackr.engine.pipeline.PaymentReturn
 import com.subhashrelangi.arctrackr.engine.pipeline.StructuredTransactionCandidate
+import com.subhashrelangi.arctrackr.engine.pipeline.TimestampPrecision
 import com.subhashrelangi.arctrackr.engine.pipeline.TransactionDeduplicator
 import com.subhashrelangi.arctrackr.engine.pipeline.TransactionRecord
+import java.util.Calendar
 import java.util.UUID
 
 /** Called inside withLedgerTransaction. Only structured references can identify an original debit. */
@@ -31,10 +33,28 @@ internal object PaymentReturnLinker {
         return purchase
     }
 
+    private fun startOfDayMillis(millis: Long): Long =
+        Calendar.getInstance().apply {
+            timeInMillis = millis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
     suspend fun link(credit: Expense, purchase: Expense?, candidate: StructuredTransactionCandidate, dao: ExpenseDao): Expense {
         val review = credit.copy(isPending = true)
-        if (purchase == null || credit.isPending || purchase.dateMillis > credit.dateMillis ||
-            !PaymentReturn.posted(candidate.rawContent.orEmpty())) return review
+        if (purchase == null || credit.isPending || !PaymentReturn.posted(candidate.rawContent.orEmpty())) return review
+        // A date-only refund SMS on the same day as a timed purchase has inferred 00:00:00;
+        // compare calendar days when either side lacks an explicit clock time (TSD-006).
+        val eitherDateOnly = credit.timestampPrecision == TimestampPrecision.EXPLICIT_DATE_ONLY.name ||
+            purchase.timestampPrecision == TimestampPrecision.EXPLICIT_DATE_ONLY.name
+        val orderInvalid = if (eitherDateOnly) {
+            startOfDayMillis(purchase.dateMillis) > startOfDayMillis(credit.dateMillis)
+        } else {
+            purchase.dateMillis > credit.dateMillis
+        }
+        if (orderInvalid) return review
         if (purchase.accountId != null && credit.accountId != null && purchase.accountId != credit.accountId) return review
         if (purchase.accountSuffix != null && credit.accountSuffix != null &&
             purchase.accountSuffix != credit.accountSuffix) return review

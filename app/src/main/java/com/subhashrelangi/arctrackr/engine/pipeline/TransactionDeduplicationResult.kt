@@ -88,6 +88,10 @@ data class TransactionRecord(
     val timestamp: Long = 0L,
     val transactionTimestamp: Long = timestamp,
     val timestampSource: TimestampSource = TimestampSource.NOTIFICATION_POST_TIME,
+    val timestampPrecision: TimestampPrecision = when (timestampSource) {
+        TimestampSource.CONTENT -> TimestampPrecision.EXPLICIT_DATE_TIME
+        else -> TimestampPrecision.UNKNOWN_LEGACY
+    },
     val rawText: String? = null,
     val relationshipType: String? = null,
     val relationshipId: String? = null,
@@ -125,9 +129,10 @@ data class TransactionRecord(
                 accountSuffix = c.accountSuffix,
                 cardSuffix = c.cardSuffix,
                 bank = inferredBank,
-                timestamp = c.transactionTimestamp,
+                timestamp = if (c.postTime > 0) c.postTime else c.transactionTimestamp,
                 transactionTimestamp = c.transactionTimestamp,
-                timestampSource = c.transactionTimestampSource
+                timestampSource = c.transactionTimestampSource,
+                timestampPrecision = c.temporalEvidence?.timestampPrecision ?: c.timestampPrecision
             )
         }
 
@@ -191,14 +196,25 @@ data class TransactionRecord(
                 bank = evidence.firstNotNullOfOrNull { it.bank } ?: extractedBank,
                 timestamp = primary?.receivedAt ?: expense.dateMillis,
                 transactionTimestamp = expense.dateMillis,
-                timestampSource = TimestampSource.entries.find { it.name == primary?.timestampSource }
+                timestampSource = TimestampSource.entries.find { it.name == (expense.timestampSource ?: primary?.timestampSource) }
                     ?: TimestampSource.NOTIFICATION_POST_TIME,
+                timestampPrecision = resolvePersistedPrecision(expense, primary),
                 rawText = expense.rawText,
                 accountId = expense.accountId,
                 isPending = expense.isPending,
                 relationshipType = expense.relationshipType,
                 relationshipId = expense.relationshipId
             )
+        }
+        private fun resolvePersistedPrecision(
+            expense: com.subhashrelangi.arctrackr.data.Expense,
+            primary: TransactionEvidence?
+        ): TimestampPrecision {
+            val expensePrec = TimestampPrecision.fromName(expense.timestampPrecision)
+            if (expensePrec != TimestampPrecision.UNKNOWN_LEGACY) return expensePrec
+            val evidPrec = TimestampPrecision.fromName(primary?.timestampPrecision)
+            if (evidPrec != TimestampPrecision.UNKNOWN_LEGACY) return evidPrec
+            return TimestampPrecision.UNKNOWN_LEGACY
         }
     }
 }

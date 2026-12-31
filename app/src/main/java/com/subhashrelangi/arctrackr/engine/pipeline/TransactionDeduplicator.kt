@@ -1,9 +1,11 @@
 package com.subhashrelangi.arctrackr.engine.pipeline
 
 import com.subhashrelangi.arctrackr.engine.account.AccountIdentityExtractor
+import com.subhashrelangi.arctrackr.data.TransactionEvidence
 import com.subhashrelangi.arctrackr.data.TransactionRelationshipType
 import com.subhashrelangi.arctrackr.data.toPaiseOrNull
 import java.math.BigDecimal
+import java.util.Calendar
 import kotlin.math.abs
 
 /**
@@ -31,6 +33,7 @@ object TransactionDeduplicator {
     const val FINGERPRINT_CORRELATION_WINDOW_MS = 15 * 60 * 1000L // 15 minutes
 
     private const val REPEAT_WINDOW_MS = 60_000L
+    private const val CROSS_CHANNEL_INSTANT_WINDOW_MS = 5_000L
 
     private fun amountsEqual(a: Double, b: Double): Boolean {
         val paiseA = a.toPaiseOrNull()
@@ -372,7 +375,7 @@ object TransactionDeduplicator {
         }
 
         // Check amount match
-        if (existing.amount == null || candStruct.amount == null || !amountsEqual(candStruct.amount, existing.amount)) {
+        if (existing.amount == null || !amountsEqual(candStruct.amount, existing.amount)) {
             return null
         }
 
@@ -381,29 +384,68 @@ object TransactionDeduplicator {
             return null
         }
 
-        // Check time compatibility
+        // Check time compatibility using timestamp precision (TSD-001, TSD-004, TSD-008)
+        val candPrec = candStruct.temporalEvidence?.timestampPrecision ?: candStruct.timestampPrecision
+        val existPrec = existing.timestampPrecision
+        val candDateOnly = candPrec == TimestampPrecision.EXPLICIT_DATE_ONLY
+        val existDateOnly = existPrec == TimestampPrecision.EXPLICIT_DATE_ONLY
+        val anyDateOnly = candDateOnly || existDateOnly
+        val bothDateOnly = candDateOnly && existDateOnly
+
         val timeDiff = abs(candStruct.transactionTimestamp - existing.transactionTimestamp)
-        if (timeDiff > FINGERPRINT_CORRELATION_WINDOW_MS) {
+        val arrivalDiff = if (candStruct.postTime > 0 && existing.timestamp > 0) {
+            abs(candStruct.postTime - existing.timestamp)
+        } else {
+            timeDiff
+        }
+
+        val candSourceType = if (candStruct.sourceNotificationKey.startsWith("sms_")) {
+            TransactionSourceType.SMS_HISTORY
+        } else {
+            TransactionSourceType.NOTIFICATION
+        }
+        val candProvider = TransactionEvidence.sanitizeProvider(
+            candStruct.packageName,
+            candSourceType == TransactionSourceType.SMS_HISTORY
+        )
+        val sameProvider = existing.provider == candProvider ||
+            existing.provider == candStruct.packageName ||
+            existing.evidence.any { it.provider == candProvider || it.provider == candStruct.packageName }
+        val isCrossSource = existing.sourceType != candSourceType
+        val sameChannelAndProvider = sameProvider && !isCrossSource
+
+        // Same channel & provider without a reliable shared reference must never silently merge two separate
+        // payments (e.g., two ₹20 APSRTC SMS, two ₹15 ChaiPoint SMS, or two blank-merchant debits).
+        if (sameChannelAndProvider) {
             return null
         }
 
-        // A merchant can receive repeated payments from the same account.
-        // Reserve the longer fingerprint window for independent providers.
-        if (timeDiff > REPEAT_WINDOW_MS && (existing.provider == candStruct.packageName ||
-                existing.evidence.any { it.provider == candStruct.packageName })) return null
+        val sameDay = sameCalendarDay(candStruct.transactionTimestamp, existing.transactionTimestamp)
+        val effectiveTimeDiff = if (anyDateOnly) {
+            if (!sameDay && arrivalDiff > FINGERPRINT_CORRELATION_WINDOW_MS) return null
+            // Never treat two inferred midnight timestamps (timeDiff == 0L) as simultaneous!
+            arrivalDiff
+        } else {
+            timeDiff
+        }
 
-        // Check for explicit conflicting attributes
+        if (effectiveTimeDiff > FINGERPRINT_CORRELATION_WINDOW_MS) {
+            return null
+        }
+
+        // Check for explicit conflicting attributes — keep bank accounts and cards strictly separate (TSD-011).
         val candAccount = candStruct.accountSuffix
         val existAccount = existing.accountSuffix
         val candCard = candStruct.cardSuffix
         val existCard = existing.cardSuffix
 
-        val candInstrument = candAccount ?: candCard
-        val existInstrument = existAccount ?: existCard
+        val hasAccountSuffixConflict = candAccount != null && existAccount != null && candAccount != existAccount
+        val hasCardSuffixConflict = candCard != null && existCard != null && candCard != existCard
 
-        val hasAccountConflict = (candAccount != null && existAccount != null && candAccount != existAccount) ||
-                (candCard != null && existCard != null && candCard != existCard) ||
-                (candInstrument != null && existInstrument != null && candInstrument != existInstrument)
+        // A bank account ending in XX1234 and a card ending in XX1234 are distinct instruments unless
+        // a shared reference ties them together.
+        val crossInstrumentTypeMismatch = (candAccount != null && candCard == null && existCard != null && existAccount == null) ||
+            (candCard != null && candAccount == null && existAccount != null && existCard == null)
 
         val candUpi = candStruct.upiId
         val existUpi = existing.upiId
@@ -415,27 +457,21 @@ object TransactionDeduplicator {
 
         if (hasUpiConflict || hasMerchantConflict) return null
 
-        if (hasAccountConflict) {
-            return TransactionDeduplicationResult(
-                candidate = candidate,
-                decision = DedupDecision.NEEDS_REVIEW,
-                strategy = MatchStrategy.IDENTITY_CONFLICT,
-                matchedRecordId = existing.id,
-                matchedRecord = existing,
-                conflictingSignals = listOf("ACCOUNT_SUFFIX_MISMATCH"),
-                timeDifferenceMillis = timeDiff,
-                reason = "Matching amount and direction but conflicting account or card suffixes"
-            )
+        // Distinct explicit accounts/cards without a shared reference represent separate transactions.
+        if (hasAccountSuffixConflict || hasCardSuffixConflict || crossInstrumentTypeMismatch) {
+            return null
         }
 
         // Corroborating attributes
         val sameMerchant = candMerchantNorm != null && existMerchantNorm != null && candMerchantNorm == existMerchantNorm
-        val sameInstrument = candInstrument != null && existInstrument != null && candInstrument == existInstrument
+        val sameAccountSuffix = candAccount != null && existAccount != null && candAccount == existAccount
+        val sameCardSuffix = candCard != null && existCard != null && candCard == existCard
+        val sameInstrument = sameAccountSuffix || sameCardSuffix
         val sameUpiId = candUpi != null && existUpi != null && candUpi.lowercase() == existUpi.lowercase()
 
-        // Evaluate Fingerprint Strength:
-        // Must have Amount + Direction + Time PLUS at least one verified entity/account identifier (Account/Card, UPI ID, or Merchant)
-        val hasExplicitContentTimeDiff = (candStruct.transactionTimestampSource == TimestampSource.CONTENT || existing.timestampSource == TimestampSource.CONTENT) && timeDiff > 0L
+        // Evaluate Fingerprint Strength (cross-provider only; sameProvider already returned null above):
+        val hasExplicitContentTimeDiff = (candPrec.hasExplicitTime || existPrec.hasExplicitTime) &&
+            !anyDateOnly && timeDiff > 0L
 
         if (sameMerchant && !sameInstrument && !sameUpiId && hasExplicitContentTimeDiff && timeDiff <= REPEAT_WINDOW_MS) {
             // Close time difference with merchant match but missing instrument / UPI corroboration
@@ -457,12 +493,31 @@ object TransactionDeduplicator {
             )
         }
 
+        val hasAnyCorroboratingIdentity = candAccount != null || existAccount != null ||
+            candCard != null || existCard != null ||
+            candUpi != null || existUpi != null ||
+            !candStruct.referenceId.isNullOrBlank() || !existing.referenceId.isNullOrBlank() ||
+            !candStruct.utr.isNullOrBlank() || !existing.utr.isNullOrBlank() ||
+            !candStruct.rrn.isNullOrBlank() || !existing.rrn.isNullOrBlank() ||
+            !candStruct.upiTransactionId.isNullOrBlank() || !existing.upiTransactionId.isNullOrBlank()
+
         val isStrongFingerprint = when {
+            bothDateOnly -> false // Never auto-merge two date-only records without a reliable reference!
             sameMerchant && (sameInstrument || sameUpiId) -> true
-            sameInstrument && (candStruct.merchant == null || existing.merchant == null) -> true
+            // Date-only SMS + timed live notification (cross-source/provider, same merchant, arrival within 15m)
+            anyDateOnly && sameMerchant && arrivalDiff <= FINGERPRINT_CORRELATION_WINDOW_MS -> true
+            // Cross-provider missing-merchant correlation requires matching instrument type (not sameChannelAndProvider!)
+            sameInstrument && (candStruct.merchant == null || existing.merchant == null) && effectiveTimeDiff <= FINGERPRINT_CORRELATION_WINDOW_MS -> true
             sameUpiId -> true
-            sameMerchant && timeDiff == 0L -> true
-            sameMerchant && !hasExplicitContentTimeDiff && timeDiff <= REPEAT_WINDOW_MS -> true
+            // Simultaneous cross-provider/cross-source push + bank alert (<=5s) requires at least one
+            // corroborating identity field (account/card/UPI/ref); proximity alone never auto-merges!
+            sameMerchant && !anyDateOnly && hasAnyCorroboratingIdentity &&
+                (!sameProvider || isCrossSource) && timeDiff <= CROSS_CHANNEL_INSTANT_WINDOW_MS -> true
+            // Exact simultaneous explicit date+time across distinct providers requires corroborating identity.
+            sameMerchant && !anyDateOnly && hasAnyCorroboratingIdentity &&
+                candPrec == TimestampPrecision.EXPLICIT_DATE_TIME &&
+                existPrec == TimestampPrecision.EXPLICIT_DATE_TIME &&
+                timeDiff == 0L -> true
             else -> false
         }
 
@@ -470,7 +525,7 @@ object TransactionDeduplicator {
             val matchingSignals = mutableListOf(
                 "AMOUNT_MATCH",
                 "DIRECTION_MATCH: ${candStruct.direction}",
-                "TIME_COMPATIBLE: ${timeDiff / 1000}s <= ${FINGERPRINT_CORRELATION_WINDOW_MS / 1000}s"
+                "TIME_COMPATIBLE: ${effectiveTimeDiff / 1000}s <= ${FINGERPRINT_CORRELATION_WINDOW_MS / 1000}s"
             )
             if (sameMerchant) matchingSignals.add("MERCHANT_MATCH")
             if (sameInstrument) matchingSignals.add("INSTRUMENT_SUFFIX_MATCH")
@@ -484,12 +539,19 @@ object TransactionDeduplicator {
                 matchedRecord = existing,
                 matchingSignals = matchingSignals,
                 correlationEvidence = "Multi-attribute fingerprint match across sources (${candStruct.packageName} <-> ${existing.sourceType})",
-                timeDifferenceMillis = timeDiff,
+                timeDifferenceMillis = effectiveTimeDiff,
                 reason = "Strong multi-attribute fingerprint match with compatible timing"
             )
         }
 
         return null
+    }
+
+    private fun sameCalendarDay(a: Long, b: Long): Boolean {
+        val ca = Calendar.getInstance().apply { timeInMillis = a }
+        val cb = Calendar.getInstance().apply { timeInMillis = b }
+        return ca.get(Calendar.YEAR) == cb.get(Calendar.YEAR) &&
+            ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR)
     }
 
     /**

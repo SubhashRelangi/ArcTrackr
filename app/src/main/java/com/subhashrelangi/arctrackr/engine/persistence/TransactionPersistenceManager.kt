@@ -71,6 +71,10 @@ object TransactionPersistenceManager {
     private var activeCategoryIdsCache: Set<String>? = null
     private var activeCategoryIdsVersion: Long = -1L
 
+    // Track the bound database so closing/reopening a DB never leaves stale managers behind.
+    @Volatile
+    private var boundDatabase: AppDatabase? = null
+
     /**
      * Clears cached rules, aliases, and active categories across all manager instances.
      */
@@ -83,9 +87,34 @@ object TransactionPersistenceManager {
     }
 
     /**
-     * Initializes managers safely from [AppDatabase] if not already set.
+     * Clears bound database and all singleton manager references (used when databases are replaced/closed).
+     */
+    fun reset() {
+        boundDatabase = null
+        matcher = null
+        categoryDao = null
+        ruleManager = null
+        aliasManager = null
+        invalidateCategoryCaches()
+    }
+
+    /**
+     * Initializes managers safely from [AppDatabase] and rebinds if the database instance changed
+     * or the previously bound database was closed.
      */
     fun ensureInitialized(database: AppDatabase) {
+        val prev = boundDatabase
+        val stale = prev !== database || (prev != null && !prev.isOpen)
+        if (stale) {
+            boundDatabase = database
+            val accountRepo = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(database.knownFinancialAccountDao())
+            matcher = KnownFinancialAccountMatcher(accountRepo)
+            categoryDao = database.transactionCategoryDao()
+            ruleManager = CategoryRuleManager(database.userCategoryRuleDao(), database.transactionCategoryDao())
+            aliasManager = MerchantAliasManager(database.merchantAliasDao())
+            invalidateCategoryCaches()
+            return
+        }
         if (matcher == null) {
             val accountRepo = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(database.knownFinancialAccountDao())
             matcher = KnownFinancialAccountMatcher(accountRepo)
@@ -544,11 +573,10 @@ object TransactionPersistenceManager {
 
         val candidateMap = LinkedHashMap<Int, Expense>()
         for (expense in sourcePayments) candidateMap[expense.id] = expense
-        if (validated.candidate.returnType != null) {
-            val refs = PaymentReturnLinker.references(validated.candidate)
-            if (refs.isNotEmpty()) {
-                for (expense in dao.paymentsByReference(refs)) candidateMap[expense.id] = expense
-            }
+        // Look up reliable references globally (indexed in v12) so ultra-delayed SMS >48h still match (TSD-012).
+        val reliableRefs = PaymentReturnLinker.references(validated.candidate)
+        if (reliableRefs.isNotEmpty()) {
+            for (expense in dao.paymentsByReference(reliableRefs)) candidateMap[expense.id] = expense
         }
         for (expense in windowExpenses) {
             candidateMap[expense.id] = expense
@@ -689,7 +717,10 @@ object TransactionPersistenceManager {
                         note = newNote,
                         rawText = candidate.rawContent ?: existing.rawText,
                         accountId = newAccountId,
-                        accountSuffix = newAccountSuffix
+                        accountSuffix = newAccountSuffix,
+                        dateMillis = resolvedDateMillis(existing, candidate),
+                        timestampSource = resolvedTimestampSource(existing, candidate),
+                        timestampPrecision = resolvedTimestampPrecision(existing, candidate)
                     )
                     dao.updateCaptured(updated, TransactionEvidence.from(candidate))
                     SecureLogger.d(TAG, "Updated existing transaction id=${updated.id} to isPending=${updated.isPending}")
@@ -730,7 +761,10 @@ object TransactionPersistenceManager {
                         isPending = newIsPending,
                         note = newNote,
                         accountId = newAccountId,
-                        accountSuffix = newAccountSuffix
+                        accountSuffix = newAccountSuffix,
+                        dateMillis = resolvedDateMillis(existing, candidate),
+                        timestampSource = resolvedTimestampSource(existing, candidate),
+                        timestampPrecision = resolvedTimestampPrecision(existing, candidate)
                     )
                     dao.updateCaptured(enriched, TransactionEvidence.from(candidate))
                     SecureLogger.d(TAG, "Correlated transaction id=${enriched.id}, enriched note. Row count preserved.")
@@ -890,6 +924,13 @@ object TransactionPersistenceManager {
         val accountSuffix = rawSuffix?.let { AccountIdentityExtractor.safeSuffix(it) }
             ?: (candidate.accountMatchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.accountSuffix
 
+        val candidatePrecision = candidate.temporalEvidence?.timestampPrecision ?: candidate.timestampPrecision
+        val candidateSource = if (source == "SMS_HISTORY" && candidate.transactionTimestampSource == TimestampSource.NOTIFICATION_POST_TIME) {
+            TimestampSource.SMS_RECEIVE_TIME.name
+        } else {
+            candidate.transactionTimestampSource.name
+        }
+
         return Expense(
             id = 0,
             amount = amount,
@@ -908,8 +949,56 @@ object TransactionPersistenceManager {
             accountId = accountId,
             accountSuffix = accountSuffix,
             categoryId = categoryId,
-            categorySource = categorySource
+            categorySource = categorySource,
+            timestampSource = candidateSource,
+            timestampPrecision = candidatePrecision.name
         )
+    }
+
+    private fun sameCalendarDay(a: Long, b: Long): Boolean {
+        val ca = java.util.Calendar.getInstance().apply { timeInMillis = a }
+        val cb = java.util.Calendar.getInstance().apply { timeInMillis = b }
+        return ca.get(java.util.Calendar.YEAR) == cb.get(java.util.Calendar.YEAR) &&
+            ca.get(java.util.Calendar.DAY_OF_YEAR) == cb.get(java.util.Calendar.DAY_OF_YEAR)
+    }
+
+    private fun shouldUpgradeTimestamp(existing: Expense, candidate: StructuredTransactionCandidate): Boolean {
+        if (candidate.transactionTimestamp <= 0L) return false
+        // Never overwrite a manually entered or user-edited transaction date.
+        if (existing.source == "MANUAL" || existing.timestampSource == "USER_MANUAL") return false
+        val existPrec = TimestampPrecision.fromName(existing.timestampPrecision)
+        val candPrec = candidate.temporalEvidence?.timestampPrecision ?: candidate.timestampPrecision
+        if (candPrec.rank <= existPrec.rank) return false
+        return when (existPrec) {
+            TimestampPrecision.RECEIPT_FALLBACK -> candPrec == TimestampPrecision.EXPLICIT_DATE_TIME ||
+                candPrec == TimestampPrecision.EXPLICIT_DATE_ONLY ||
+                (candPrec == TimestampPrecision.EXPLICIT_TIME_ONLY && sameCalendarDay(existing.dateMillis, candidate.transactionTimestamp))
+            TimestampPrecision.EXPLICIT_DATE_ONLY ->
+                candPrec == TimestampPrecision.EXPLICIT_DATE_TIME &&
+                    sameCalendarDay(existing.dateMillis, candidate.transactionTimestamp)
+            TimestampPrecision.UNKNOWN_LEGACY ->
+                candPrec == TimestampPrecision.EXPLICIT_DATE_TIME &&
+                    sameCalendarDay(existing.dateMillis, candidate.transactionTimestamp)
+            else -> false
+        }
+    }
+
+    private fun resolvedDateMillis(existing: Expense, candidate: StructuredTransactionCandidate): Long =
+        if (shouldUpgradeTimestamp(existing, candidate)) candidate.transactionTimestamp else existing.dateMillis
+
+    private fun resolvedTimestampSource(existing: Expense, candidate: StructuredTransactionCandidate): String? {
+        if (!shouldUpgradeTimestamp(existing, candidate)) return existing.timestampSource
+        val sms = candidate.sourceNotificationKey.startsWith("sms_")
+        return if (sms && candidate.transactionTimestampSource == TimestampSource.NOTIFICATION_POST_TIME) {
+            TimestampSource.SMS_RECEIVE_TIME.name
+        } else {
+            candidate.transactionTimestampSource.name
+        }
+    }
+
+    private fun resolvedTimestampPrecision(existing: Expense, candidate: StructuredTransactionCandidate): String {
+        if (!shouldUpgradeTimestamp(existing, candidate)) return existing.timestampPrecision
+        return (candidate.temporalEvidence?.timestampPrecision ?: candidate.timestampPrecision).name
     }
 
     /**

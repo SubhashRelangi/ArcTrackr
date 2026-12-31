@@ -152,6 +152,14 @@ class TransactionManager(
                 existing.accountSuffix
             }
 
+            val dateWasEdited = dateMillis != null && dateMillis > 0L && dateMillis != existing.dateMillis
+            val newTimestampSource = if (dateWasEdited) "USER_MANUAL" else existing.timestampSource
+            val newTimestampPrecision = if (dateWasEdited) {
+                com.subhashrelangi.arctrackr.engine.pipeline.TimestampPrecision.EXPLICIT_DATE_TIME.name
+            } else {
+                existing.timestampPrecision
+            }
+
             val updated = existing.copy(
                 merchant = newMerchant,
                 amount = newAmount,
@@ -162,7 +170,9 @@ class TransactionManager(
                 categorySource = resolvedCategorySource,
                 note = newNote,
                 accountId = newAccountId,
-                accountSuffix = newAccountSuffix
+                accountSuffix = newAccountSuffix,
+                timestampSource = newTimestampSource,
+                timestampPrecision = newTimestampPrecision
             )
 
             val rows = expenseDao.update(updated)
