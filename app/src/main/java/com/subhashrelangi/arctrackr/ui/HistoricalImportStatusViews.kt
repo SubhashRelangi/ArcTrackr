@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.clickable
+import com.subhashrelangi.arctrackr.engine.ingestion.scanSummary
 import com.subhashrelangi.arctrackr.engine.ingestion.ScanSummaryStore
 import com.subhashrelangi.arctrackr.engine.ingestion.ScanTransparencySummary
 import com.subhashrelangi.arctrackr.engine.ingestion.DiagnosticReasonCode
@@ -257,27 +258,8 @@ fun HistoricalImportSummaryView(
 
         val context = LocalContext.current
         val scanSummary = remember(snapshot.sessionId, snapshot.processedCount) {
-            val prev = ScanSummaryStore.load(context)
-            ScanTransparencySummary(
-                recordedAtMillis = System.currentTimeMillis(),
-                startTimeMillis = snapshot.session.startTimeMillis,
-                endTimeMillis = snapshot.session.endTimeMillis,
-                messagesScanned = prev?.messagesScanned?.takeIf { it > 0 } ?: snapshot.session.discoveryMessagesScanned,
-                financialMessages = prev?.financialMessages?.takeIf { it > 0 } ?: snapshot.session.discoveryFinancialMessages,
-                nonFinancialMessages = prev?.nonFinancialMessages ?: 0,
-                noiseMessages = prev?.noiseMessages ?: 0,
-                candidatesExtracted = prev?.candidatesExtracted?.takeIf { it > 0 } ?: snapshot.totalSelected,
-                candidatesSelected = snapshot.totalSelected,
-                insertedCount = snapshot.insertedCount,
-                updatedCount = snapshot.updatedCount,
-                enrichedCount = snapshot.enrichedCount,
-                duplicateCount = snapshot.duplicateCount,
-                pendingReviewCount = snapshot.pendingReviewCount,
-                rejectedCount = snapshot.rejectedCount,
-                failedCount = snapshot.failedCount,
-                unprocessedCount = snapshot.unprocessedCount,
-                exclusionReasonCounts = prev?.exclusionReasonCounts.orEmpty()
-            ).also { ScanSummaryStore.save(context, it) }
+            snapshot.scanSummary(ScanSummaryStore.load(context), System.currentTimeMillis())
+                .also { ScanSummaryStore.save(context, it) }
         }
         var showBreakdown by remember { mutableStateOf(false) }
 
@@ -291,15 +273,16 @@ fun HistoricalImportSummaryView(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (scanSummary != null && scanSummary.messagesScanned > 0) {
+                if (scanSummary.messagesScanned > 0) {
                     ImportCountRow("SMS messages examined", scanSummary.messagesScanned, bold = true)
                     ImportCountRow("Financial messages found", scanSummary.financialMessages)
-                    ImportCountRow("Intentionally excluded", scanSummary.intentionallyExcludedMessages)
+                    ImportCountRow("Non-financial and noise", scanSummary.intentionallyExcludedMessages)
+                    PreviewCounts(scanSummary)
                     HorizontalDivider(color = ArcColors.Border)
                 }
                 ImportCountRow("Financial events selected", snapshot.totalSelected, bold = true)
                 HorizontalDivider(color = ArcColors.Border)
-                ImportCountRow("Expenses inserted", snapshot.insertedCount)
+                ImportCountRow("Transactions inserted", snapshot.insertedCount)
                 ImportCountRow("Existing updated", snapshot.updatedCount)
                 ImportCountRow("Evidence enriched", snapshot.enrichedCount)
                 ImportCountRow("Already recorded (duplicates)", snapshot.duplicateCount)
@@ -310,7 +293,7 @@ fun HistoricalImportSummaryView(
                 HorizontalDivider(color = ArcColors.Border)
                 ImportCountRow("Total events accounted", snapshot.processedCount + snapshot.unprocessedCount, bold = true)
 
-                if (scanSummary != null && scanSummary.exclusionReasonCounts.isNotEmpty()) {
+                if (scanSummary.exclusionReasonCounts.isNotEmpty()) {
                     HorizontalDivider(color = ArcColors.Border)
                     Row(
                         modifier = Modifier
@@ -448,9 +431,10 @@ fun ScanTransparencySummaryDialog(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 ImportCountRow("SMS messages examined", summary.messagesScanned, bold = true)
                 ImportCountRow("Financial messages found", summary.financialMessages)
-                ImportCountRow("Intentionally excluded", summary.intentionallyExcludedMessages)
+                ImportCountRow("Non-financial and noise", summary.intentionallyExcludedMessages)
+                PreviewCounts(summary)
                 HorizontalDivider(color = ArcColors.Border)
-                ImportCountRow("Expenses imported", summary.insertedCount)
+                ImportCountRow("Transactions imported", summary.insertedCount)
                 ImportCountRow("Already recorded", summary.duplicateCount)
                 ImportCountRow("Evidence enriched", summary.enrichedCount)
                 ImportCountRow("Requiring review", summary.pendingReviewCount)
@@ -530,4 +514,14 @@ private fun ImportCountRow(label: String, value: Int, bold: Boolean = false) {
             color = ArcColors.TextPrimary
         )
     }
+}
+
+@Composable
+private fun PreviewCounts(summary: ScanTransparencySummary) {
+    if (summary.previewRejectedCount > 0) ImportCountRow("Rejected in preview", summary.previewRejectedCount)
+    if (summary.previewDuplicateCount > 0) ImportCountRow("Duplicates in preview", summary.previewDuplicateCount)
+    if (summary.exactRepeatCount > 0) ImportCountRow("Of these, identical alerts", summary.exactRepeatCount)
+    if (summary.correlatedCount > 0) ImportCountRow("Other preview matches", summary.correlatedCount)
+    val excluded = summary.candidatesExtracted - summary.candidatesSelected
+    if (excluded > 0) ImportCountRow("Events excluded by selection", excluded)
 }

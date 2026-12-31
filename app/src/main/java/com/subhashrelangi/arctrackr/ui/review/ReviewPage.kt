@@ -107,7 +107,8 @@ private data class PendingReviewItem(
     val hintIcon: ImageVector? = null,
     val quickActions: List<String> = emptyList(),
     val acceptLabel: String? = null,
-    val defaultTag: String? = null
+    val defaultTag: String? = null,
+    val unknownDirection: Boolean = false
 )
 
 // Data model for Resolved items
@@ -117,7 +118,8 @@ private data class ResolvedReviewItem(
     val amount: Double,
     val subtitle: String,
     val icon: ImageVector,
-    val isVaulted: Boolean = true
+    val isVaulted: Boolean = true,
+    val isCredit: Boolean = false
 )
 
 /**
@@ -245,7 +247,7 @@ fun ReviewPage(
             isDemoMode -> demoUnlinkedState.toList()
             !isSetupCompleted -> emptyList()
             dbUnresolvedExpenses.isNotEmpty() -> {
-                dbUnresolvedExpenses.map { exp ->
+                dbUnresolvedExpenses.filterNot { it.isPending && it.type == "Unknown" }.map { exp ->
                     val isCr = exp.type.equals("CREDIT", ignoreCase = true)
                     val dateFmt = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date(exp.dateMillis))
                     val inferredBank = when {
@@ -358,7 +360,10 @@ fun ReviewPage(
             isDemoMode -> mutableStateOf(baselinePending)
             !isSetupCompleted -> mutableStateOf(emptyList<PendingReviewItem>())
             dbPendingExpenses.isNotEmpty() -> {
-                val categoryReady = dbPendingExpenses.filter { it.accountId != null || !it.accountSuffix.isNullOrBlank() }
+                // A restored Review item may have no account yet. Choose direction before account linking.
+                val categoryReady = dbPendingExpenses.filter {
+                    it.type == "Unknown" || it.accountId != null || !it.accountSuffix.isNullOrBlank()
+                }
                 mutableStateOf(
                     categoryReady.mapIndexed { idx, exp ->
                         val isDining = exp.merchant.contains("Swiggy", ignoreCase = true) ||
@@ -399,7 +404,8 @@ fun ReviewPage(
                             hintIcon = if (isTransit) Icons.Outlined.LocalOffer else if (isShopping) Icons.Outlined.HelpOutline else null,
                             quickActions = if (isShopping) listOf("Office", "Gadgets") else emptyList(),
                             acceptLabel = if (isTransit) "Accept" else null,
-                            defaultTag = exp.tag ?: "#verified"
+                            defaultTag = exp.tag ?: "#verified",
+                            unknownDirection = exp.type == "Unknown"
                         )
                     }
                 )
@@ -1274,7 +1280,7 @@ fun ReviewPage(
                                     Spacer(modifier = Modifier.width(8.dp))
 
                                     Text(
-                                        text = "- ₹${formatAmount(activeItem.amount)}",
+                                        text = (if (activeItem.unknownDirection) "" else "- ") + "₹${formatAmount(activeItem.amount)}",
                                         fontSize = 17.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = ArcColors.TextPrimary
@@ -1464,6 +1470,7 @@ fun ReviewPage(
                                                             merchant = activeItem.merchant,
                                                             amount = activeItem.amount,
                                                             subtitle = "Resolved as $chosenType",
+                                                            isCredit = chosenType == "Credit",
                                                             icon = activeItem.icon
                                                         )
                                                     ) + resolvedItems
@@ -1486,7 +1493,8 @@ fun ReviewPage(
                                                 },
                                                 colors = ButtonDefaults.buttonColors(containerColor = ArcColors.Primary),
                                                 shape = RoundedCornerShape(10.dp),
-                                                modifier = Modifier.weight(1f).height(42.dp)
+                                                contentPadding = PaddingValues(horizontal = 4.dp),
+                                                modifier = Modifier.weight(1f).heightIn(min = 42.dp)
                                             ) {
                                                 Text("Mark $chosenType", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
                                             }
@@ -1499,6 +1507,7 @@ fun ReviewPage(
                                                         merchant = activeItem.merchant,
                                                         amount = activeItem.amount,
                                                         subtitle = "Dismissed • Deleted",
+                                                        isVaulted = false,
                                                         icon = activeItem.icon
                                                     )
                                                 ) + resolvedItems
@@ -1515,7 +1524,8 @@ fun ReviewPage(
                                                 contentColor = if (ArcColors.isDark) Color(0xFFFCA5A5) else Color(0xFF991B1B)
                                             ),
                                             shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.height(42.dp)
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            modifier = Modifier.heightIn(min = 42.dp)
                                         ) {
                                             Text("Dismiss", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                                         }
@@ -1736,7 +1746,7 @@ fun ReviewPage(
                                             Spacer(modifier = Modifier.width(8.dp))
 
                                             Text(
-                                                text = "- ₹${formatAmount(nextItem.amount)}",
+                                                text = (if (nextItem.unknownDirection) "" else "- ") + "₹${formatAmount(nextItem.amount)}",
                                                 fontSize = 15.5.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = ArcColors.TextPrimary
@@ -2015,14 +2025,18 @@ fun ReviewPage(
 
                                             Column(horizontalAlignment = Alignment.End) {
                                                 Text(
-                                                    text = "- ₹${formatAmount(item.amount)}",
+                                                    text = when {
+                                                        !item.isVaulted -> "₹${formatAmount(item.amount)}"
+                                                        item.isCredit -> "+ ₹${formatAmount(item.amount)}"
+                                                        else -> "- ₹${formatAmount(item.amount)}"
+                                                    },
                                                     fontSize = 13.5.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = ArcColors.TextPrimary
                                                 )
                                                 Spacer(modifier = Modifier.height(2.dp))
                                                 Text(
-                                                    text = "✓ Vaulted",
+                                                    text = if (item.isVaulted) "✓ Vaulted" else "Dismissed",
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = ArcColors.Primary

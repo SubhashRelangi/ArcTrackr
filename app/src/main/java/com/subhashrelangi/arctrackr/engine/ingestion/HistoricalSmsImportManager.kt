@@ -64,7 +64,8 @@ sealed class SmsScanResult {
         val totalCreditAmount: Double,
         val scannedItems: List<ScannedTransactionItem>,
         val accountGroups: List<FinancialAccountGroup> = emptyList(),
-        val exclusionReasonCounts: Map<DiagnosticReasonCode, Int> = emptyMap()
+        val exclusionReasonCounts: Map<DiagnosticReasonCode, Int> = emptyMap(),
+        val exactRepeatCount: Int = 0
     ) : SmsScanResult()
 
     data object Cancelled : SmsScanResult()
@@ -181,6 +182,9 @@ class HistoricalSmsImportManager(
         var newTransactionsCount = 0
         var duplicatesCount = 0
         var correlationsCount = 0
+        var exactRepeatCount = 0
+        // References to the existing preview items only. No message data enters the summary.
+        val previewSources = mutableMapOf<String, TransactionSourceEvent>()
         var pendingReviewCount = 0
         var rejectedCount = 0
         var totalDebitAmount = BigDecimal.ZERO
@@ -273,10 +277,19 @@ class HistoricalSmsImportManager(
                 if (dedupResult.isNew) {
                     newTransactionsCount++
                     inScanSeenRecords.add(TransactionRecord.fromValidated(validated, TransactionSourceType.SMS_HISTORY))
+                    previewSources[candKey] = event
                 } else if (dedupResult.isDuplicate) {
                     duplicatesCount++
                 } else if (dedupResult.isCorrelated) {
-                    correlationsCount++
+                    // Keep CORRELATED for persistence so the additional source evidence is saved.
+                    val prior = previewSources[dedupResult.matchedRecordId]
+                    if (prior != null && prior.sourceId != event.sourceId &&
+                        prior.sender == event.sender && prior.rawText == event.rawText) {
+                        exactRepeatCount++
+                        duplicatesCount++
+                    } else {
+                        correlationsCount++
+                    }
                 } else if (dedupResult.needsReview) {
                     pendingReviewCount++
                 } else if (dedupResult.isUpdate) {
@@ -353,6 +366,7 @@ class HistoricalSmsImportManager(
                         newTransactionsCount = newTransactionsCount,
                         duplicatesCount = duplicatesCount,
                         correlationsCount = correlationsCount,
+                        exactRepeatCount = exactRepeatCount,
                         pendingReviewCount = pendingReviewCount,
                         rejectedCount = rejectedCount,
                         totalDebitAmount = totalDebitAmount.toDouble(),
@@ -376,11 +390,15 @@ class HistoricalSmsImportManager(
                             insertedCount = 0,
                             updatedCount = 0,
                             enrichedCount = 0,
-                            duplicateCount = duplicatesCount,
+                            duplicateCount = 0,
+                            previewDuplicateCount = duplicatesCount,
+                            exactRepeatCount = exactRepeatCount,
+                            previewRejectedCount = rejectedCount,
+                            correlatedCount = correlationsCount,
                             pendingReviewCount = pendingReviewCount,
-                            rejectedCount = rejectedCount,
+                            rejectedCount = 0,
                             failedCount = 0,
-                            unprocessedCount = newTransactionsCount + correlationsCount,
+                            unprocessedCount = scannedItems.size - pendingReviewCount,
                             exclusionReasonCounts = exclusionReasonCounts.toMap()
                         )
                     )

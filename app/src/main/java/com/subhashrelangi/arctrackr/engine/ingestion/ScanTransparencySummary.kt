@@ -28,7 +28,12 @@ data class ScanTransparencySummary(
     val rejectedCount: Int,
     val failedCount: Int,
     val unprocessedCount: Int,
-    val exclusionReasonCounts: Map<DiagnosticReasonCode, Int> = emptyMap()
+    val exclusionReasonCounts: Map<DiagnosticReasonCode, Int> = emptyMap(),
+    // Discovery observations can later enrich a row. Never add them to persistence outcomes.
+    val correlatedCount: Int = 0,
+    val previewDuplicateCount: Int = 0,
+    val exactRepeatCount: Int = 0,
+    val previewRejectedCount: Int = 0
 ) {
     val intentionallyExcludedMessages: Int get() = nonFinancialMessages + noiseMessages
     val totalAccountedCandidates: Int
@@ -69,6 +74,10 @@ object ScanSummaryStore {
                 putInt("updated", summary.updatedCount)
                 putInt("enriched", summary.enrichedCount)
                 putInt("duplicates", summary.duplicateCount)
+                putInt("preview_duplicates", summary.previewDuplicateCount)
+                putInt("exact_repeats", summary.exactRepeatCount)
+                putInt("preview_rejected", summary.previewRejectedCount)
+                putInt("correlated", summary.correlatedCount)
                 putInt("pending_review", summary.pendingReviewCount)
                 putInt("rejected", summary.rejectedCount)
                 putInt("failed", summary.failedCount)
@@ -111,6 +120,10 @@ object ScanSummaryStore {
                 updatedCount = prefs.getInt("updated", 0),
                 enrichedCount = prefs.getInt("enriched", 0),
                 duplicateCount = prefs.getInt("duplicates", 0),
+                previewDuplicateCount = prefs.getInt("preview_duplicates", 0),
+                exactRepeatCount = prefs.getInt("exact_repeats", 0),
+                previewRejectedCount = prefs.getInt("preview_rejected", 0),
+                correlatedCount = prefs.getInt("correlated", 0),
                 pendingReviewCount = prefs.getInt("pending_review", 0),
                 rejectedCount = prefs.getInt("rejected", 0),
                 failedCount = prefs.getInt("failed", 0),

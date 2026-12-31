@@ -1721,7 +1721,7 @@ private fun SmsScanResultContent(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Text(
-                        text = "${scanResult.newTransactionsCount} new • ${scanResult.duplicatesCount} already imported",
+                        text = "${scanResult.newTransactionsCount} new • ${scanResult.duplicatesCount} duplicates",
                         fontSize = 13.5.sp,
                         color = BrandTextSecondary
                     )

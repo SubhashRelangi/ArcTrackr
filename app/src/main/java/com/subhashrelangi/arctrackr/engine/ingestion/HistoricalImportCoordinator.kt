@@ -76,6 +76,39 @@ data class HistoricalImportSnapshot(
         get() = if (totalSelected <= 0) 0f else (processedCount.toFloat() / totalSelected.toFloat()).coerceIn(0f, 1f)
 }
 
+/** Preview counts describe observations, while the session has one outcome per selected event. */
+internal fun HistoricalImportSnapshot.scanSummary(previous: ScanTransparencySummary?, now: Long): ScanTransparencySummary {
+    val prev = previous?.takeIf {
+        it.startTimeMillis == session.startTimeMillis && it.endTimeMillis == session.endTimeMillis &&
+            it.messagesScanned == session.discoveryMessagesScanned &&
+            it.financialMessages == session.discoveryFinancialMessages
+    }
+    return ScanTransparencySummary(
+        recordedAtMillis = now,
+        startTimeMillis = session.startTimeMillis,
+        endTimeMillis = session.endTimeMillis,
+        messagesScanned = session.discoveryMessagesScanned,
+        financialMessages = session.discoveryFinancialMessages,
+        nonFinancialMessages = prev?.nonFinancialMessages ?: 0,
+        noiseMessages = prev?.noiseMessages ?: 0,
+        candidatesExtracted = prev?.candidatesExtracted?.takeIf { c -> c > 0 } ?: session.totalSelected,
+        candidatesSelected = session.totalSelected,
+        insertedCount = session.insertedCount,
+        updatedCount = session.updatedCount,
+        enrichedCount = session.enrichedCount,
+        duplicateCount = session.duplicateCount,
+        previewDuplicateCount = prev?.previewDuplicateCount ?: 0,
+        exactRepeatCount = prev?.exactRepeatCount ?: 0,
+        previewRejectedCount = prev?.previewRejectedCount ?: 0,
+        correlatedCount = prev?.correlatedCount ?: 0,
+        pendingReviewCount = session.pendingReviewCount,
+        rejectedCount = session.rejectedCount,
+        failedCount = session.failedCount,
+        unprocessedCount = session.unprocessedCount,
+        exclusionReasonCounts = prev?.exclusionReasonCounts.orEmpty()
+    )
+}
+
 /**
  * Converts a committed [HistoricalImportSession] to the legacy [SmsImportResult.Success] shape
  * only when all candidates have settled with zero failures and zero unprocessed items.
@@ -786,30 +819,7 @@ class HistoricalImportEngine(
         return finalized?.let {
             logState(it, reason = errorCategory, durationMs = clock() - startedAt)
             val snap = HistoricalImportSnapshot(it)
-            val prev = ScanSummaryStore.getCached()
-            ScanSummaryStore.save(
-                context = null,
-                summary = ScanTransparencySummary(
-                    recordedAtMillis = clock(),
-                    startTimeMillis = it.startTimeMillis,
-                    endTimeMillis = it.endTimeMillis,
-                    messagesScanned = prev?.messagesScanned?.takeIf { c -> c > 0 } ?: it.discoveryMessagesScanned,
-                    financialMessages = prev?.financialMessages?.takeIf { c -> c > 0 } ?: it.discoveryFinancialMessages,
-                    nonFinancialMessages = prev?.nonFinancialMessages ?: 0,
-                    noiseMessages = prev?.noiseMessages ?: 0,
-                    candidatesExtracted = prev?.candidatesExtracted?.takeIf { c -> c > 0 } ?: it.totalSelected,
-                    candidatesSelected = it.totalSelected,
-                    insertedCount = it.insertedCount,
-                    updatedCount = it.updatedCount,
-                    enrichedCount = it.enrichedCount,
-                    duplicateCount = it.duplicateCount,
-                    pendingReviewCount = it.pendingReviewCount,
-                    rejectedCount = it.rejectedCount,
-                    failedCount = it.failedCount,
-                    unprocessedCount = it.unprocessedCount,
-                    exclusionReasonCounts = prev?.exclusionReasonCounts.orEmpty()
-                )
-            )
+            ScanSummaryStore.save(null, snap.scanSummary(ScanSummaryStore.getCached(), clock()))
             _state.value = snap
             snap
         }
@@ -831,30 +841,7 @@ class HistoricalImportEngine(
         return finalized?.let {
             logState(it, reason = "RECONCILED_${it.isReconciled()}", durationMs = clock() - startedAt)
             val snap = HistoricalImportSnapshot(it)
-            val prev = ScanSummaryStore.getCached()
-            ScanSummaryStore.save(
-                context = null,
-                summary = ScanTransparencySummary(
-                    recordedAtMillis = clock(),
-                    startTimeMillis = it.startTimeMillis,
-                    endTimeMillis = it.endTimeMillis,
-                    messagesScanned = prev?.messagesScanned?.takeIf { c -> c > 0 } ?: it.discoveryMessagesScanned,
-                    financialMessages = prev?.financialMessages?.takeIf { c -> c > 0 } ?: it.discoveryFinancialMessages,
-                    nonFinancialMessages = prev?.nonFinancialMessages ?: 0,
-                    noiseMessages = prev?.noiseMessages ?: 0,
-                    candidatesExtracted = prev?.candidatesExtracted?.takeIf { c -> c > 0 } ?: it.totalSelected,
-                    candidatesSelected = it.totalSelected,
-                    insertedCount = it.insertedCount,
-                    updatedCount = it.updatedCount,
-                    enrichedCount = it.enrichedCount,
-                    duplicateCount = it.duplicateCount,
-                    pendingReviewCount = it.pendingReviewCount,
-                    rejectedCount = it.rejectedCount,
-                    failedCount = it.failedCount,
-                    unprocessedCount = it.unprocessedCount,
-                    exclusionReasonCounts = prev?.exclusionReasonCounts.orEmpty()
-                )
-            )
+            ScanSummaryStore.save(null, snap.scanSummary(ScanSummaryStore.getCached(), clock()))
             _state.value = snap
             snap
         }

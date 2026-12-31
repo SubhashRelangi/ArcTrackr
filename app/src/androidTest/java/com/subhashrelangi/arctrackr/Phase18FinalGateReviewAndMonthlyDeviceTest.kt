@@ -85,7 +85,7 @@ class Phase18FinalGateReviewAndMonthlyDeviceTest {
         }.timeInMillis
 
     @Test
-    fun reviewMatrix_allNineIndependentCases_andBackupDefectCharacterization(): Unit = runBlocking {
+    fun reviewMatrix_allNineIndependentCases_andPendingUnknownBackupRoundTrip(): Unit = runBlocking {
         val dbName = "phase18_fg_review.db"
         context.deleteDatabase(dbName)
         var db = openTempV12Db(dbName)
@@ -132,7 +132,8 @@ class Phase18FinalGateReviewAndMonthlyDeviceTest {
         assertEquals(3, db.expenseDao().getAllExpensesList().size)
         assertTrue(db.expenseDao().getAllExpensesList().all { it.type == "Unknown" && it.isPending })
 
-        // 5. Reproduce Backup export of unresolved type="Unknown" Review items (DO NOT silently patch!)
+        // 5. DEF-187-01 PERMANENT REGRESSION ASSERTION:
+        // Encrypted .arcvault export & restore MUST succeed with unresolved type="Unknown", isPending=true items!
         val backupMgr = BackupManager(
             database = db,
             expenseDao = db.expenseDao(),
@@ -144,18 +145,61 @@ class Phase18FinalGateReviewAndMonthlyDeviceTest {
         )
         val out = ByteArrayOutputStream()
         val exportResult = backupMgr.exportFullBackup(out)
-        val backupErr = exportResult.exceptionOrNull()?.message.orEmpty()
-        Log.i("PHASE18_FG_BACKUP_UNK", "success=${exportResult.isSuccess} err=${backupErr.replace('\n', ' ').take(200)}")
+        assertTrue("DEF-187-01 regression: exportFullBackup MUST succeed with pending Unknown items: ${exportResult.exceptionOrNull()?.message}", exportResult.isSuccess)
+        val encOut = ByteArrayOutputStream()
+        val encRes = backupMgr.exportEncryptedFullBackup(encOut, "ArcTrackr#Gate2026!".toCharArray())
+        assertTrue("DEF-187-01 regression: encrypted export MUST succeed: ${encRes.exceptionOrNull()?.message}", encRes.isSuccess)
+
+        // Restore into a fresh empty DB (FULL_RESTORE) and verify pending Unknown invariants!
+        val restoreDbName = "phase18_fg_restore.db"
+        context.deleteDatabase(restoreDbName)
+        val restoreDb = openTempV12Db(restoreDbName)
+        val restoredPayload = backupMgr.parsePayload(encOut.toString("UTF-8"), "ArcTrackr#Gate2026!".toCharArray()).getOrThrow()
+        val restoreMgr = BackupManager(
+            restoreDb, restoreDb.expenseDao(), restoreDb.transactionCategoryDao(),
+            restoreDb.knownFinancialAccountDao(), restoreDb.userCategoryRuleDao(),
+            restoreDb.merchantAliasDao(), restoreDb.budgetDao()
+        )
+        val fullRes = restoreMgr.performImport(restoredPayload, com.subhashrelangi.arctrackr.backup.ImportMode.FULL_RESTORE)
+        assertTrue("FULL_RESTORE must succeed: ${fullRes.exceptionOrNull()?.message}", fullRes.isSuccess)
+        val restoredRows = restoreDb.expenseDao().getAllExpensesList()
+        assertEquals(3, restoredRows.size)
+        assertTrue("Restored Unknown items must stay type='Unknown' and isPending=true", restoredRows.all { it.type == "Unknown" && it.isPending })
+        assertEquals(0, restoreDb.expenseDao().approvePendingTransactions(restoredRows.map { it.id }))
+        val restoredTotals = AnalyticsManager(restoreDb.expenseDao()).getAnalyticsReport(AnalyticsDateRange.ALL_TIME).summary
+        assertEquals(0.0, restoredTotals.totalExpenses, 0.0)
+        assertEquals(0.0, restoredTotals.totalIncome, 0.0)
+        val restoredEvCount = restoreDb.expenseDao().evidenceByExpense(restoredRows.map { it.id }).values.sumOf { it.size }
+        assertTrue("Restored evidence must be preserved", restoredEvCount >= 3)
+
+        // Merge restore again -> MUST NOT duplicate!
+        val mergeRes = restoreMgr.performImport(restoredPayload, com.subhashrelangi.arctrackr.backup.ImportMode.MERGE)
+        assertTrue(mergeRes.isSuccess)
+        assertEquals("Repeated MERGE must not duplicate pending Unknown items", 3, restoreDb.expenseDao().getAllExpensesList().size)
+
+        // Wrong password MUST fail cleanly!
+        val wrongPw = backupMgr.parsePayload(encOut.toString("UTF-8"), "WrongPass!".toCharArray())
+        assertTrue("Wrong password must fail decryption", wrongPw.isFailure)
+
+        Log.i("PHASE18_FG_BACKUP_UNK", "success=true encBytes=${encOut.size()} restored=3 restoredEv=$restoredEvCount mergeDup=0 wrongPwRejected=true")
+
+        restoreDb.close()
+        openDbs.remove(restoreDb)
+        db = openTempV12Db(restoreDbName)
+        TransactionPersistenceManager.reset()
+        TransactionPersistenceManager.ensureInitialized(db)
+        assertEquals(3, db.expenseDao().getPendingExpensesList().count { it.type == "Unknown" })
 
         // 6. Resolve fg_deb -> Debit, fg_cred -> Credit, dismiss fg_dis -> tombstoned
         val rows = db.expenseDao().getAllExpensesList()
         val rowDeb = rows.single { it.notificationKey == "fg_deb" }
         val rowCred = rows.single { it.notificationKey == "fg_cred" }
         val rowDis = rows.single { it.notificationKey == "fg_dis" }
-        db.expenseDao().update(rowDeb.copy(type = "Debit", categoryId = "food", isPending = false))
+        db.expenseDao().update(rowDeb.copy(type = "Debit", categoryId = "food_dining", isPending = false))
         db.expenseDao().update(rowCred.copy(type = "Credit", categoryId = "income", isPending = false))
         db.expenseDao().deleteSelfTransferAware(rowDis.id)
 
+        assertTrue(db.expenseDao().isSourceKeyTombstoned("fg_dis"))
         // 7. Repeated scans after resolution & dismissal -> MUST NOT duplicate or resurrect!
         for (s in listOf(smsDeb, smsCred, smsDis)) {
             TransactionPersistenceManager.processCapturedNotificationAll(s, db.expenseDao())
@@ -300,7 +344,38 @@ class Phase18FinalGateReviewAndMonthlyDeviceTest {
         val cal = Calendar.getInstance(ist)
         fun monthOf(ms: Long): String { cal.timeInMillis = ms; return "%04d-%02d".format(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1) }
 
-        Log.i("PHASE18_FG_SUMMARY", "scanned=${scan.messagesScanned} financial=${scan.financialMessages} noise=${scan.noiseMessages} nonFin=${scan.nonFinancialMessages} cands=${scan.transactionCandidatesCount} dup=${scan.duplicatesCount} ins=${started.snapshot.insertedCount} rev=${started.snapshot.pendingReviewCount} rej=${started.snapshot.rejectedCount} fail=${started.snapshot.failedCount} dbRows=${dbRows.size}")
+        val excludedTxCount = scan.accountGroups.filter { it.identity.accountSuffix == "7788" }.sumOf { it.transactionCount }
+        Log.i("PHASE18_FG_SUMMARY", "scanned=${scan.messagesScanned} financial=${scan.financialMessages} noise=${scan.noiseMessages} nonFin=${scan.nonFinancialMessages} cands=${scan.transactionCandidatesCount} new=${scan.newTransactionsCount} dup=${scan.duplicatesCount} corr=${scan.correlationsCount} excl=$excludedTxCount sel=${started.snapshot.totalSelected} ins=${started.snapshot.insertedCount} enr=${started.snapshot.enrichedCount} pDup=${started.snapshot.duplicateCount} rev=${started.snapshot.pendingReviewCount} rej=${started.snapshot.rejectedCount} fail=${started.snapshot.failedCount} dbRows=${dbRows.size}")
+        assertEquals(198, scan.financialMessages)
+        assertEquals(60, scan.noiseMessages)
+        assertEquals(0, scan.nonFinancialMessages)
+        assertEquals(15, scan.rejectedCount)
+        assertEquals(186, scan.transactionCandidatesCount)
+        assertEquals(184, scan.newTransactionsCount)
+        assertEquals(2, scan.duplicatesCount)
+        assertEquals(2, scan.exactRepeatCount)
+        assertEquals(0, scan.correlationsCount)
+        val repeated = scan.scannedItems.filter { it.plannedDecision.name == "CORRELATED" }
+        assertEquals(2, repeated.size)
+        assertEquals(30, excludedTxCount)
+        val snap = started.snapshot
+        assertEquals(156, snap.totalSelected)
+        assertEquals(148, snap.insertedCount)
+        assertEquals(2, snap.enrichedCount)
+        assertEquals(6, snap.pendingReviewCount)
+        assertEquals(0, snap.duplicateCount + snap.rejectedCount + snap.updatedCount + snap.failedCount + snap.unprocessedCount)
+        val saved = requireNotNull(ScanSummaryStore.getCached())
+        assertEquals(2, saved.exactRepeatCount)
+        assertEquals(2, saved.previewDuplicateCount)
+        assertEquals(0, saved.duplicateCount)
+        assertTrue(saved.isReconciled)
+        assertEquals(133, dbRows.count { !it.isPending && it.type == "Debit" })
+        assertEquals(15, dbRows.count { !it.isPending && it.type == "Credit" })
+        val totalDebP = dbRows.filter { !it.isPending && it.type.equals("Debit", true) }.sumOf { it.amount.toPaiseOrNull() ?: 0L }
+        val totalIncP = dbRows.filter { !it.isPending && it.type.equals("Credit", true) }.sumOf { it.amount.toPaiseOrNull() ?: 0L }
+        assertEquals(3950000L, totalDebP)
+        assertEquals(1950000L, totalIncP)
+        assertEquals(154, dbRows.size)
         for ((m, exp) in expByMonth.toSortedMap()) {
             val mRows = dbRows.filter { monthOf(it.dateMillis) == m }
             val deb = mRows.filter { !it.isPending && it.type.equals("Debit", true) }
@@ -309,7 +384,10 @@ class Phase18FinalGateReviewAndMonthlyDeviceTest {
             val debP = deb.sumOf { it.amount.toPaiseOrNull() ?: 0L }
             val incP = inc.sumOf { it.amount.toPaiseOrNull() ?: 0L }
             val diff = (debP - exp[3]) + (incP - exp[4]) + (deb.size - exp[1]) + (inc.size - exp[2]) + (rev.size - exp[5])
-            Log.i("PHASE18_FG_MONTHLY", "$m,${exp[0]},${exp[1]},${deb.size},${exp[2]},${inc.size},${exp[3]},$debP,${exp[4]},$incP,${exp[5]},${rev.size},${if (m=="2026-10") 2 else 0},$diff")
+            val repeats = repeated.count { monthOf(it.sourceEvent.eventTimestamp) == m }
+            assertEquals(if (m == "2026-10") 2 else 0, repeats)
+            assertArrayEquals(exp.drop(1).toLongArray(), longArrayOf(deb.size.toLong(), inc.size.toLong(), debP, incP, rev.size.toLong()))
+            Log.i("PHASE18_FG_MONTHLY", "$m,${exp[0]},${exp[1]},${deb.size},${exp[2]},${inc.size},${exp[3]},$debP,${exp[4]},$incP,${exp[5]},${rev.size},$repeats,$diff")
         }
     }
 }

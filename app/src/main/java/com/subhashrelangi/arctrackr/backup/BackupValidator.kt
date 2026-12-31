@@ -2,6 +2,7 @@ package com.subhashrelangi.arctrackr.backup
 
 import com.subhashrelangi.arctrackr.data.BuiltInCategories
 import com.subhashrelangi.arctrackr.engine.account.InstrumentType
+import com.subhashrelangi.arctrackr.engine.pipeline.TimestampPrecision
 
 /**
  * Production-quality Pre-Import Validator for ArcTrackr backups (Milestone 15).
@@ -26,7 +27,8 @@ object BackupValidator {
         payload: ArcTrackrBackupPayload,
         existingCategoryIds: Set<String> = emptySet(),
         existingAccountIds: Set<String> = emptySet(),
-        existingBudgetIds: Set<String> = emptySet()
+        existingBudgetIds: Set<String> = emptySet(),
+        fullRestore: Boolean = false
     ): ValidationResult {
         val errors = mutableListOf<String>()
 
@@ -95,6 +97,7 @@ object BackupValidator {
 
         // 4. Validate Transactions
         val seenTxIds = mutableSetOf<Int>()
+        val backupAccounts = payload.accounts.associateBy { it.id }
         for ((index, tx) in payload.transactions.withIndex()) {
             for (event in tx.evidence.orEmpty()) {
                 if (event.expenseId != tx.id || event.sourceType !in setOf("SMS_HISTORY", "NOTIFICATION") ||
@@ -116,10 +119,31 @@ object BackupValidator {
             if (tx.dateMillis <= 0) {
                 errors.add("Transaction ${tx.id} has invalid timestamp: ${tx.dateMillis}")
             }
-            if (!tx.type.equals("Debit", ignoreCase = true) &&
-                !tx.type.equals("Credit", ignoreCase = true) &&
-                !tx.type.equals("Transfer", ignoreCase = true)) {
-                errors.add("Transaction ${tx.id} has invalid type: '${tx.type}' (expected 'Debit', 'Credit', or 'Transfer')")
+            val isValidConfirmedType = tx.type.equals("Debit", ignoreCase = true) ||
+                tx.type.equals("Credit", ignoreCase = true) ||
+                tx.type.equals("Transfer", ignoreCase = true)
+            val isValidPendingUnknown = tx.type == "Unknown" && tx.isPending
+            if (isValidPendingUnknown) {
+                // Unknown rows can only be resolved by an explicit Review choice.
+                val account = backupAccounts[tx.accountId]
+                val observations = tx.evidence.orEmpty()
+                // A full restore deletes the old account registry before inserting these rows.
+                if (fullRestore && !tx.accountId.isNullOrBlank() && account == null) {
+                    errors.add("Missing backup account for Review transaction ${tx.id}")
+                }
+                if (tx.amount <= 0.0 || tx.id <= 0 ||
+                    (tx.timestampPrecision != null && TimestampPrecision.entries.none { it.name == tx.timestampPrecision }) ||
+                    (!tx.accountSuffix.isNullOrBlank() && !account?.accountSuffix.isNullOrBlank() &&
+                        tx.accountSuffix != account?.accountSuffix) ||
+                    !tx.relationshipId.isNullOrBlank() ||
+                    (!tx.relationshipType.isNullOrBlank() && tx.relationshipType != "NONE") ||
+                    observations.distinctBy { it.sourceType to it.sourceKey }.size != observations.size ||
+                    observations.any { it.sourceKey.isNullOrBlank() }) {
+                    errors.add("Invalid unresolved Review transaction ${tx.id}")
+                }
+            }
+            if (!isValidConfirmedType && !isValidPendingUnknown) {
+                errors.add("Transaction ${tx.id} has invalid type: '${tx.type}' (expected 'Debit', 'Credit', 'Transfer', or pending 'Unknown')")
             }
             // Category reference check (accepts canonical IDs, custom/existing IDs, and legacy names/IDs)
             if (!tx.categoryId.isNullOrBlank() && !allValidCategoryIds.contains(tx.categoryId)) {

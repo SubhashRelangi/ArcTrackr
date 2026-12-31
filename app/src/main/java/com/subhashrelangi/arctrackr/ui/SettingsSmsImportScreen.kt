@@ -1148,7 +1148,7 @@ fun SettingsSmsImportScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "${result?.newTransactionsCount ?: items.size} new • ${(result?.duplicatesCount ?: 0) + (result?.correlationsCount ?: 0)} in vault",
+                                                text = "${result?.newTransactionsCount ?: items.size} new • ${(result?.duplicatesCount ?: 0) + (result?.correlationsCount ?: 0)} matched",
                                                 fontSize = 11.sp,
                                                 color = slateSub,
                                                 maxLines = 1,

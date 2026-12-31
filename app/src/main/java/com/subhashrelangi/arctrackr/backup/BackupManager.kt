@@ -484,6 +484,7 @@ class BackupManager(
                 payload = payload,
                 existingCategoryIds = existingCategoryIds,
                 existingAccountIds = existingAccountIds,
+                fullRestore = mode == ImportMode.FULL_RESTORE,
                 existingBudgetIds = existingBudgetIds
             )
 
@@ -600,6 +601,7 @@ class BackupManager(
                 payload = payload,
                 existingCategoryIds = existingCategoryIds,
                 existingAccountIds = existingAccountIds,
+                fullRestore = mode == ImportMode.FULL_RESTORE,
                 existingBudgetIds = existingBudgetIds
             )
 
