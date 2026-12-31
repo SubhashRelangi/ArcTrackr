@@ -182,7 +182,11 @@ data class TransactionRecord(
                 currency = evidence.firstNotNullOfOrNull { it.currency } ?: "INR",
                 merchant = expense.merchant,
                 counterparty = null,
-                direction = if (expense.type.equals("Credit", ignoreCase = true)) TransactionDirection.CREDIT else TransactionDirection.DEBIT,
+                direction = when {
+                    expense.type.equals("Credit", ignoreCase = true) -> TransactionDirection.CREDIT
+                    expense.type.equals("Debit", ignoreCase = true) -> TransactionDirection.DEBIT
+                    else -> TransactionDirection.UNKNOWN
+                },
                 status = evidence.firstNotNullOfOrNull { event ->
                     TransactionStatus.entries.find { it.name == event.status }
                 } ?: if (expense.isPending) TransactionStatus.PENDING else TransactionStatus.SUCCESS,

@@ -2,6 +2,7 @@ package com.subhashrelangi.arctrackr.engine.persistence
 
 import com.subhashrelangi.arctrackr.engine.ingestion.DiagnosticEventManager
 import com.subhashrelangi.arctrackr.engine.ingestion.DiagnosticCategory
+import com.subhashrelangi.arctrackr.engine.ingestion.DiagnosticReasonCode
 import com.subhashrelangi.arctrackr.engine.pipeline.*
 
 import android.content.Context
@@ -262,15 +263,21 @@ object TransactionPersistenceManager {
                     continue
                 }
 
-                // Direction Invariant Gate: Strictly reject UNKNOWN direction from automatic confirmation
+                // Direction Invariant Gate: Never coerce UNKNOWN direction into Debit or Credit.
+                // Persist genuine positive-amount non-failed events as recoverable pending Review rows (type = "Unknown").
                 if (candidate.direction == TransactionDirection.UNKNOWN) {
-                    DiagnosticEventManager.logEvent(
+                    DiagnosticEventManager.logReasonCode(
                         DiagnosticCategory.DIRECTION_AMBIGUOUS,
-                        packageName = candidate.packageName,
-                        reason = "direction_unknown_or_ambiguous"
+                        DiagnosticReasonCode.DIRECTION_UNKNOWN,
+                        candidate.packageName
                     )
-                    SecureLogger.d(TAG, "Notification candidate ${candidate.sourceNotificationKey} rejected: ambiguous or unknown direction")
-                    val res = ExpensePersistenceResult.Rejected("Transaction direction is ambiguous or unknown")
+                    if (candidate.status == TransactionStatus.FAILED || candidate.status == TransactionStatus.DECLINED) {
+                        val res = ExpensePersistenceResult.Rejected("Failed or declined event without confirmed direction")
+                        persistenceListener?.invoke(res)
+                        results.add(res)
+                        continue
+                    }
+                    val res = persistPendingUnknownDirection(validated, dao, effectiveMatcher, userRules, merchantAliases, null)
                     persistenceListener?.invoke(res)
                     results.add(res)
                     continue
@@ -436,17 +443,41 @@ object TransactionPersistenceManager {
             return res
         }
 
-        // Historical previews may contain ambiguous reversals. Never default them to a debit.
-        if (validated.candidate.status == TransactionStatus.REVERSED &&
-            validated.candidate.direction == TransactionDirection.UNKNOWN) {
-            val rejected = ExpensePersistenceResult.Rejected("Reversal lacks a confirmed direction")
-            persistenceListener?.invoke(rejected)
-            return rejected
+        // Never silently coerce UNKNOWN direction into Debit or Credit (EXT-010).
+        // Genuine positive-amount non-failed events are persisted as recoverable pending Review rows (type = "Unknown"),
+        // excluded from all confirmed analytics/totals until the user explicitly chooses Debit or Credit.
+        if (validated.candidate.direction == TransactionDirection.UNKNOWN) {
+            DiagnosticEventManager.logReasonCode(
+                DiagnosticCategory.DIRECTION_AMBIGUOUS,
+                DiagnosticReasonCode.DIRECTION_UNKNOWN,
+                validated.candidate.packageName
+            )
+            val c = validated.candidate
+            val amt = c.amount
+            val isRecoverable = amt != null && amt > 0.0 && !amt.isNaN() && !amt.isInfinite() &&
+                c.status != TransactionStatus.FAILED && c.status != TransactionStatus.DECLINED
+            val outcome = if (isRecoverable) {
+                persistPendingUnknownDirection(validated, dao, null, userRules, merchantAliases, availableCategoryIds, bankNoteName, onCommitted)
+            } else {
+                val reason = if (c.status == TransactionStatus.REVERSED) {
+                    "Reversal lacks a confirmed direction"
+                } else {
+                    "Transaction direction is unknown or conflicting"
+                }
+                ExpensePersistenceResult.Rejected(reason)
+            }
+            persistenceListener?.invoke(outcome)
+            return outcome
         }
 
         val amount = validated.candidate.amount
         if (amount == null || amount <= 0.0 || amount.isNaN() || amount.isInfinite()) {
-            val res = ExpensePersistenceResult.Rejected("Transaction amount is absent, non-positive, or non-finite: $amount")
+            DiagnosticEventManager.logReasonCode(
+                DiagnosticCategory.AMOUNT_UNAVAILABLE,
+                DiagnosticReasonCode.AMOUNT_MISSING,
+                validated.candidate.packageName
+            )
+            val res = ExpensePersistenceResult.Rejected("Transaction amount is absent, non-positive, or non-finite")
             persistenceListener?.invoke(res)
             return res
         }
@@ -460,8 +491,9 @@ object TransactionPersistenceManager {
             pipelineMutex.withLock {
                 var matchedId: String? = null
                 val saved = dao.withLedgerTransaction {
-                    if (key.isNotBlank() && (dao.isSourceKeyTombstoned(key) ||
-                            ('#' in key && dao.isSourceKeyTombstoned(key.substringBefore('#'))))) {
+                    // EXT-017: For multi-transaction sub-events (sms_X#0, sms_X#1), check exact sub-event key
+                    // only so deleting one transaction never suppresses its surviving sibling transactions!
+                    if (key.isNotBlank() && dao.isSourceKeyTombstoned(key)) {
                         val skipped = ExpensePersistenceResult.SkippedDuplicate(
                             mapToExpense(candidate, false, userRules = rules, merchantAliases = aliases, availableCategoryIds = activeCategoryIds),
                             "Transaction source was previously deleted by user", candidate.accountMatchResult
@@ -843,6 +875,111 @@ object TransactionPersistenceManager {
     }
 
     /**
+     * Persists a genuine positive-amount transaction with UNKNOWN/conflicting direction as a
+     * recoverable Review item (`type = "Unknown"`, `isPending = true`).
+     * Never coerces to Debit or Credit, never affects confirmed balances/analytics,
+     * respects deletion tombstones, and deduplicates on repeated scans.
+     */
+    private suspend fun persistPendingUnknownDirection(
+        validated: ValidatedTransactionCandidate,
+        dao: ExpenseDao,
+        matcher: KnownFinancialAccountMatcher?,
+        userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>?,
+        merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>?,
+        availableCategoryIds: Set<String>?,
+        bankNoteName: String? = null,
+        onCommitted: (suspend (ExpensePersistenceResult) -> Unit)? = null
+    ): ExpensePersistenceResult = try {
+        val candidate = validated.candidate
+        val key = candidate.sourceNotificationKey
+        pipelineMutex.withLock {
+            dao.withLedgerTransaction {
+                if (key.isNotBlank() && dao.isSourceKeyTombstoned(key)) {
+                    val skipped = ExpensePersistenceResult.SkippedDuplicate(
+                        mapPendingUnknownDirectionToExpense(candidate),
+                        "Transaction source was previously deleted by user",
+                        candidate.accountMatchResult
+                    )
+                    onCommitted?.invoke(skipped)
+                    return@withLedgerTransaction skipped
+                }
+                if (key.isNotBlank()) {
+                    val existing = dao.findSourcePayments(key).firstOrNull()
+                    if (existing != null) {
+                        val skipped = ExpensePersistenceResult.SkippedDuplicate(
+                            existing,
+                            "Ambiguous event already queued for review",
+                            candidate.accountMatchResult
+                        )
+                        onCommitted?.invoke(skipped)
+                        return@withLedgerTransaction skipped
+                    }
+                }
+                val matchResult = matcher?.match(candidate) ?: candidate.accountMatchResult
+                val enriched = if (matchResult is KnownFinancialAccountMatchResult.Matched) {
+                    candidate.copy(accountEnrichment = matchResult.enrichment, accountMatchResult = matchResult)
+                } else candidate
+                val reason = if (enriched.status == TransactionStatus.REVERSED) {
+                    "Reversal lacks a confirmed direction — choose Debit or Credit"
+                } else {
+                    "Direction is unknown or conflicting — choose Debit or Credit"
+                }
+                val baseExpense = mapPendingUnknownDirectionToExpense(enriched, extraNote = "Needs Review: $reason")
+                val finalExpense = if (!bankNoteName.isNullOrBlank()) {
+                    val token = "Bank: $bankNoteName"
+                    baseExpense.copy(note = if (baseExpense.note.isNullOrBlank()) token else "$token | ${baseExpense.note}")
+                } else baseExpense
+                val saved = dao.insertCaptured(finalExpense, com.subhashrelangi.arctrackr.data.TransactionEvidence.from(enriched))
+                val res = ExpensePersistenceResult.ReviewPending(saved, reason, matchResult = matchResult)
+                onCommitted?.invoke(res)
+                res
+            }
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        SecureLogger.e(TAG, "Error persisting recoverable unknown-direction review item", e)
+        ExpensePersistenceResult.Error(e, e.message ?: "Database persistence error")
+    }
+
+    internal fun mapPendingUnknownDirectionToExpense(
+        candidate: StructuredTransactionCandidate,
+        extraNote: String? = null
+    ): Expense {
+        val amount = candidate.amount
+            ?: throw IllegalArgumentException("Candidate amount cannot be null when mapping pending review item")
+        require(amount > 0.0 && !amount.isNaN() && !amount.isInfinite()) {
+            "Pending review amount must be strictly positive and finite, was $amount"
+        }
+        val merchant = candidate.merchant?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+            ?: candidate.counterparty?.takeIf { it.isNotBlank() }
+            ?: deriveFallbackMerchant(candidate)
+        val dateMillis = when {
+            candidate.transactionTimestamp > 0 -> candidate.transactionTimestamp
+            candidate.postTime > 0 -> candidate.postTime
+            else -> System.currentTimeMillis()
+        }
+        val noteParts = mutableListOf<String>()
+        candidate.accountEnrichment?.institutionName?.takeIf { it.isNotBlank() }?.let { noteParts.add("Bank: $it") }
+        extraNote?.takeIf { it.isNotBlank() }?.let { noteParts.add(it) }
+        return Expense(
+            amount = amount,
+            merchant = merchant,
+            type = "Unknown",
+            dateMillis = dateMillis,
+            note = noteParts.joinToString(" | ").ifBlank { null },
+            source = if (candidate.sourceNotificationKey.startsWith("sms_")) "SMS_HISTORY" else "NOTIFICATION",
+            notificationKey = candidate.sourceNotificationKey,
+            isPending = true,
+            rawText = candidate.rawContent,
+            accountId = candidate.accountEnrichment?.accountId,
+            accountSuffix = candidate.accountSuffix ?: candidate.cardSuffix,
+            timestampSource = candidate.transactionTimestampSource.name,
+            timestampPrecision = (candidate.temporalEvidence?.timestampPrecision ?: candidate.timestampPrecision).name
+        )
+    }
+
+    /**
      * Maps [StructuredTransactionCandidate] to [Expense] entity.
      */
     fun mapToExpense(
@@ -876,7 +1013,12 @@ object TransactionPersistenceManager {
         } else {
             System.currentTimeMillis()
         }
-        val type = if (candidate.direction == TransactionDirection.CREDIT) "Credit" else "Debit"
+        val type = when (candidate.direction) {
+            TransactionDirection.CREDIT -> "Credit"
+            TransactionDirection.DEBIT -> "Debit"
+            TransactionDirection.UNKNOWN ->
+                throw IllegalArgumentException("Cannot map UNKNOWN direction transaction to Expense")
+        }
 
         // Milestone 10 & 11: Category Inference with User Rules & Aliases (pure operation, no runBlocking)
         val effectiveRules = userRules

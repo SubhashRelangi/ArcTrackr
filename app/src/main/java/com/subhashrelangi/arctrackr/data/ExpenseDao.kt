@@ -101,17 +101,12 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE id IN (:ids)")
     suspend fun getExpensesByIds(ids: List<Int>): List<Expense>
 
-    @Query("UPDATE expenses SET isPending = 0 WHERE isPending = 1 AND id IN (:ids)")
+    @Query("UPDATE expenses SET isPending = 0 WHERE isPending = 1 AND type IN ('Debit', 'Credit') AND id IN (:ids)")
     suspend fun updatePendingStatusByIds(ids: List<Int>): Int
 
     /**
      * Atomically marks a list of transaction IDs as approved (isPending = 0).
-     *
-     * Invariants:
-     * - Only updates rows where id IN (:ids).
-     * - Preserves all other transaction fields (amount, date, merchant, category, account, relationships).
-     * - If [ids] is empty, safely returns 0 without executing any database query.
-     * - Executes inside a single Room database transaction; rolls back completely on any failure.
+     * Never approves unresolved 'Unknown' direction items without explicit user Debit/Credit choice.
      */
     @Transaction
     suspend fun approvePendingTransactions(ids: List<Int>): Int {
@@ -122,7 +117,8 @@ interface ExpenseDao {
     /** Return only rows that actually changed, even when the review screen is stale. */
     @Transaction
     suspend fun approvePendingAndReturn(ids: List<Int>): List<Expense> {
-        val pending = ids.distinct().chunked(900).flatMap { getExpensesByIds(it) }.filter { it.isPending }
+        val pending = ids.distinct().chunked(900).flatMap { getExpensesByIds(it) }
+            .filter { it.isPending && (it.type.equals("Debit", true) || it.type.equals("Credit", true)) }
         check(approvePendingTransactions(pending.map { it.id }) == pending.size)
         return pending.map { it.copy(isPending = false) }
     }
