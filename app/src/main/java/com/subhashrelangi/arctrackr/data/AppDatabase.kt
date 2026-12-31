@@ -25,7 +25,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HistoricalImportSession::class,
         HistoricalImportItem::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = true
 )
 @TypeConverters(KnownFinancialAccountConverters::class)
@@ -40,7 +40,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun historicalImportDao(): HistoricalImportDao
 
     companion object {
-        const val DATABASE_VERSION = 11
+        const val DATABASE_VERSION = 12
 
         @Volatile
         private var INSTANCE: AppDatabase? = null
@@ -335,6 +335,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Phase 1.7.2 additive migration (v11 -> v12):
+         * - Adds timestampSource (nullable) and timestampPrecision (default 'UNKNOWN_LEGACY') to expenses.
+         * - Adds timestampPrecision (default 'UNKNOWN_LEGACY') to transaction_evidence.
+         * - Adds lookup indices on transaction_evidence for sourceKey, referenceId, upiTransactionId, utr, rrn (TSD-016).
+         * - Strictly preserves every existing row, id, dateMillis, amount, amountMinor, relationship, and session.
+         */
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE expenses ADD COLUMN timestampSource TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN timestampPrecision TEXT NOT NULL DEFAULT 'UNKNOWN_LEGACY'")
+                db.execSQL("ALTER TABLE transaction_evidence ADD COLUMN timestampPrecision TEXT NOT NULL DEFAULT 'UNKNOWN_LEGACY'")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_evidence_sourceKey` ON `transaction_evidence` (`sourceKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_evidence_referenceId` ON `transaction_evidence` (`referenceId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_evidence_upiTransactionId` ON `transaction_evidence` (`upiTransactionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_evidence_utr` ON `transaction_evidence` (`utr`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_evidence_rrn` ON `transaction_evidence` (`rrn`)")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -342,7 +362,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "arctrackr_database"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                 .build()
                 INSTANCE = instance
                 instance

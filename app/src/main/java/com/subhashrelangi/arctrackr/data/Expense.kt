@@ -1,5 +1,6 @@
 package com.subhashrelangi.arctrackr.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -34,7 +35,10 @@ data class Expense(
     var accountId: String? = null,
     var accountSuffix: String? = null,
     var categoryId: String? = null,
-    var categorySource: String = "NONE"
+    var categorySource: String = "NONE",
+    var timestampSource: String? = null,
+    @ColumnInfo(defaultValue = "UNKNOWN_LEGACY")
+    var timestampPrecision: String = "UNKNOWN_LEGACY"
 ) {
     // A data-class copy (including an amount edit) recomputes the Room column.
     var amountMinor: Long? = amount.toPaiseOrNull()

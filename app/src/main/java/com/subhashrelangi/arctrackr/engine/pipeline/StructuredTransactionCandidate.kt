@@ -48,6 +48,31 @@ enum class TimestampSource {
 }
 
 /**
+ * Semantic precision of a transaction timestamp (Phase 1.7.2).
+ *
+ * Ensures inferred midnight (date-only) can NEVER be confused with an explicit 00:00 transaction
+ * or a receipt timestamp fallback, both in memory and after Room persistence.
+ */
+enum class TimestampPrecision(val rank: Int) {
+    EXPLICIT_DATE_TIME(4),
+    EXPLICIT_TIME_ONLY(3),
+    EXPLICIT_DATE_ONLY(2),
+    RECEIPT_FALLBACK(1),
+    UNKNOWN_LEGACY(0);
+
+    val hasExplicitTime: Boolean
+        get() = this == EXPLICIT_DATE_TIME || this == EXPLICIT_TIME_ONLY
+
+    val isDateOnly: Boolean
+        get() = this == EXPLICIT_DATE_ONLY
+
+    companion object {
+        fun fromName(name: String?): TimestampPrecision =
+            entries.firstOrNull { it.name == name } ?: UNKNOWN_LEGACY
+    }
+}
+
+/**
  * Represents a secondary monetary value detected in notification context.
  * Kept separate from the primary transaction amount.
  */
@@ -81,6 +106,10 @@ data class StructuredTransactionCandidate(
     val postTime: Long,
     val transactionTimestamp: Long = postTime,
     val transactionTimestampSource: TimestampSource = TimestampSource.NOTIFICATION_POST_TIME,
+    val timestampPrecision: TimestampPrecision = when (transactionTimestampSource) {
+        TimestampSource.CONTENT -> TimestampPrecision.EXPLICIT_DATE_TIME
+        else -> TimestampPrecision.RECEIPT_FALLBACK
+    },
     val amount: Double? = null,
     val currency: String? = null,
     val merchant: String? = null,

@@ -86,16 +86,16 @@ interface ExpenseDao {
     @Delete
     suspend fun delete(expense: Expense): Int
 
-    @Query("SELECT * FROM expenses ORDER BY dateMillis DESC")
+    @Query("SELECT * FROM expenses ORDER BY dateMillis DESC, id DESC")
     fun getAllExpenses(): Flow<List<Expense>>
 
-    @Query("SELECT * FROM expenses ORDER BY dateMillis DESC")
+    @Query("SELECT * FROM expenses ORDER BY dateMillis DESC, id DESC")
     suspend fun getAllExpensesList(): List<Expense>
 
-    @Query("SELECT * FROM expenses WHERE isPending = 1 ORDER BY dateMillis DESC")
+    @Query("SELECT * FROM expenses WHERE isPending = 1 ORDER BY dateMillis DESC, id DESC")
     fun getPendingExpenses(): Flow<List<Expense>>
 
-    @Query("SELECT * FROM expenses WHERE isPending = 1 ORDER BY dateMillis DESC")
+    @Query("SELECT * FROM expenses WHERE isPending = 1 ORDER BY dateMillis DESC, id DESC")
     suspend fun getPendingExpensesList(): List<Expense>
 
     @Query("SELECT * FROM expenses WHERE id IN (:ids)")
@@ -145,10 +145,10 @@ interface ExpenseDao {
     @Query("SELECT sourceKey FROM deleted_transaction_tombstones WHERE sourceType = 'SMS_HISTORY'")
     suspend fun getAllTombstonedSmsSourceKeys(): List<String>
 
-    @Query("SELECT * FROM expenses WHERE dateMillis BETWEEN :startMillis AND :endMillis ORDER BY dateMillis DESC")
+    @Query("SELECT * FROM expenses WHERE dateMillis BETWEEN :startMillis AND :endMillis ORDER BY dateMillis DESC, id DESC")
     suspend fun getExpensesBetween(startMillis: Long, endMillis: Long): List<Expense>
 
-    @Query("SELECT * FROM expenses WHERE dateMillis BETWEEN :startMillis AND :endMillis ORDER BY dateMillis DESC")
+    @Query("SELECT * FROM expenses WHERE dateMillis BETWEEN :startMillis AND :endMillis ORDER BY dateMillis DESC, id DESC")
     fun getExpensesBetweenFlow(startMillis: Long, endMillis: Long): Flow<List<Expense>>
 
     @Query("""
@@ -228,9 +228,15 @@ interface ExpenseDao {
             val targetCounterpart = if (candidateCounterparts.size <= 1) {
                 candidateCounterparts.firstOrNull()
             } else {
+                val existingMinor = existing.amountMinor
                 candidateCounterparts.find {
-                    !it.type.equals(existing.type, ignoreCase = true) &&
-                    kotlin.math.abs(it.amount - existing.amount) < 0.01
+                    if (it.type.equals(existing.type, ignoreCase = true)) return@find false
+                    val candMinor = it.amountMinor
+                    if (existingMinor != null && candMinor != null) {
+                        existingMinor == candMinor
+                    } else {
+                        java.math.BigDecimal.valueOf(it.amount).compareTo(java.math.BigDecimal.valueOf(existing.amount)) == 0
+                    }
                 } ?: candidateCounterparts.firstOrNull()
             }
 
