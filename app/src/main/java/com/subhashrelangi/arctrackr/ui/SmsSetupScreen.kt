@@ -308,13 +308,7 @@ fun SmsSetupScreen(
                 endDateMillis = now
             }
             1 -> {
-                cal.timeInMillis = now
-                cal.add(Calendar.MONTH, -3)
-                cal.set(Calendar.HOUR_OF_DAY, 0)
-                cal.set(Calendar.MINUTE, 0)
-                cal.set(Calendar.SECOND, 0)
-                cal.set(Calendar.MILLISECOND, 0)
-                startDateMillis = cal.timeInMillis
+                startDateMillis = SmsPermissionHelper.calculateThreeMonthsAgoTimestamp(now)
                 endDateMillis = now
             }
             2 -> {
@@ -1779,9 +1773,15 @@ private fun SmsScanResultContent(
                 } else 0
 
                 val isSelected = selectedCountInGroup > 0 || selectedGroupIds.contains(group.groupId)
-                val isUnidentified = group.groupId == AccountIdentityExtractor.UNIDENTIFIED_GROUP_ID ||
+                val isKnownNoSuffixInstrument =
+                    (group.identity.instrumentType == com.subhashrelangi.arctrackr.engine.account.InstrumentType.WALLET ||
+                        group.identity.instrumentType == com.subhashrelangi.arctrackr.engine.account.InstrumentType.CASH) &&
+                        !group.identity.institutionId.isNullOrBlank()
+                val isUnidentified = !isKnownNoSuffixInstrument && (
+                    group.groupId == AccountIdentityExtractor.UNIDENTIFIED_GROUP_ID ||
                         group.groupId.contains("unidentified", ignoreCase = true) ||
                         (group.identity.accountSuffix.isNullOrBlank() && group.identity.cardSuffix.isNullOrBlank())
+                    )
 
                 AccountGroupCard(
                     group = group,

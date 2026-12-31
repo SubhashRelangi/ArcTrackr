@@ -771,6 +771,22 @@ fun SettingsScreen(
                             subtitle = "Scan historical SMS inbox across custom date range",
                             onClick = { onNavigate("SettingsSmsImport") }
                         )
+                        val cachedSummary = remember { com.subhashrelangi.arctrackr.engine.ingestion.ScanSummaryStore.load(context) }
+                        if (cachedSummary != null) {
+                            var showScanSummaryDialog by remember { mutableStateOf(false) }
+                            SettingsItemRow(
+                                icon = Icons.Outlined.Analytics,
+                                title = "Last SMS Scan Summary",
+                                subtitle = "${cachedSummary.messagesScanned} SMS scanned • ${cachedSummary.insertedCount} imported • ${cachedSummary.pendingReviewCount} review",
+                                onClick = { showScanSummaryDialog = true }
+                            )
+                            if (showScanSummaryDialog) {
+                                com.subhashrelangi.arctrackr.ui.ScanTransparencySummaryDialog(
+                                    summary = cachedSummary,
+                                    onDismiss = { showScanSummaryDialog = false }
+                                )
+                            }
+                        }
                     }
                     if (showBackup) {
                         SettingsItemRow(

@@ -18,8 +18,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.clickable
+import com.subhashrelangi.arctrackr.engine.ingestion.ScanSummaryStore
+import com.subhashrelangi.arctrackr.engine.ingestion.ScanTransparencySummary
+import com.subhashrelangi.arctrackr.engine.ingestion.DiagnosticReasonCode
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -244,6 +255,32 @@ fun HistoricalImportSummaryView(
             lineHeight = 18.sp
         )
 
+        val context = LocalContext.current
+        val scanSummary = remember(snapshot.sessionId, snapshot.processedCount) {
+            val prev = ScanSummaryStore.load(context)
+            ScanTransparencySummary(
+                recordedAtMillis = System.currentTimeMillis(),
+                startTimeMillis = snapshot.session.startTimeMillis,
+                endTimeMillis = snapshot.session.endTimeMillis,
+                messagesScanned = prev?.messagesScanned?.takeIf { it > 0 } ?: snapshot.session.discoveryMessagesScanned,
+                financialMessages = prev?.financialMessages?.takeIf { it > 0 } ?: snapshot.session.discoveryFinancialMessages,
+                nonFinancialMessages = prev?.nonFinancialMessages ?: 0,
+                noiseMessages = prev?.noiseMessages ?: 0,
+                candidatesExtracted = prev?.candidatesExtracted?.takeIf { it > 0 } ?: snapshot.totalSelected,
+                candidatesSelected = snapshot.totalSelected,
+                insertedCount = snapshot.insertedCount,
+                updatedCount = snapshot.updatedCount,
+                enrichedCount = snapshot.enrichedCount,
+                duplicateCount = snapshot.duplicateCount,
+                pendingReviewCount = snapshot.pendingReviewCount,
+                rejectedCount = snapshot.rejectedCount,
+                failedCount = snapshot.failedCount,
+                unprocessedCount = snapshot.unprocessedCount,
+                exclusionReasonCounts = prev?.exclusionReasonCounts.orEmpty()
+            ).also { ScanSummaryStore.save(context, it) }
+        }
+        var showBreakdown by remember { mutableStateOf(false) }
+
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -254,18 +291,64 @@ fun HistoricalImportSummaryView(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ImportCountRow("Candidates selected", snapshot.totalSelected, bold = true)
+                if (scanSummary != null && scanSummary.messagesScanned > 0) {
+                    ImportCountRow("SMS messages examined", scanSummary.messagesScanned, bold = true)
+                    ImportCountRow("Financial messages found", scanSummary.financialMessages)
+                    ImportCountRow("Intentionally excluded", scanSummary.intentionallyExcludedMessages)
+                    HorizontalDivider(color = ArcColors.Border)
+                }
+                ImportCountRow("Financial events selected", snapshot.totalSelected, bold = true)
                 HorizontalDivider(color = ArcColors.Border)
-                ImportCountRow("Transactions inserted", snapshot.insertedCount)
+                ImportCountRow("Expenses inserted", snapshot.insertedCount)
                 ImportCountRow("Existing updated", snapshot.updatedCount)
                 ImportCountRow("Evidence enriched", snapshot.enrichedCount)
-                ImportCountRow("Duplicates", snapshot.duplicateCount)
-                ImportCountRow("Pending review", snapshot.pendingReviewCount)
+                ImportCountRow("Already recorded (duplicates)", snapshot.duplicateCount)
+                ImportCountRow("Requiring review", snapshot.pendingReviewCount)
                 ImportCountRow("Rejected", snapshot.rejectedCount)
-                ImportCountRow("Failed", snapshot.failedCount)
-                ImportCountRow("Unprocessed", snapshot.unprocessedCount)
+                ImportCountRow("Processing failures", snapshot.failedCount)
+                ImportCountRow("Remaining unprocessed", snapshot.unprocessedCount)
                 HorizontalDivider(color = ArcColors.Border)
-                ImportCountRow("Total accounted", snapshot.processedCount + snapshot.unprocessedCount, bold = true)
+                ImportCountRow("Total events accounted", snapshot.processedCount + snapshot.unprocessedCount, bold = true)
+
+                if (scanSummary != null && scanSummary.exclusionReasonCounts.isNotEmpty()) {
+                    HorizontalDivider(color = ArcColors.Border)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showBreakdown = !showBreakdown }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Detailed Breakdown (Privacy-Safe)",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ArcColors.Primary
+                        )
+                        Icon(
+                            imageVector = if (showBreakdown) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = if (showBreakdown) "Collapse breakdown" else "Expand breakdown",
+                            tint = ArcColors.Primary
+                        )
+                    }
+                    if (showBreakdown) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Counts reflect categorical reasons only — no SMS text, amounts, merchants, phone numbers, or account suffixes are stored.",
+                                fontSize = 11.sp,
+                                color = ArcColors.TextMuted,
+                                lineHeight = 14.sp
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            scanSummary.exclusionReasonCounts.entries
+                                .sortedByDescending { it.value }
+                                .forEach { (code, count) ->
+                                    ImportCountRow(formatReasonCodeLabel(code), count)
+                                }
+                        }
+                    }
+                }
             }
         }
 
@@ -350,6 +433,81 @@ fun HistoricalImportCancelDialog(
             }
         }
     )
+}
+
+@Composable
+fun ScanTransparencySummaryDialog(
+    summary: ScanTransparencySummary,
+    onDismiss: () -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Last SMS Scan Summary", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ImportCountRow("SMS messages examined", summary.messagesScanned, bold = true)
+                ImportCountRow("Financial messages found", summary.financialMessages)
+                ImportCountRow("Intentionally excluded", summary.intentionallyExcludedMessages)
+                HorizontalDivider(color = ArcColors.Border)
+                ImportCountRow("Expenses imported", summary.insertedCount)
+                ImportCountRow("Already recorded", summary.duplicateCount)
+                ImportCountRow("Evidence enriched", summary.enrichedCount)
+                ImportCountRow("Requiring review", summary.pendingReviewCount)
+                ImportCountRow("Processing failures", summary.failedCount)
+                if (summary.exclusionReasonCounts.isNotEmpty()) {
+                    HorizontalDivider(color = ArcColors.Border)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expanded = !expanded }
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Detailed Breakdown", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = ArcColors.Primary)
+                        Icon(
+                            imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = ArcColors.Primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    if (expanded) {
+                        summary.exclusionReasonCounts.entries
+                            .sortedByDescending { it.value }
+                            .forEach { (code, count) ->
+                                ImportCountRow(formatReasonCodeLabel(code), count)
+                            }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close", fontWeight = FontWeight.Bold) }
+        }
+    )
+}
+
+private fun formatReasonCodeLabel(code: DiagnosticReasonCode): String = when (code) {
+    DiagnosticReasonCode.NON_FINANCIAL -> "Non-financial message"
+    DiagnosticReasonCode.INFORMATIONAL -> "Informational / balance notice"
+    DiagnosticReasonCode.OTP_ONLY -> "OTP / verification code"
+    DiagnosticReasonCode.PROMOTIONAL -> "Promotional / marketing"
+    DiagnosticReasonCode.FUTURE_TRANSACTION -> "Future / scheduled payment"
+    DiagnosticReasonCode.PAYMENT_REQUEST -> "Payment / collect request"
+    DiagnosticReasonCode.FAILED_TRANSACTION -> "Failed / declined attempt"
+    DiagnosticReasonCode.AMOUNT_MISSING -> "Missing or invalid amount"
+    DiagnosticReasonCode.AMOUNT_AMBIGUOUS -> "Ambiguous amount"
+    DiagnosticReasonCode.INVALID_AMOUNT -> "Invalid amount format"
+    DiagnosticReasonCode.DIRECTION_UNKNOWN -> "Unknown direction (review)"
+    DiagnosticReasonCode.CONFLICTING_DIRECTION -> "Conflicting direction (review)"
+    DiagnosticReasonCode.ACCOUNT_UNKNOWN -> "Unrecognized account"
+    DiagnosticReasonCode.ACCOUNT_EXCLUDED -> "Excluded account"
+    DiagnosticReasonCode.INSUFFICIENT_EVIDENCE -> "Insufficient banking evidence"
+    DiagnosticReasonCode.EXTRACTION_FAILED -> "Extraction failure"
+    DiagnosticReasonCode.VALIDATION_FAILED -> "Validation check failed"
+    DiagnosticReasonCode.NEEDS_REVIEW -> "Sent to review"
 }
 
 @Composable

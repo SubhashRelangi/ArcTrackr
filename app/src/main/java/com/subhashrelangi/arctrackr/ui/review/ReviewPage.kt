@@ -1442,7 +1442,85 @@ fun ReviewPage(
                                 }
 
                                 // 3. Fast Action Buttons: Confirm & Decline / Skip
-                                Row(
+                                val activeDbExp = dbPendingExpenses.find { it.id == activeItem.id }
+                                val needsDirectionChoice = activeDbExp?.type?.equals("Unknown", ignoreCase = true) == true
+                                if (needsDirectionChoice && activeDbExp != null) {
+                                    Text(
+                                        text = "Direction ambiguous — choose Debit or Credit to confirm",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFFD97706)
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        for (chosenType in listOf("Debit", "Credit")) {
+                                            Button(
+                                                onClick = {
+                                                    resolvedItems = listOf(
+                                                        ResolvedReviewItem(
+                                                            id = activeItem.id,
+                                                            merchant = activeItem.merchant,
+                                                            amount = activeItem.amount,
+                                                            subtitle = "Resolved as $chosenType",
+                                                            icon = activeItem.icon
+                                                        )
+                                                    ) + resolvedItems
+                                                    queueItems = queueItems.filter { it.id != activeItem.id }
+                                                    scope.launch {
+                                                        withContext(Dispatchers.IO) {
+                                                            try {
+                                                                val updated = activeDbExp.copy(
+                                                                    type = chosenType,
+                                                                    categoryId = selectedCatVisual?.id ?: selectedCategoryName,
+                                                                    categorySource = CategorySource.USER_ASSIGNED,
+                                                                    isPending = false
+                                                                )
+                                                                expenseDao.update(updated)
+                                                                BudgetAlertTrigger.onTransactionCommitted(context, updated)
+                                                            } catch (_: Exception) {}
+                                                        }
+                                                    }
+                                                    Toast.makeText(context, "Confirmed as $chosenType", Toast.LENGTH_SHORT).show()
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = ArcColors.Primary),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.weight(1f).height(42.dp)
+                                            ) {
+                                                Text("Mark $chosenType", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
+                                            }
+                                        }
+                                        Button(
+                                            onClick = {
+                                                resolvedItems = listOf(
+                                                    ResolvedReviewItem(
+                                                        id = activeItem.id,
+                                                        merchant = activeItem.merchant,
+                                                        amount = activeItem.amount,
+                                                        subtitle = "Dismissed • Deleted",
+                                                        icon = activeItem.icon
+                                                    )
+                                                ) + resolvedItems
+                                                queueItems = queueItems.filter { it.id != activeItem.id }
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        try { expenseDao.deleteSelfTransferAware(activeDbExp.id) } catch (_: Exception) {}
+                                                    }
+                                                }
+                                                Toast.makeText(context, "Dismissed ${activeItem.merchant}", Toast.LENGTH_SHORT).show()
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = if (ArcColors.isDark) Color(0xFF3F1515) else Color(0xFFFEE2E2),
+                                                contentColor = if (ArcColors.isDark) Color(0xFFFCA5A5) else Color(0xFF991B1B)
+                                            ),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.height(42.dp)
+                                        ) {
+                                            Text("Dismiss", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                        }
+                                    }
+                                } else Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically

@@ -137,7 +137,7 @@ fun SettingsSmsImportScreen(
     // Sequential stage state
     var currentStage by rememberSaveable { mutableStateOf(SmsImportStage.TIME_SELECTION) }
 
-    // Date range timestamps (Default: 90 days ago to now)
+    // Date range timestamps (Default: exact rolling 3 calendar months ago to now)
     val defaultStartDate = remember { SmsPermissionHelper.calculateThreeMonthsAgoTimestamp() }
     var startDateMillis by rememberSaveable { mutableLongStateOf(defaultStartDate) }
     var endDateMillis by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
@@ -146,12 +146,12 @@ fun SettingsSmsImportScreen(
     val horizons = remember {
         listOf(
             HorizonOption(30, "30 Days"),
-            HorizonOption(90, "90 Days"),
-            HorizonOption(180, "180 Days"),
+            HorizonOption(90, "Last 3 months"),
+            HorizonOption(180, "6 Months"),
             HorizonOption(365, "1 Year")
         )
     }
-    var selectedHorizonIndex by rememberSaveable { mutableIntStateOf(1) } // 90 Days default
+    var selectedHorizonIndex by rememberSaveable { mutableIntStateOf(1) } // Last 3 months default
     var isCustomRange by rememberSaveable { mutableStateOf(false) }
 
     // Scanning execution state (Stage 2)
@@ -222,18 +222,18 @@ fun SettingsSmsImportScreen(
         selectedHorizonIndex = index
         isCustomRange = false
         val now = System.currentTimeMillis()
+        if (index == 1) {
+            startDateMillis = SmsPermissionHelper.calculateThreeMonthsAgoTimestamp(now)
+            endDateMillis = now
+            return
+        }
         val cal = Calendar.getInstance()
         cal.timeInMillis = now
         when (index) {
             0 -> cal.add(Calendar.DAY_OF_YEAR, -30)
-            1 -> cal.add(Calendar.MONTH, -3)
             2 -> cal.add(Calendar.MONTH, -6)
             3 -> cal.add(Calendar.YEAR, -1)
         }
-        cal.set(Calendar.HOUR_OF_DAY, 0)
-        cal.set(Calendar.MINUTE, 0)
-        cal.set(Calendar.SECOND, 0)
-        cal.set(Calendar.MILLISECOND, 0)
         startDateMillis = cal.timeInMillis
         endDateMillis = now
     }
