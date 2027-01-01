@@ -70,10 +70,20 @@ object TransactionRelationshipType {
     const val PURCHASE = "PURCHASE"
     const val REFUND = "REFUND"
     const val REVERSAL = "REVERSAL"
+    const val CASHBACK_LINKED = "CASHBACK_LINKED"
+    const val REWARD_INCOME = "REWARD_INCOME"
+    const val FEE = "FEE"
 
     fun isReturn(type: String?) = type == REFUND || type == REVERSAL
     const val SELF_TRANSFER = "SELF_TRANSFER"
     const val CARD_REPAYMENT = "CARD_REPAYMENT"
 
     fun isInternal(type: String?) = type == SELF_TRANSFER || type == CARD_REPAYMENT
+
+    val ALL_VALID: Set<String> = setOf(
+        NONE, PURCHASE, REFUND, REVERSAL, SELF_TRANSFER, CARD_REPAYMENT,
+        CASHBACK_LINKED, REWARD_INCOME, FEE
+    )
+
+    fun isValid(type: String?): Boolean = type == null || type in ALL_VALID
 }

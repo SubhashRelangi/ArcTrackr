@@ -23,9 +23,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BudgetAlertState::class,
         DeletedTransactionTombstone::class,
         HistoricalImportSession::class,
-        HistoricalImportItem::class
+        HistoricalImportItem::class,
+        AccountBalanceObservation::class,
+        AccountMetadata::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = true
 )
 @TypeConverters(KnownFinancialAccountConverters::class)
@@ -38,9 +40,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun merchantAliasDao(): MerchantAliasDao
     abstract fun budgetDao(): BudgetDao
     abstract fun historicalImportDao(): HistoricalImportDao
+    abstract fun accountBalanceDao(): AccountBalanceDao
 
     companion object {
-        const val DATABASE_VERSION = 12
+        const val DATABASE_VERSION = 13
 
         @Volatile
         private var INSTANCE: AppDatabase? = null
@@ -355,6 +358,63 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Phase 1.9.6 additive migration (v12 -> v13):
+         * - Creates `account_balance_observations` for verified, estimated, manual, and secondary
+         *   balance snapshots (strict integer paise, unique `(accountId, sourceKey, balanceType)`).
+         * - Creates `account_metadata` for optional subtype, archive, tracking, credit limit & cycle data.
+         * - NEVER fabricates opening balances; existing accounts start as UNKNOWN.
+         */
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `account_balance_observations` (
+                        `id` TEXT NOT NULL,
+                        `accountId` TEXT NOT NULL,
+                        `amountMinor` INTEGER NOT NULL,
+                        `balanceType` TEXT NOT NULL,
+                        `reliability` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `sourceKey` TEXT,
+                        `transactionId` INTEGER,
+                        `effectiveAtMillis` INTEGER NOT NULL,
+                        `observedAtMillis` INTEGER NOT NULL,
+                        `timestampPrecision` TEXT NOT NULL DEFAULT 'UNKNOWN_LEGACY',
+                        `reconciliationState` TEXT NOT NULL DEFAULT 'NONE',
+                        `discrepancyMinor` INTEGER,
+                        `note` TEXT,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`accountId`) REFERENCES `known_financial_accounts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_account_balance_observations_accountId` ON `account_balance_observations` (`accountId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_account_balance_observations_effectiveAtMillis` ON `account_balance_observations` (`effectiveAtMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_account_balance_observations_accountId_effectiveAtMillis` ON `account_balance_observations` (`accountId`, `effectiveAtMillis`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_account_balance_observations_accountId_sourceKey_balanceType` ON `account_balance_observations` (`accountId`, `sourceKey`, `balanceType`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `account_metadata` (
+                        `accountId` TEXT NOT NULL,
+                        `displayName` TEXT,
+                        `accountSubtype` TEXT,
+                        `isArchived` INTEGER NOT NULL DEFAULT 0,
+                        `isTracked` INTEGER NOT NULL DEFAULT 1,
+                        `creditLimitMinor` INTEGER,
+                        `billingCycleDay` INTEGER,
+                        `statementDay` INTEGER,
+                        `paymentDueDay` INTEGER,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`accountId`),
+                        FOREIGN KEY(`accountId`) REFERENCES `known_financial_accounts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -362,7 +422,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "arctrackr_database"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                 .build()
                 INSTANCE = instance
                 instance
