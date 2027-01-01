@@ -109,11 +109,19 @@ fun FinancialAccountsScreen(
     val unresolvedExpenses by reconciliationManager.getUnresolvedTransactionsFlow().collectAsState(initial = emptyList())
     val allExpenses by database.expenseDao().getAllExpenses().collectAsState(initial = emptyList())
 
-    // Compute live linked transaction counts
-    val accountTxnCounts: Map<String, Int> = remember(allExpenses) {
+    val uniqueSuffixMap = remember(dbAccounts) {
+        dbAccounts.filter { it.accountSuffix.isNotBlank() }
+            .groupBy { it.accountSuffix.trim() }
+            .filterValues { it.size == 1 }
+            .mapValues { it.value.single().id }
+    }
+
+    // Compute live linked transaction counts (using unique suffix fallback matching Home — FIN-012)
+    val accountTxnCounts: Map<String, Int> = remember(allExpenses, uniqueSuffixMap) {
         val countMap = mutableMapOf<String, Int>()
         for (expense in allExpenses) {
-            val accId = expense.accountId
+            val accId = expense.accountId?.takeIf { it.isNotBlank() }
+                ?: expense.accountSuffix?.trim()?.let { uniqueSuffixMap[it] }
             if (!accId.isNullOrBlank()) {
                 countMap[accId] = (countMap[accId] ?: 0) + 1
             }
@@ -121,17 +129,29 @@ fun FinancialAccountsScreen(
         countMap
     }
 
-    // Compute financial volume (Credits / Debits) per account
-    val accountOutflows: Map<String, Double> = remember(allExpenses) {
-        allExpenses.filter { it.accountId != null && !it.type.equals("Credit", ignoreCase = true) }
-            .groupBy { it.accountId!! }
-            .mapValues { entry -> entry.value.sumOf { it.amount } }
+    // Authoritative external movement flows per account (exact paise, excludes pending/internal/Unknown — FIN-012)
+    val currentMonthBounds = remember {
+        com.subhashrelangi.arctrackr.engine.finance.FinancialPeriodEngine.boundsFor(
+            com.subhashrelangi.arctrackr.engine.finance.FinancialPeriod.CURRENT_MONTH
+        )
+    }
+    val accountSummaries = remember(dbAccounts, allExpenses, uniqueSuffixMap, currentMonthBounds) {
+        dbAccounts.associate { acct ->
+            acct.id to com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.accountMovement(
+                expenses = allExpenses,
+                accountId = acct.id,
+                bounds = currentMonthBounds,
+                uniqueSuffixToAccountId = uniqueSuffixMap
+            )
+        }
     }
 
-    val accountInflows: Map<String, Double> = remember(allExpenses) {
-        allExpenses.filter { it.accountId != null && it.type.equals("Credit", ignoreCase = true) }
-            .groupBy { it.accountId!! }
-            .mapValues { entry -> entry.value.sumOf { it.amount } }
+    val accountOutflows: Map<String, Double> = remember(accountSummaries) {
+        accountSummaries.mapValues { java.math.BigDecimal.valueOf(it.value.externalOutPaise, 2).toDouble() }
+    }
+
+    val accountInflows: Map<String, Double> = remember(accountSummaries) {
+        accountSummaries.mapValues { java.math.BigDecimal.valueOf(it.value.externalInPaise, 2).toDouble() }
     }
 
     // Reference accounts fallback only for Demo Mode
@@ -1811,7 +1831,7 @@ private fun ActiveInspectorThemedCard(
             // Technical Specs Table
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 DetailRow(label = "Parser Fingerprint", value = fingerprint, isHighlight = true)
-                DetailRow(label = "Auto-Categorization", value = "99.2% Accuracy", isHighlight = false)
+                DetailRow(label = "Confidence", value = account.confidence.name, isHighlight = false)
                 DetailRow(label = "Last Matched Activity", value = formattedTime, isHighlight = false)
 
                 if (outflow > 0.0 || inflow > 0.0) {
@@ -1821,7 +1841,7 @@ private fun ActiveInspectorThemedCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Net Flow (This Month)",
+                            text = "Recorded Flow (This Month)",
                             fontSize = 12.sp,
                             color = slateSub
                         )
@@ -2026,7 +2046,7 @@ private fun getTxnCount(account: KnownFinancialAccount, liveCount: Int?, isDemoM
 }
 
 private fun formatAmount(amount: Double): String {
-    return NumberFormat.getNumberInstance(Locale("en", "IN")).format(amount.roundToInt())
+    return com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatAmount(amount).removePrefix("₹")
 }
 
 private data class Tuple4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)

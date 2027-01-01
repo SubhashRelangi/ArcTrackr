@@ -123,8 +123,8 @@ fun LedgerPage(
 
 
 
-    // Determine actual transactions source: Demo Mode vs Real DB
-    val sourceExpenses = remember(expenses, isDemoMode) {
+    // Determine actual transactions source: Demo Mode (scoped to selectedMonth when set) vs Real DB
+    val sourceExpenses = remember(expenses, isDemoMode, selectedMonth) {
         if (isDemoMode) {
             val cal = Calendar.getInstance()
             val todayTime1 = (cal.clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY, 14); set(Calendar.MINUTE, 32) }.timeInMillis
@@ -142,7 +142,7 @@ fun LedgerPage(
             val olderCal = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -6) }
             val oTime1 = (olderCal.clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY, 9); set(Calendar.MINUTE, 0) }.timeInMillis
 
-            listOf(
+            val demoList = listOf(
                 Expense(id = 101, amount = 280.0, merchant = "Blue Tokai Coffee", dateMillis = todayTime1, type = "Debit", categoryId = "Dining", accountSuffix = "1092", rawText = "ICICI"),
                 Expense(id = 102, amount = 1540.0, merchant = "Nature's Basket", dateMillis = todayTime2, type = "Debit", categoryId = "Groceries", accountSuffix = "4821", rawText = "HDFC"),
                 Expense(id = 103, amount = 48500.0, merchant = "Acuity Corp Salary", dateMillis = yTime1, type = "Credit", categoryId = "Salary / Income", accountSuffix = "4821", rawText = "HDFC"),
@@ -152,6 +152,14 @@ fun LedgerPage(
                 Expense(id = 107, amount = 1400.0, merchant = "Cult.fit Subscription", dateMillis = wTime2, type = "Debit", categoryId = "Health", accountSuffix = "4821", rawText = "HDFC"),
                 Expense(id = 108, amount = 1850.0, merchant = "BESCOM Electricity Bill", dateMillis = oTime1, type = "Debit", categoryId = "Utilities", accountSuffix = "4821", rawText = "HDFC")
             )
+            val bounds = if (selectedMonth.isNotBlank()) {
+                com.subhashrelangi.arctrackr.engine.finance.FinancialPeriodEngine.monthBounds(selectedMonth)
+            } else {
+                com.subhashrelangi.arctrackr.engine.finance.FinancialPeriodEngine.boundsFor(
+                    com.subhashrelangi.arctrackr.engine.finance.FinancialPeriod.CURRENT_MONTH
+                )
+            }
+            if (bounds != null) demoList.filter { bounds.contains(it.dateMillis) } else demoList
         } else {
             expenses
         }

@@ -330,6 +330,9 @@ fun ExpenseScreen() {
 
     val knownAccountDao = remember { database.knownFinancialAccountDao() }
     val knownAccounts by knownAccountDao.getAllFlow().collectAsState(initial = emptyList())
+    val accountBalanceDao = remember { database.accountBalanceDao() }
+    val balanceObservations by accountBalanceDao.getAllObservationsFlow().collectAsState(initial = emptyList())
+    val accountMetadataList by accountBalanceDao.getAllMetadataFlow().collectAsState(initial = emptyList())
     val categoryDao = remember { database.transactionCategoryDao() }
     val allCategories by categoryDao.getAllFlow().collectAsState(initial = emptyList())
     val recentMerchants = remember(expenses) {
@@ -1288,6 +1291,8 @@ fun ExpenseScreen() {
                     expenses = displayedExpenses,
                     isDemoMode = settingsRepo.isDemoMode(),
                     knownAccounts = knownAccounts,
+                    balanceObservations = balanceObservations,
+                    accountMetadata = accountMetadataList,
                     showHeader = false,
                     onSearchClick = {
                         isSearching = !isSearching

@@ -165,6 +165,8 @@ fun HomeScreenRedesign(
     expenses: List<Expense> = emptyList(),
     isDemoMode: Boolean = false,
     knownAccounts: List<KnownFinancialAccount> = emptyList(),
+    balanceObservations: List<com.subhashrelangi.arctrackr.data.AccountBalanceObservation> = emptyList(),
+    accountMetadata: List<com.subhashrelangi.arctrackr.data.AccountMetadata> = emptyList(),
     showHeader: Boolean = true,
     onSearchClick: () -> Unit = {},
     onAddExpenseClick: () -> Unit = {},
@@ -205,6 +207,19 @@ fun HomeScreenRedesign(
     }
     val totalIncome = heroSummary.grossIncome
     val totalSpent = heroSummary.netSpending
+
+    val metadataByAccount = remember(accountMetadata) { accountMetadata.associateBy { it.accountId } }
+    val portfolioBalance = remember(knownAccounts, balanceObservations, expenses, metadataByAccount) {
+        com.subhashrelangi.arctrackr.engine.finance.HybridAccountBalanceEngine.computePortfolio(
+            accounts = knownAccounts,
+            observations = balanceObservations,
+            expenses = expenses,
+            metadataByAccount = metadataByAccount
+        )
+    }
+    val accountBalanceById = remember(portfolioBalance) {
+        portfolioBalance.accountBalances.associateBy { it.accountId }
+    }
 
     // Build realistic physical wallet cards model list
     val walletCards: List<WalletCardModel> = remember(expenses, knownAccounts, isDemoMode) {
@@ -301,7 +316,16 @@ fun HomeScreenRedesign(
                 )
                 val inc = acctSummary.grossIncome
                 val exp = acctSummary.netSpending
+                val hybridBal = accountBalanceById[acct.id]
+                val hasReliableBal = hybridBal != null && hybridBal.isKnown
                 val net = movement.netMovementPaise
+                val cardBalancePaise = if (hasReliableBal) hybridBal!!.balancePaise!! else net
+                val cardBalanceFormatted = if (hasReliableBal) {
+                    val relLabel = com.subhashrelangi.arctrackr.engine.finance.HybridAccountBalanceEngine.formatReliabilityLabel(hybridBal!!.reliability)
+                    "${com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(cardBalancePaise)} ($relLabel)"
+                } else {
+                    "Unknown"
+                }
                 val bName = acct.institutionName ?: acct.institutionId?.uppercase() ?: "Account"
                 val label = when (acct.instrumentType) {
                     InstrumentType.CARD -> "CARD"
@@ -322,8 +346,8 @@ fun HomeScreenRedesign(
                     bankName = bName,
                     cardName = cardTitle,
                     suffix = acct.accountSuffix,
-                    balanceAmount = java.math.BigDecimal.valueOf(net, 2).toDouble(),
-                    balanceFormatted = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(net),
+                    balanceAmount = java.math.BigDecimal.valueOf(cardBalancePaise, 2).toDouble(),
+                    balanceFormatted = cardBalanceFormatted,
                     incomeAmount = inc,
                     incomeFormatted = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(acctSummary.grossIncomePaise, showPlusSign = true),
                     expenseAmount = exp,
@@ -333,7 +357,9 @@ fun HomeScreenRedesign(
                         "-" + com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(acctSummary.netSpendingPaise)
                     },
                     cardTypeLabel = label,
-                    statusText = if (acctSummary.totalCount > 0) "Active" else null,
+                    statusText = if (hasReliableBal) {
+                        com.subhashrelangi.arctrackr.engine.finance.HybridAccountBalanceEngine.formatReliabilityLabel(hybridBal!!.reliability)
+                    } else if (acctSummary.totalCount > 0) "Movement only" else null,
                     theme = themes[index % themes.size],
                     isWalletUpi = acct.instrumentType == InstrumentType.WALLET || bName.contains("UPI", ignoreCase = true)
                 )
@@ -366,16 +392,25 @@ fun HomeScreenRedesign(
         displayReviewCount = if (isDemoMode) 3 else realReviewCount
         displayReviewSubtitle = if (isDemoMode) "Swiggy, Amazon & 1 other" else ""
     } else if (isDemoMode) {
-        // Initial whole cards figures matching mockup
-        heroTitle = "TOTAL LIQUID BALANCE"
+        // Sample demo figures clearly labeled so they are never mistaken for verified balances
+        heroTitle = "DEMO SAMPLE BALANCE"
         displayBalance = "₹1,48,250.00"
         displayIncome = "+₹85,000"
         displaySpent = "-₹36,750"
         displayReviewCount = 3
         displayReviewSubtitle = "Swiggy, Amazon & 1 other"
-    } else if (hasTransactions) {
-        heroTitle = "RECORDED NET MOVEMENT"
-        displayBalance = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(heroSummary.externalCashFlowPaise)
+    } else if (hasTransactions || portfolioBalance.liquidAssetsPaise != null) {
+        val liquidPaise = portfolioBalance.liquidAssetsPaise
+        heroTitle = when {
+            liquidPaise != null && portfolioBalance.isPartialCoverage -> "LIQUID ASSETS (PARTIAL COVERAGE)"
+            liquidPaise != null -> "LIQUID ASSETS"
+            else -> "RECORDED NET MOVEMENT"
+        }
+        displayBalance = if (liquidPaise != null) {
+            com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(liquidPaise)
+        } else {
+            com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(heroSummary.externalCashFlowPaise)
+        }
         displayIncome = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(heroSummary.grossIncomePaise, showPlusSign = true)
         displaySpent = if (heroSummary.netSpendingPaise < 0L) {
             "Net refund ${com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(-heroSummary.netSpendingPaise)}"
