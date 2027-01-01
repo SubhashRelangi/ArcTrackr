@@ -156,11 +156,12 @@ interface ExpenseDao {
             COALESCE(SUM(CASE WHEN amountMinor IS NULL THEN sign * amount END), 0.0)
         FROM (
             SELECT amountMinor, amount,
-                CASE WHEN type = 'Credit' AND relationshipType IN ('REFUND', 'REVERSAL') THEN -1 ELSE 1 END AS sign
+                CASE WHEN UPPER(type) = 'CREDIT' AND relationshipType IN ('REFUND', 'REVERSAL') THEN -1 ELSE 1 END AS sign
             FROM expenses WHERE dateMillis BETWEEN :startMillis AND :endMillis AND isPending = 0
-                AND (relationshipType IS NULL OR relationshipType NOT IN ('SELF_TRANSFER', 'CARD_REPAYMENT'))
-                AND CASE WHEN type = 'Credit' AND relationshipType IN ('REFUND', 'REVERSAL')
-                    THEN 'Debit' ELSE type END = :type
+                AND UPPER(type) IN ('DEBIT', 'CREDIT')
+                AND (relationshipType IS NULL OR relationshipType NOT IN ('SELF_TRANSFER', 'CARD_REPAYMENT', 'CASHBACK_LINKED'))
+                AND CASE WHEN UPPER(type) = 'CREDIT' AND relationshipType IN ('REFUND', 'REVERSAL')
+                    THEN 'DEBIT' ELSE UPPER(type) END = UPPER(:type)
         )
     """)
     suspend fun getTotalAmountBetween(startMillis: Long, endMillis: Long, type: String): Double
@@ -255,6 +256,30 @@ interface ExpenseDao {
                 val updated = update(cleared)
                 if (updated <= 0) {
                     throw IllegalStateException("Failed to disassociate self-transfer counterpart id=${targetCounterpart.id}")
+                }
+            }
+        } else if (relType == TransactionRelationshipType.PURCHASE && !relId.isNullOrBlank()) {
+            // Unlink orphaned REFUND/REVERSAL/CASHBACK_LINKED rows so no dangling relationshipId remains (FIN-015).
+            val linkedChildren = getExpensesByRelationshipId(relId).filter { it.id != expenseId }
+            for (child in linkedChildren) {
+                if (TransactionRelationshipType.isReturn(child.relationshipType) ||
+                    child.relationshipType == TransactionRelationshipType.CASHBACK_LINKED
+                ) {
+                    update(child.copy(relationshipId = null))
+                }
+            }
+        } else if ((TransactionRelationshipType.isReturn(relType) || relType == TransactionRelationshipType.CASHBACK_LINKED) && !relId.isNullOrBlank()) {
+            // Clear stale PURCHASE relationshipType when its last linked return/cashback is deleted (FIN-015).
+            val remaining = getExpensesByRelationshipId(relId).filter { it.id != expenseId }
+            val hasOtherReturns = remaining.any {
+                TransactionRelationshipType.isReturn(it.relationshipType) ||
+                    it.relationshipType == TransactionRelationshipType.CASHBACK_LINKED
+            }
+            if (!hasOtherReturns) {
+                for (parent in remaining) {
+                    if (parent.relationshipType == TransactionRelationshipType.PURCHASE) {
+                        update(parent.copy(relationshipType = null, relationshipId = null))
+                    }
                 }
             }
         }

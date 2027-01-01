@@ -190,8 +190,9 @@ class AccountReconciliationBackfiller(
         return when {
             note.contains("wallet") || raw.contains("wallet") || note.contains("gift card") || raw.contains("gift card") || raw.contains("amazon pay balance") -> InstrumentType.WALLET
             note.contains("liquid cash") || raw.contains("liquid cash") || expense.source.equals("MANUAL_CASH", ignoreCase = true) -> InstrumentType.CASH
+            note.contains("card:") || ((raw.contains("credit card") || raw.contains("debit card")) && !note.contains("a/c:")) -> InstrumentType.CARD
             note.contains("a/c:") || Regex("""\b(?:a/c|account|acct)\b""").containsMatchIn(raw) -> InstrumentType.BANK_ACCOUNT
-            note.contains("card:") || raw.contains("card ending") || raw.contains("card no") || raw.contains("debit card") || raw.contains("credit card") -> InstrumentType.CARD
+            raw.contains("card ending") || raw.contains("card no") || raw.contains("debit card") || raw.contains("credit card") -> InstrumentType.CARD
             else -> InstrumentType.UNKNOWN
         }
     }

@@ -124,11 +124,24 @@ interface HistoricalImportDao {
 
     @Query("""
         SELECT
-            COALESCE(SUM(CASE WHEN e.type != 'Credit' AND (e.relationshipType IS NULL OR e.relationshipType NOT IN ('SELF_TRANSFER', 'CARD_REPAYMENT')) THEN COALESCE(e.amountMinor / 100.0, e.amount) ELSE 0.0 END), 0.0) AS debitTotal,
-            COALESCE(SUM(CASE WHEN e.type = 'Credit' AND (e.relationshipType IS NULL OR e.relationshipType NOT IN ('SELF_TRANSFER', 'CARD_REPAYMENT', 'REFUND', 'REVERSAL')) THEN COALESCE(e.amountMinor / 100.0, e.amount) ELSE 0.0 END), 0.0) AS creditTotal
+            COALESCE(SUM(CASE
+                WHEN UPPER(e.type) = 'DEBIT' AND e.isPending = 0
+                    AND (e.relationshipType IS NULL OR e.relationshipType NOT IN ('SELF_TRANSFER', 'CARD_REPAYMENT'))
+                    THEN COALESCE(e.amountMinor, CAST(ROUND(e.amount * 100) AS INTEGER))
+                WHEN UPPER(e.type) = 'CREDIT' AND e.isPending = 0
+                    AND e.relationshipType IN ('REFUND', 'REVERSAL')
+                    THEN -COALESCE(e.amountMinor, CAST(ROUND(e.amount * 100) AS INTEGER))
+                ELSE 0
+            END), 0) / 100.0 AS debitTotal,
+            COALESCE(SUM(CASE
+                WHEN UPPER(e.type) = 'CREDIT' AND e.isPending = 0
+                    AND (e.relationshipType IS NULL OR e.relationshipType NOT IN ('SELF_TRANSFER', 'CARD_REPAYMENT', 'REFUND', 'REVERSAL', 'CASHBACK_LINKED'))
+                    THEN COALESCE(e.amountMinor, CAST(ROUND(e.amount * 100) AS INTEGER))
+                ELSE 0
+            END), 0) / 100.0 AS creditTotal
         FROM historical_import_items i
         INNER JOIN expenses e ON e.id = i.expenseId
-        WHERE i.sessionId = :sessionId AND i.outcome IN ('INSERTED', 'PENDING_REVIEW')
+        WHERE i.sessionId = :sessionId AND i.outcome = 'INSERTED'
     """)
     suspend fun getImportedTotals(sessionId: String): HistoricalImportTotals
 

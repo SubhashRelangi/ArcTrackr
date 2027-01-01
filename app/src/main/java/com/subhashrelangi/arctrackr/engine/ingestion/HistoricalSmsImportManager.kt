@@ -620,8 +620,10 @@ class HistoricalSmsImportManager(
             reviewPendingCount = reviewPendingCount,
             rejectedCount = rejectedCount,
             errorCount = errorCount,
-            totalAmountImported = imported.values.filterNot { it.type.equals("Credit", true) }.totalAmount(),
-            totalIncomeImported = imported.values.filter { it.type.equals("Credit", true) && !it.isPaymentReturn }.totalAmount(),
+            totalAmountImported = com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine
+                .summarize(imported.values.toList()).netSpending,
+            totalIncomeImported = com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine
+                .summarize(imported.values.toList()).grossIncome,
             persistenceResults = persistenceResults,
             selectedGroupIds = selectedGroupIds
         )

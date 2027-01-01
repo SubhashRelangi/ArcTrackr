@@ -17,6 +17,7 @@ enum class FinancialClassification {
     ORDINARY_DEBIT,
     ORDINARY_CREDIT,
     REFUND_OFFSET,
+    CASHBACK_LINKED,
     INTERNAL_OUT,
     INTERNAL_IN,
     INTERNAL_TRANSFER_UNLINKED,
@@ -120,6 +121,10 @@ object FinancialSummaryEngine {
             return FinancialClassification.REFUND_OFFSET
         }
 
+        if (type.equals("Credit", ignoreCase = true) && rel == TransactionRelationshipType.CASHBACK_LINKED) {
+            return FinancialClassification.CASHBACK_LINKED
+        }
+
         return when {
             type.equals("Debit", ignoreCase = true) -> FinancialClassification.ORDINARY_DEBIT
             type.equals("Credit", ignoreCase = true) -> FinancialClassification.ORDINARY_CREDIT
@@ -181,6 +186,10 @@ object FinancialSummaryEngine {
                 FinancialClassification.REFUND_OFFSET -> {
                     refunds = refunds.add(amt)
                     refundCount++
+                }
+                FinancialClassification.CASHBACK_LINKED -> {
+                    // Purchase-linked reward is tracked separately from earned income & gross spending (Policy F).
+                    internalCount++
                 }
                 FinancialClassification.INTERNAL_OUT -> {
                     internalOut = internalOut.add(amt)
