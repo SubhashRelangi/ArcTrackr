@@ -25,6 +25,94 @@ enum class IdentityConfidence {
 }
 
 /**
+ * Strongly typed provenance for institution/bank resolution (Phase 1.10.2 Batch 1).
+ * In-memory only — no Room schema impact.
+ */
+enum class BankEvidenceKind {
+    NONE,
+    BODY_AND_SENDER,
+    BODY_SIGNATURE,
+    BODY_OWNER_CLAUSE,
+    SENDER_HEADER,
+    CANDIDATE_BANK,
+    CANDIDATE_BANK_CUSTOM,
+    BODY_EXPLICIT,
+    CONFLICT_BODY,
+    CONFLICT_BODY_SENDER,
+    CONFLICT_AMBIGUOUS,
+    WALLET_BODY_INFERRED,
+    USER_CONFIRMED;
+
+    val isStrongOwnerEvidence: Boolean
+        get() = this == BODY_AND_SENDER ||
+            this == BODY_SIGNATURE ||
+            this == BODY_OWNER_CLAUSE ||
+            this == SENDER_HEADER ||
+            this == CANDIDATE_BANK ||
+            this == CANDIDATE_BANK_CUSTOM ||
+            this == USER_CONFIRMED
+
+    val isConflict: Boolean
+        get() = this == CONFLICT_BODY ||
+            this == CONFLICT_BODY_SENDER ||
+            this == CONFLICT_AMBIGUOUS
+
+    companion object {
+        fun fromSourceToken(token: String?): BankEvidenceKind = when (token?.trim()?.uppercase()) {
+            "BODY_AND_SENDER" -> BODY_AND_SENDER
+            "BODY_SIGNATURE" -> BODY_SIGNATURE
+            "BODY_OWNER_CLAUSE" -> BODY_OWNER_CLAUSE
+            "SENDER_HEADER" -> SENDER_HEADER
+            "CANDIDATE_BANK" -> CANDIDATE_BANK
+            "CANDIDATE_BANK_CUSTOM" -> CANDIDATE_BANK_CUSTOM
+            "BODY_EXPLICIT" -> BODY_EXPLICIT
+            "CONFLICT_BODY" -> CONFLICT_BODY
+            "CONFLICT_BODY_SENDER" -> CONFLICT_BODY_SENDER
+            "CONFLICT_AMBIGUOUS" -> CONFLICT_AMBIGUOUS
+            "USER_CONFIRMED" -> USER_CONFIRMED
+            else -> NONE
+        }
+    }
+}
+
+/**
+ * Strongly typed provenance for account/card suffix resolution (Phase 1.10.2 Batch 1).
+ * In-memory only — no Room schema impact.
+ */
+enum class SuffixEvidenceKind {
+    NONE,
+    CARD_PAYMENT_FUNDING_ACCOUNT,
+    CANDIDATE_CARD,
+    BODY_CARD,
+    OWNER_ACCOUNT_CLAUSE,
+    BODY_ACCOUNT,
+    CANDIDATE_ACCOUNT,
+    BODY_MASKED_ACCOUNT,
+    SUFFIX_AMBIGUOUS,
+    COUNTERPARTY_ONLY,
+    UNIDENTIFIED_REVIEW;
+
+    val isUnsafe: Boolean
+        get() = this == SUFFIX_AMBIGUOUS || this == COUNTERPARTY_ONLY
+
+    companion object {
+        fun fromSourceToken(token: String?): SuffixEvidenceKind = when (token?.trim()?.uppercase()) {
+            "CARD_PAYMENT_FUNDING_ACCOUNT" -> CARD_PAYMENT_FUNDING_ACCOUNT
+            "CANDIDATE_CARD" -> CANDIDATE_CARD
+            "BODY_CARD" -> BODY_CARD
+            "OWNER_ACCOUNT_CLAUSE" -> OWNER_ACCOUNT_CLAUSE
+            "BODY_ACCOUNT" -> BODY_ACCOUNT
+            "CANDIDATE_ACCOUNT" -> CANDIDATE_ACCOUNT
+            "BODY_MASKED_ACCOUNT" -> BODY_MASKED_ACCOUNT
+            "SUFFIX_AMBIGUOUS" -> SUFFIX_AMBIGUOUS
+            "COUNTERPARTY_ONLY" -> COUNTERPARTY_ONLY
+            "UNIDENTIFIED_REVIEW" -> UNIDENTIFIED_REVIEW
+            else -> NONE
+        }
+    }
+}
+
+/**
  * Represents the extracted bank/institution and account/instrument identity (Step 3).
  *
  * This is non-destructive metadata attached to a validated transaction candidate.
@@ -38,7 +126,13 @@ data class FinancialAccountIdentity(
     val cardSuffix: String? = null,
     val instrumentType: InstrumentType = InstrumentType.UNKNOWN,
     val confidence: IdentityConfidence = IdentityConfidence.UNKNOWN,
-    val evidenceSource: String? = null
+    val evidenceSource: String? = null,
+    val bankEvidence: BankEvidenceKind = BankEvidenceKind.NONE,
+    val suffixEvidence: SuffixEvidenceKind = SuffixEvidenceKind.NONE,
+    val hasInstitutionConflict: Boolean = false,
+    val hasSuffixAmbiguity: Boolean = false,
+    val isCounterpartyOnly: Boolean = false,
+    val isSmsInferredWallet: Boolean = false
 ) {
     val isComplete: Boolean
         get() = when (instrumentType) {
@@ -53,6 +147,48 @@ data class FinancialAccountIdentity(
             InstrumentType.CASH -> true
             else -> !institutionName.isNullOrBlank() || !accountSuffix.isNullOrBlank() || !cardSuffix.isNullOrBlank()
         }
+
+    /**
+     * Resolves strongly typed [BankEvidenceKind], falling back to parsing legacy [evidenceSource]
+     * strictly when constructed without explicit typed provenance.
+     */
+    fun effectiveBankEvidence(): BankEvidenceKind {
+        if (bankEvidence != BankEvidenceKind.NONE) return bankEvidence
+        val src = evidenceSource ?: return BankEvidenceKind.NONE
+        if (src.contains("body_tx_inferred")) return BankEvidenceKind.WALLET_BODY_INFERRED
+        val bankToken = src.split(';').firstOrNull { it.startsWith("bank=") }?.substringAfter("bank=")
+        return when {
+            bankToken != null -> BankEvidenceKind.fromSourceToken(bankToken)
+            src.contains("CONFLICT") -> BankEvidenceKind.CONFLICT_AMBIGUOUS
+            else -> BankEvidenceKind.NONE
+        }
+    }
+
+    /**
+     * Resolves strongly typed [SuffixEvidenceKind], falling back to parsing legacy [evidenceSource]
+     * strictly when constructed without explicit typed provenance.
+     */
+    fun effectiveSuffixEvidence(): SuffixEvidenceKind {
+        if (suffixEvidence != SuffixEvidenceKind.NONE) return suffixEvidence
+        val src = evidenceSource ?: return SuffixEvidenceKind.NONE
+        val suffixToken = src.split(';').firstOrNull { it.startsWith("suffix=") }?.substringAfter("suffix=")
+        return SuffixEvidenceKind.fromSourceToken(suffixToken)
+    }
+
+    fun hasConflictFlag(): Boolean =
+        hasInstitutionConflict || effectiveBankEvidence().isConflict
+
+    fun hasAmbiguousSuffixFlag(): Boolean =
+        hasSuffixAmbiguity || effectiveSuffixEvidence() == SuffixEvidenceKind.SUFFIX_AMBIGUOUS
+
+    fun hasCounterpartyOnlyFlag(): Boolean =
+        isCounterpartyOnly || effectiveSuffixEvidence() == SuffixEvidenceKind.COUNTERPARTY_ONLY
+
+    fun hasUnconfirmedWalletFlag(): Boolean =
+        instrumentType == InstrumentType.WALLET &&
+            (isSmsInferredWallet ||
+                effectiveBankEvidence() == BankEvidenceKind.WALLET_BODY_INFERRED ||
+                confidence != IdentityConfidence.HIGH)
 
     /**
      * User-facing display label.

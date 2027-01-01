@@ -12,28 +12,37 @@ class KnownFinancialAccountRepository(
     private val dao: KnownFinancialAccountDao
 ) {
 
+    private val writeLock = Any()
+
     /**
      * Upserts a known financial account.
      *
+     * Thread-safe and atomic for concurrent ingestion paths.
      * If an account with the same canonical ID exists:
      * - Preserves stable ID.
      * - Preserves createdAt timestamp.
      * - Updates updatedAt timestamp.
-     * - Upgrades institution information if incoming provides it and existing was null.
+     * - NEVER overwrites or downgrades an existing [AccountSource.USER_CONFIRMED] account with inferred metadata.
+     * - Upgrades institution information ONLY if incoming provides it and existing was null/blank.
      * - Upgrades confidence if incoming confidence is higher quality.
      * - Does NOT overwrite good metadata with null/unknown.
      * - Preserves instrument type (never converts BANK_ACCOUNT to CARD or vice versa).
      */
-    fun upsert(incoming: KnownFinancialAccount): KnownFinancialAccount {
+    fun upsert(incoming: KnownFinancialAccount): KnownFinancialAccount = synchronized(writeLock) {
         val existing = dao.getById(incoming.id)
         if (existing == null) {
             dao.insert(incoming)
-            return incoming
+            return@synchronized incoming
+        }
+
+        // Never let inferred evidence overwrite, downgrade, or mutate a USER_CONFIRMED account.
+        if (existing.source == AccountSource.USER_CONFIRMED && incoming.source != AccountSource.USER_CONFIRMED) {
+            return@synchronized existing
         }
 
         val merged = mergeAccounts(existing, incoming)
         dao.update(merged)
-        return merged
+        merged
     }
 
     private fun mergeAccounts(
@@ -44,8 +53,17 @@ class KnownFinancialAccountRepository(
         val createdAt = existing.createdAt
         val updatedAt = maxOf(incoming.updatedAt, System.currentTimeMillis())
 
-        val institutionId = incoming.institutionId?.takeUnless { it.isBlank() } ?: existing.institutionId
-        val institutionName = incoming.institutionName?.takeUnless { it.isBlank() } ?: existing.institutionName
+        val isUserConfirmedUpgrade = incoming.source == AccountSource.USER_CONFIRMED
+        val institutionId = if (isUserConfirmedUpgrade) {
+            incoming.institutionId?.takeUnless { it.isBlank() } ?: existing.institutionId
+        } else {
+            existing.institutionId?.takeUnless { it.isBlank() } ?: incoming.institutionId
+        }
+        val institutionName = if (isUserConfirmedUpgrade) {
+            incoming.institutionName?.takeUnless { it.isBlank() } ?: existing.institutionName
+        } else {
+            existing.institutionName?.takeUnless { it.isBlank() } ?: incoming.institutionName
+        }
         val instrumentType = existing.instrumentType
         val accountSuffix = existing.accountSuffix
 

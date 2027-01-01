@@ -18,7 +18,7 @@ import com.subhashrelangi.arctrackr.engine.pipeline.StructuredTransactionCandida
  * 6. Instrument distinction: Cards vs bank accounts are strictly distinguished when evidence exists.
  */
 class KnownFinancialAccountMatcher(
-    private val repository: KnownFinancialAccountRepository?
+    internal val repository: KnownFinancialAccountRepository?
 ) {
 
     /**
@@ -202,7 +202,11 @@ class KnownFinancialAccountMatcher(
             return KnownFinancialAccountMatchResult.Unmatched
         }
 
-        val institutionId = resolution.institutionId ?: extractExplicitInstitutionId(candidate)
+        val institutionId = when {
+            resolution.evidenceSource == "BODY_EXPLICIT" -> null
+            resolution.institutionId != null -> resolution.institutionId
+            else -> extractExplicitInstitutionId(candidate)
+        }
 
         return match(
             suffix = suffix,
@@ -216,8 +220,12 @@ class KnownFinancialAccountMatcher(
      * NEVER uses package name (e.g. Google Pay, PhonePe, Paytm).
      */
     private fun extractExplicitInstitutionId(candidate: StructuredTransactionCandidate): String? {
-        // Priority 1: Check candidate.bank if populated from explicit text patterns
+        // Priority 1: Check candidate.bank only if not originating from a weak BODY_EXPLICIT mention
         if (!candidate.bank.isNullOrBlank()) {
+            val bodyOnly = CanonicalInstitutionRegistry.resolve(text = candidate.rawContent, sender = null)
+            val isWeakBodyOnly = bodyOnly.evidenceSource == "BODY_EXPLICIT" &&
+                bodyOnly.institutionName.equals(candidate.bank.trim(), ignoreCase = true)
+            if (isWeakBodyOnly) return null
             val bankClean = candidate.bank.trim()
             val canonical = CanonicalInstitutionRegistry.normalizeToId(bankClean)
             if (canonical != null) {
@@ -227,10 +235,11 @@ class KnownFinancialAccountMatcher(
         }
 
         // Priority 2: Role-scoped resolution from raw content + TRAI sender (ignores package names)
-        return CanonicalInstitutionRegistry.resolve(
+        val res = CanonicalInstitutionRegistry.resolve(
             text = candidate.rawContent,
             sender = candidate.packageName,
             direction = candidate.direction
-        ).institutionId
+        )
+        return if (res.evidenceSource == "BODY_EXPLICIT") null else res.institutionId
     }
 }

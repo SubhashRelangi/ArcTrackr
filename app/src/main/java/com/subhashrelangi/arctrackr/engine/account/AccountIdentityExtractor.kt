@@ -68,7 +68,10 @@ object AccountIdentityExtractor {
                     cardSuffix = null,
                     instrumentType = InstrumentType.WALLET,
                     confidence = IdentityConfidence.MEDIUM,
-                    evidenceSource = "wallet=${walletProvider.id};body_tx_inferred"
+                    evidenceSource = "wallet=${walletProvider.id};body_tx_inferred",
+                    bankEvidence = BankEvidenceKind.WALLET_BODY_INFERRED,
+                    suffixEvidence = SuffixEvidenceKind.NONE,
+                    isSmsInferredWallet = true
                 )
             }
         }
@@ -168,29 +171,36 @@ object AccountIdentityExtractor {
 
         // Fallback to candidate.bank ONLY when no conflict, NOT card repayment funding (Finding C:
         // candidate.bank may come from the destination card issuer), and canonical resolver found nothing.
+        // Also guard against promoting a weak BODY_EXPLICIT resolution from StructuredTransactionExtractor.extractBank.
         if (!funding && !hasConflict && institutionName == null && !struct.bank.isNullOrBlank()) {
-            val matchedBank = CanonicalInstitutionRegistry.findByNameOrToken(struct.bank)
-            if (matchedBank != null) {
-                institutionId = matchedBank.id
-                institutionName = matchedBank.canonicalName
-                bankSource = "CANDIDATE_BANK"
+            val bodyOnlyCheck = CanonicalInstitutionRegistry.resolve(text = institutionText, sender = null)
+            val isWeakBodyExplicit = bodyOnlyCheck.evidenceSource == "BODY_EXPLICIT" &&
+                bodyOnlyCheck.institutionName.equals(struct.bank, ignoreCase = true)
+            if (isWeakBodyExplicit) {
+                institutionId = bodyOnlyCheck.institutionId
+                institutionName = bodyOnlyCheck.institutionName
+                bankSource = "BODY_EXPLICIT"
             } else {
-                institutionId = struct.bank.lowercase().filter { it.isLetterOrDigit() }
-                institutionName = struct.bank
-                bankSource = "CANDIDATE_BANK_CUSTOM"
+                val matchedBank = CanonicalInstitutionRegistry.findByNameOrToken(struct.bank)
+                if (matchedBank != null) {
+                    institutionId = matchedBank.id
+                    institutionName = matchedBank.canonicalName
+                    bankSource = "CANDIDATE_BANK"
+                } else {
+                    institutionId = struct.bank.lowercase().filter { it.isLetterOrDigit() }
+                    institutionName = struct.bank
+                    bankSource = "CANDIDATE_BANK_CUSTOM"
+                }
             }
         }
 
         // 3. Identity Confidence Assessment
         // Finding E: Weak/incidental neutral mentions (BODY_EXPLICIT) can NEVER produce HIGH ownership confidence.
+        val typedBankEvidence = BankEvidenceKind.fromSourceToken(bankSource)
+        val typedSuffixEvidence = SuffixEvidenceKind.fromSourceToken(suffixSource)
         val hasInst = !institutionName.isNullOrBlank()
         val hasSuffix = !accountSuffix.isNullOrBlank() || !cardSuffix.isNullOrBlank()
-        val isStrongBankSource = bankSource == "BODY_AND_SENDER" ||
-            bankSource == "BODY_SIGNATURE" ||
-            bankSource == "BODY_OWNER_CLAUSE" ||
-            bankSource == "SENDER_HEADER" ||
-            bankSource == "CANDIDATE_BANK" ||
-            bankSource == "CANDIDATE_BANK_CUSTOM"
+        val isStrongBankSource = typedBankEvidence.isStrongOwnerEvidence
 
         val confidence = when {
             hasConflict || isSuffixAmbiguous -> IdentityConfidence.LOW
@@ -209,7 +219,12 @@ object AccountIdentityExtractor {
             cardSuffix = cardSuffix,
             instrumentType = instrumentType,
             confidence = confidence,
-            evidenceSource = evidenceSource
+            evidenceSource = evidenceSource,
+            bankEvidence = typedBankEvidence,
+            suffixEvidence = typedSuffixEvidence,
+            hasInstitutionConflict = hasConflict,
+            hasSuffixAmbiguity = isSuffixAmbiguous,
+            isCounterpartyOnly = isCounterpartyOnly
         )
     }
 
