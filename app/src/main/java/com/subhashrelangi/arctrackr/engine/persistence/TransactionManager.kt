@@ -1,7 +1,11 @@
 package com.subhashrelangi.arctrackr.engine.persistence
 
+import androidx.room.withTransaction
 import com.subhashrelangi.arctrackr.data.*
 import com.subhashrelangi.arctrackr.engine.category.CategorySource
+import com.subhashrelangi.arctrackr.engine.finance.AccountBalanceObservationRecorder
+import com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint
+import kotlinx.coroutines.CancellationException
 import java.util.Calendar
 
 enum class TransactionTypeFilter { ALL, DEBIT, CREDIT }
@@ -42,8 +46,28 @@ data class TransactionFilter(
 class TransactionManager(
     private val expenseDao: ExpenseDao,
     private val categoryDao: TransactionCategoryDao? = null,
-    private val accountBalanceDao: AccountBalanceDao? = null
+    private val accountBalanceDao: AccountBalanceDao? = null,
+    private val database: AppDatabase? = null
 ) {
+
+    private val effectiveBalanceDao: AccountBalanceDao?
+        get() = accountBalanceDao ?: database?.accountBalanceDao()
+
+    private suspend fun <T> runResultTransaction(block: suspend () -> T): Result<T> {
+        return try {
+            val db = database
+            val value = if (db != null) {
+                db.withTransaction { block() }
+            } else {
+                block()
+            }
+            Result.success(value)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     suspend fun getTransaction(id: Int): Expense? = expenseDao.getExpenseById(id)
 
@@ -70,14 +94,15 @@ class TransactionManager(
         accountId: String? = null,
         accountSuffix: String? = null
     ): Result<Expense> {
-        return try {
+        var balanceRelevantChanged = false
+        val txResult = runResultTransaction {
             val existing = expenseDao.getExpenseById(expenseId)
-                ?: return Result.failure(IllegalArgumentException("Expense with id $expenseId not found"))
+                ?: throw IllegalArgumentException("Expense with id $expenseId not found")
 
             val newMerchant = if (merchant != null) {
                 val trimmed = merchant.trim()
                 if (trimmed.isEmpty()) {
-                    return Result.failure(IllegalArgumentException("Merchant name cannot be empty"))
+                    throw IllegalArgumentException("Merchant name cannot be empty")
                 }
                 trimmed
             } else {
@@ -86,7 +111,7 @@ class TransactionManager(
 
             val newAmount = if (amount != null) {
                 if (!amount.isFinite() || amount <= 0.0) {
-                    return Result.failure(IllegalArgumentException("Amount must be a finite positive number"))
+                    throw IllegalArgumentException("Amount must be a finite positive number")
                 }
                 amount
             } else {
@@ -105,7 +130,7 @@ class TransactionManager(
                     type.equals("Debit", ignoreCase = true) || type.equals("Expense", ignoreCase = true) -> "Debit"
                     type.equals("Transfer", ignoreCase = true) -> "Transfer"
                     type.equals("Unknown", ignoreCase = true) -> "Unknown"
-                    else -> return Result.failure(IllegalArgumentException("Unsupported transaction type: '$type'"))
+                    else -> throw IllegalArgumentException("Unsupported transaction type: '$type'")
                 }
             } else {
                 existing.type
@@ -199,24 +224,50 @@ class TransactionManager(
 
             val rows = expenseDao.update(updated)
             if (rows <= 0) {
-                Result.failure(IllegalStateException("Failed to update expense $expenseId in database"))
-            } else {
-                val balanceRelevantChanged = dateWasEdited ||
-                    updated.type != existing.type ||
-                    updated.accountId != existing.accountId ||
-                    updated.accountSuffix != existing.accountSuffix ||
-                    updated.amountMinor != existing.amountMinor
-                if (balanceRelevantChanged) {
-                    accountBalanceDao?.deleteNonManualObservationsForTransaction(expenseId)
-                    com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
-                }
-                Result.success(updated)
+                throw IllegalStateException("Failed to update expense $expenseId in database")
             }
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            Result.failure(e)
+
+            balanceRelevantChanged = dateWasEdited ||
+                updated.type != existing.type ||
+                updated.accountId != existing.accountId ||
+                updated.accountSuffix != existing.accountSuffix ||
+                updated.amountMinor != existing.amountMinor
+            if (balanceRelevantChanged) {
+                // B33-001: Mandatory invalidation executes inside the SAME SQLite transaction.
+                effectiveBalanceDao?.deleteNonManualObservationsForTransaction(expenseId)
+            }
+            updated
         }
+
+        // B33-004: Targeted post-commit recovery for ONLY the edited transaction!
+        // Falls back to global checkpoint invalidation only when DB/repository isn't available or recovery fails.
+        if (txResult.isSuccess && balanceRelevantChanged) {
+            val updated = txResult.getOrThrow()
+            val balDao = effectiveBalanceDao
+            val db = database
+            val targetAcctId = updated.accountId?.takeIf { it.isNotBlank() }
+            if (balDao != null && db != null && targetAcctId != null && !updated.isPending && !updated.rawText.isNullOrBlank()) {
+                try {
+                    val repo = KnownFinancialAccountRepository(db.knownFinancialAccountDao(), db.rejectedFinancialAccountDao())
+                    val acct = repo.getById(targetAcctId)
+                    if (acct != null) {
+                        AccountBalanceObservationRecorder.recoverFromExpense(
+                            dao = balDao,
+                            account = acct,
+                            expense = updated,
+                            accountRepository = repo
+                        )
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                }
+            } else if (balDao == null || db == null) {
+                StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+            }
+        }
+        return txResult
     }
 
     suspend fun updateTransaction(expense: Expense): Result<Expense> = updateTransaction(
@@ -244,23 +295,22 @@ class TransactionManager(
      * - Executes atomically; rolls back completely on database write failure.
      */
     suspend fun deleteTransaction(expenseId: Int): Result<Boolean> {
-        return try {
-            val existing = expenseDao.getExpenseById(expenseId)
-                ?: return Result.failure(IllegalArgumentException("Expense with id $expenseId not found"))
+        val txResult = runResultTransaction {
+            expenseDao.getExpenseById(expenseId)
+                ?: throw IllegalArgumentException("Expense with id $expenseId not found")
 
             val rows = expenseDao.deleteSelfTransferAware(expenseId)
-            if (rows > 0) {
-                accountBalanceDao?.deleteNonManualObservationsForTransaction(expenseId)
-                com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
-                Result.success(true)
-            } else {
-                Result.failure(IllegalStateException("Failed to delete expense $expenseId"))
+            if (rows <= 0) {
+                throw IllegalStateException("Failed to delete expense $expenseId")
             }
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            Result.failure(e)
+            // B33-001: Mandatory observation cleanup inside the SAME SQLite transaction.
+            effectiveBalanceDao?.deleteNonManualObservationsForTransaction(expenseId)
+            true
         }
+        if (txResult.isSuccess && effectiveBalanceDao == null) {
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+        }
+        return txResult
     }
 
     /**
@@ -269,23 +319,22 @@ class TransactionManager(
      * Never approves the transaction (FIN-001, Policy E).
      */
     suspend fun dismissTransaction(expenseId: Int): Result<Boolean> {
-        return try {
-            val existing = expenseDao.getExpenseById(expenseId) ?: return Result.success(false)
+        val txResult = runResultTransaction {
+            val existing = expenseDao.getExpenseById(expenseId) ?: return@runResultTransaction false
             val rows = if (TransactionRelationshipType.isInternal(existing.relationshipType) && !existing.relationshipId.isNullOrBlank()) {
                 expenseDao.deleteTransferLeg(expenseId, deleteBoth = false)
             } else {
                 expenseDao.deleteSelfTransferAware(expenseId)
             }
             if (rows > 0) {
-                accountBalanceDao?.deleteNonManualObservationsForTransaction(expenseId)
-                com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                effectiveBalanceDao?.deleteNonManualObservationsForTransaction(expenseId)
             }
-            Result.success(rows > 0)
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            Result.failure(e)
+            rows > 0
         }
+        if (txResult.isSuccess && txResult.getOrNull() == true && effectiveBalanceDao == null) {
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+        }
+        return txResult
     }
 
     /**
@@ -315,18 +364,17 @@ class TransactionManager(
      * Deletes a linked transfer leg per approved Policy D.
      */
     suspend fun deleteTransferTransaction(expenseId: Int, deleteBoth: Boolean): Result<Int> {
-        return try {
+        val txResult = runResultTransaction {
             val deleted = expenseDao.deleteTransferLeg(expenseId, deleteBoth)
             if (deleted > 0) {
-                accountBalanceDao?.deleteNonManualObservationsForTransaction(expenseId)
-                com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                effectiveBalanceDao?.deleteNonManualObservationsForTransaction(expenseId)
             }
-            Result.success(deleted)
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            Result.failure(e)
+            deleted
         }
+        if (txResult.isSuccess && (txResult.getOrNull() ?: 0) > 0 && effectiveBalanceDao == null) {
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+        }
+        return txResult
     }
 
     /**

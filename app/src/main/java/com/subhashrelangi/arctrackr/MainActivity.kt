@@ -346,7 +346,7 @@ fun ExpenseScreen() {
     val rejectedAccounts by database.rejectedFinancialAccountDao().getAllFlow().collectAsState(initial = emptyList())
     val reconciliationManager = remember { AccountReconciliationManager(expenseDao, accountRepo, database) }
     val transactionManager = remember {
-        TransactionManager(expenseDao, database.transactionCategoryDao(), database.accountBalanceDao())
+        TransactionManager(expenseDao, database.transactionCategoryDao(), database.accountBalanceDao(), database)
     }
     val preferenceLearner = remember {
         com.subhashrelangi.arctrackr.engine.persistence.TransactionPersistenceManager.ensureInitialized(database)

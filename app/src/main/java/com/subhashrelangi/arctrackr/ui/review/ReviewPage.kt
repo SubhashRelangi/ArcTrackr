@@ -147,7 +147,8 @@ fun ReviewPage(
         com.subhashrelangi.arctrackr.engine.persistence.TransactionManager(
             expenseDao,
             database.transactionCategoryDao(),
-            database.accountBalanceDao()
+            database.accountBalanceDao(),
+            database
         )
     }
     val knownAccountDao = remember { database.knownFinancialAccountDao() }
@@ -1539,10 +1540,7 @@ fun ReviewPage(
                                                 scope.launch {
                                                     withContext(Dispatchers.IO) {
                                                         try {
-                                                            if (expenseDao.deleteSelfTransferAware(activeDbExp.id) > 0) {
-                                                                database.accountBalanceDao().deleteNonManualObservationsForTransaction(activeDbExp.id)
-                                                                com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
-                                                            }
+                                                            transactionManager.dismissTransaction(activeDbExp.id)
                                                         } catch (_: Exception) {}
                                                     }
                                                 }

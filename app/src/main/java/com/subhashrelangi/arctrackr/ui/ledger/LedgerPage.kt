@@ -98,7 +98,7 @@ fun LedgerPage(
     }
     val reconciliationManager = remember { AccountReconciliationManager(db.expenseDao(), accountRepo, db) }
     val transactionManager = remember {
-        TransactionManager(db.expenseDao(), db.transactionCategoryDao(), db.accountBalanceDao())
+        TransactionManager(db.expenseDao(), db.transactionCategoryDao(), db.accountBalanceDao(), db)
     }
     val categoryManager = remember { CategoryManager(db.transactionCategoryDao(), db.expenseDao(), db) }
     val backupManager = remember {
