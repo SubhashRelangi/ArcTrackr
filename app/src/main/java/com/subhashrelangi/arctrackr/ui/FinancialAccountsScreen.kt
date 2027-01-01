@@ -54,9 +54,19 @@ import com.subhashrelangi.arctrackr.data.AccountSource
 import com.subhashrelangi.arctrackr.data.AppDatabase
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccount
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import com.subhashrelangi.arctrackr.engine.account.AccountOwnershipService
+import com.subhashrelangi.arctrackr.engine.account.AccountOwnershipState
+import com.subhashrelangi.arctrackr.engine.account.AccountOwnershipSummary
 import com.subhashrelangi.arctrackr.engine.account.AccountReconciliationManager
 import com.subhashrelangi.arctrackr.engine.account.IdentityConfidence
 import com.subhashrelangi.arctrackr.engine.account.InstrumentType
+import com.subhashrelangi.arctrackr.ui.accounts.ManageAccountSummaryCard
+import com.subhashrelangi.arctrackr.ui.accounts.ManageAccountsCompactSummaryBar
+import com.subhashrelangi.arctrackr.ui.accounts.ManualBalanceSheet
+import com.subhashrelangi.arctrackr.ui.accounts.collectAsStateWithLifecycleCompat
 import com.subhashrelangi.arctrackr.settings.MonitoringSettingsRepository
 import com.subhashrelangi.arctrackr.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctrackr.ui.review.ArcColors
@@ -88,8 +98,10 @@ fun FinancialAccountsScreen(
     onNavigateBack: () -> Unit,
     onNavigateToUnresolved: () -> Unit,
     onNavigateToSmsImport: (() -> Unit)? = null,
+    onOpenAccountDetails: ((String) -> Unit)? = null,
     onViewAccountTransactions: (String) -> Unit = {},
-    manager: AccountReconciliationManager? = null
+    manager: AccountReconciliationManager? = null,
+    ownershipService: AccountOwnershipService? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -98,7 +110,7 @@ fun FinancialAccountsScreen(
     val settingsRepo = remember { MonitoringSettingsRepository.getInstance(context) }
     val isDemoMode = remember { settingsRepo.isDemoMode() }
 
-    val reconciliationManager = remember {
+    val reconciliationManager = remember(manager, database) {
         manager ?: run {
             val repo = KnownFinancialAccountRepository(
                 database.knownFinancialAccountDao(),
@@ -107,127 +119,77 @@ fun FinancialAccountsScreen(
             AccountReconciliationManager(database.expenseDao(), repo, database)
         }
     }
+    val service = remember(ownershipService, reconciliationManager, database) {
+        ownershipService ?: run {
+            val repo = KnownFinancialAccountRepository(
+                database.knownFinancialAccountDao(),
+                database.rejectedFinancialAccountDao()
+            )
+            AccountOwnershipService(
+                expenseDao = database.expenseDao(),
+                accountRepository = repo,
+                reconciliationManager = reconciliationManager,
+                accountBalanceDao = database.accountBalanceDao(),
+                database = database
+            )
+        }
+    }
+    val openDetails: (String) -> Unit = onOpenAccountDetails ?: onViewAccountTransactions
 
-    val dbAccounts by reconciliationManager.getAllKnownAccountsFlow().collectAsState(initial = emptyList())
-    val rejectedAccounts by reconciliationManager.getAllRejectedAccountsFlow().collectAsState(initial = emptyList())
+    val dbAccounts by service.observeActiveAccounts().collectAsStateWithLifecycleCompat(initialValue = emptyList())
+    val rejectedAccounts by service.observeRejectedAccounts().collectAsStateWithLifecycleCompat(initialValue = emptyList())
     var rejectedToRestore by remember { mutableStateOf<com.subhashrelangi.arctrackr.data.RejectedFinancialAccount?>(null) }
-    var showRejectedSection by remember { mutableStateOf(false) }
-    val unresolvedExpenses by reconciliationManager.getUnresolvedTransactionsFlow().collectAsState(initial = emptyList())
-    val allExpenses by database.expenseDao().getAllExpenses().collectAsState(initial = emptyList())
-    val allObservations by database.accountBalanceDao().getAllObservationsFlow().collectAsState(initial = emptyList())
-    val allAccountMetadata by database.accountBalanceDao().getAllMetadataFlow().collectAsState(initial = emptyList())
-    val metadataByAccount = remember(allAccountMetadata) { allAccountMetadata.associateBy { it.accountId } }
-    var accountForBalanceEdit by remember { mutableStateOf<KnownFinancialAccount?>(null) }
+    var showRejectedSection by rememberSaveable { mutableStateOf(false) }
+    val unresolvedExpenses by reconciliationManager.getUnresolvedTransactionsFlow().collectAsStateWithLifecycleCompat(initialValue = emptyList())
+    val allObservations by database.accountBalanceDao().getAllObservationsFlow().collectAsStateWithLifecycleCompat(initialValue = emptyList())
+    val nowMillis = remember { System.currentTimeMillis() }
+    val summaries by remember(service, nowMillis) {
+        service.observeAccountSummaries(periodBounds = null, nowMillis = nowMillis)
+    }.collectAsStateWithLifecycleCompat(initialValue = emptyList())
 
-    val rejectedSuffixes = remember(rejectedAccounts) {
-        rejectedAccounts.mapNotNull { it.accountSuffix.trim().takeIf { s -> s.isNotBlank() } }.toSet()
-    }
-    val uniqueSuffixMap = remember(dbAccounts, rejectedSuffixes) {
-        dbAccounts.filter { it.accountSuffix.isNotBlank() && it.accountSuffix.trim() !in rejectedSuffixes }
-            .groupBy { it.accountSuffix.trim() }
-            .filterValues { it.size == 1 }
-            .mapValues { it.value.single().id }
-    }
+    var summaryForBalanceEdit by remember { mutableStateOf<AccountOwnershipSummary?>(null) }
+    var isRestoring by remember { mutableStateOf(false) }
+    var restoreError by remember { mutableStateOf<String?>(null) }
 
-    // Compute live linked transaction counts (using unique suffix fallback matching Home — FIN-012)
-    val accountTxnCounts: Map<String, Int> = remember(allExpenses, uniqueSuffixMap) {
-        val countMap = mutableMapOf<String, Int>()
-        for (expense in allExpenses) {
-            val accId = expense.accountId?.takeIf { it.isNotBlank() }
-                ?: expense.accountSuffix?.trim()?.let { uniqueSuffixMap[it] }
-            if (!accId.isNullOrBlank()) {
-                countMap[accId] = (countMap[accId] ?: 0) + 1
-            }
-        }
-        countMap
-    }
+    var isReordered by rememberSaveable { mutableStateOf(false) }
 
-    // Authoritative external movement flows per account (exact paise, excludes pending/internal/Unknown — FIN-012)
-    val currentMonthBounds = remember {
-        com.subhashrelangi.arctrackr.engine.finance.FinancialPeriodEngine.boundsFor(
-            com.subhashrelangi.arctrackr.engine.finance.FinancialPeriod.CURRENT_MONTH
-        )
-    }
-    val accountSummaries = remember(dbAccounts, allExpenses, uniqueSuffixMap, currentMonthBounds) {
-        dbAccounts.associate { acct ->
-            acct.id to com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.accountMovement(
-                expenses = allExpenses,
-                accountId = acct.id,
-                bounds = currentMonthBounds,
-                uniqueSuffixToAccountId = uniqueSuffixMap
-            )
-        }
-    }
-
-    val accountOutflows: Map<String, Double> = remember(accountSummaries) {
-        accountSummaries.mapValues { java.math.BigDecimal.valueOf(it.value.externalOutPaise, 2).toDouble() }
-    }
-
-    val accountInflows: Map<String, Double> = remember(accountSummaries) {
-        accountSummaries.mapValues { java.math.BigDecimal.valueOf(it.value.externalInPaise, 2).toDouble() }
-    }
-
-    // Reference accounts fallback only for Demo Mode
-    val referenceFallbackAccounts = remember {
-        listOf(
-            KnownFinancialAccount(
-                id = "hdfc_card_4821",
-                institutionId = "hdfc",
-                institutionName = "HDFC Bank",
-                accountSuffix = "4821",
-                instrumentType = InstrumentType.CARD,
-                confidence = IdentityConfidence.HIGH,
-                source = AccountSource.HISTORICAL_SMS
-            ),
-            KnownFinancialAccount(
-                id = "icici_bank_1092",
-                institutionId = "icici",
-                institutionName = "ICICI Bank",
-                accountSuffix = "1092",
-                instrumentType = InstrumentType.BANK_ACCOUNT,
-                confidence = IdentityConfidence.HIGH,
-                source = AccountSource.LIVE_NOTIFICATION
-            ),
-            KnownFinancialAccount(
-                id = "sbi_card_7734",
-                institutionId = "sbi",
-                institutionName = "SBI",
-                accountSuffix = "7734",
-                instrumentType = InstrumentType.CARD,
-                confidence = IdentityConfidence.MEDIUM,
-                source = AccountSource.OTHER
-            )
-        )
-    }
-
-    var isReordered by remember { mutableStateOf(false) }
-
-    // When NOT in demo mode, strictly show real accounts from database
-    val accounts = remember(dbAccounts, isReordered, isDemoMode) {
-        val baseList = when {
-            dbAccounts.isNotEmpty() -> dbAccounts
-            isDemoMode -> referenceFallbackAccounts
-            else -> emptyList()
-        }
+    // Never fabricate hardcoded demo counts in production; sort strictly real Room summaries.
+    val orderedSummaries = remember(summaries, isReordered) {
         if (isReordered) {
-            baseList.sortedByDescending { accountTxnCounts[it.id] ?: 0 }
+            summaries.sortedByDescending { it.allTimeLinkedTransactionCount }
         } else {
-            baseList
+            summaries
+        }
+    }
+    val needsReviewSummaries = remember(orderedSummaries) {
+        orderedSummaries.filter {
+            it.ownershipState == AccountOwnershipState.CONFLICTED ||
+                it.ownershipState == AccountOwnershipState.UNRESOLVED ||
+                it.conflicts.isNotEmpty()
+        }
+    }
+    val detectedSummaries = remember(orderedSummaries, needsReviewSummaries) {
+        val reviewIds = needsReviewSummaries.map { it.account.id }.toSet()
+        orderedSummaries.filter {
+            it.account.id !in reviewIds && it.ownershipState == AccountOwnershipState.DETECTED_UNCONFIRMED
+        }
+    }
+    val confirmedSummaries = remember(orderedSummaries, needsReviewSummaries) {
+        val reviewIds = needsReviewSummaries.map { it.account.id }.toSet()
+        orderedSummaries.filter {
+            it.account.id !in reviewIds && it.ownershipState == AccountOwnershipState.USER_CONFIRMED
         }
     }
 
-    // Initially, do NOT select any bank until user taps one
-    var selectedAccountId by remember { mutableStateOf<String?>(null) }
-
-    val activeInspectorAccount = remember(selectedAccountId, accounts) {
-        accounts.firstOrNull { it.id == selectedAccountId }
-    }
-
+    val accounts = dbAccounts
+    var selectedAccountId by rememberSaveable { mutableStateOf<String?>(null) }
     var accountToDelete by remember { mutableStateOf<KnownFinancialAccount?>(null) }
     var accountToMerge by remember { mutableStateOf<KnownFinancialAccount?>(null) }
     var showAddAccountDialog by remember { mutableStateOf(false) }
-
     val pendingTriageCount = unresolvedExpenses.size
+    val accountTxnCounts = remember(summaries) {
+        summaries.associate { it.account.id to it.allTimeLinkedTransactionCount }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -247,8 +209,8 @@ fun FinancialAccountsScreen(
                         .statusBarsPadding()
                 ) {
                     ArcTrackrHeader(
-                        title = "Financial Accounts",
-                        subtitle = "Discovered Cards & Bank Accounts",
+                        title = "Manage Accounts",
+                        subtitle = "Accounts, Ownership & Balances",
                         onBackClick = onNavigateBack,
                         modifier = Modifier.fillMaxWidth(),
                         horizontalPadding = 16.dp,
@@ -405,53 +367,28 @@ fun FinancialAccountsScreen(
                 }
             }
 
-            // 2. Active Inspector Section (PLACED AT THE TOP!)
-            item(key = "active_inspector_section") {
-                if (activeInspectorAccount != null) {
-                    val activeTxnCount = getTxnCount(activeInspectorAccount, accountTxnCounts[activeInspectorAccount.id], isDemoMode)
-                    val activeOutflow = accountOutflows[activeInspectorAccount.id] ?: 0.0
-                    val activeInflow = accountInflows[activeInspectorAccount.id] ?: 0.0
-                    val activeBalance = remember(activeInspectorAccount, allObservations, allExpenses, metadataByAccount, uniqueSuffixMap) {
-                        com.subhashrelangi.arctrackr.engine.finance.HybridAccountBalanceEngine.computeAccountBalance(
-                            account = activeInspectorAccount,
-                            allObservations = allObservations,
-                            allExpenses = allExpenses,
-                            metadata = metadataByAccount[activeInspectorAccount.id],
-                            uniqueSuffixToAccountId = uniqueSuffixMap
-                        )
-                    }
-                    val activeObsCount = remember(activeInspectorAccount, allObservations) {
-                        allObservations.count { it.accountId == activeInspectorAccount.id }
-                    }
-
-                    ActiveInspectorThemedCard(
-                        account = activeInspectorAccount,
-                        txnCount = activeTxnCount,
-                        outflow = activeOutflow,
-                        inflow = activeInflow,
-                        computedBalance = activeBalance,
-                        observationCount = activeObsCount,
-                        onSetBalance = { accountForBalanceEdit = activeInspectorAccount },
-                        onDeselect = { selectedAccountId = null },
-                        onViewTransactions = { onViewAccountTransactions(activeInspectorAccount.id) },
-                        onMergeAccount = { accountToMerge = activeInspectorAccount },
-                        onDeleteAccount = { accountToDelete = activeInspectorAccount }
-                    )
-                } else {
-                    EmptyInspectorPromptCard()
-                }
+            // 2. Compact Account Overview Summary Bar (Active / Needs review / Unresolved)
+            item(key = "accounts_overview_summary_bar") {
+                ManageAccountsCompactSummaryBar(
+                    totalActiveCount = orderedSummaries.size,
+                    needsReviewCount = needsReviewSummaries.size,
+                    unresolvedAssociationCount = pendingTriageCount,
+                    onUnresolvedClick = onNavigateToUnresolved
+                )
             }
 
-            // 3. Discovered Accounts Section Header
+            // 3. Accounts Section Header
             item(key = "accounts_section_header") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { heading() },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "Discovered Accounts",
+                            text = "Accounts",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = slateTitle
@@ -466,7 +403,7 @@ fun FinancialAccountsScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "${accounts.size} Linked",
+                                text = "${orderedSummaries.size} Active",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = slateSub
@@ -474,8 +411,7 @@ fun FinancialAccountsScreen(
                         }
                     }
 
-                    // "⇅ Reorder" Action
-                    if (accounts.size > 1) {
+                    if (orderedSummaries.size > 1) {
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -492,13 +428,13 @@ fun FinancialAccountsScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.SwapVert,
-                                contentDescription = "Reorder",
+                                contentDescription = "Sort accounts",
                                 tint = slateSub,
                                 modifier = Modifier.size(17.dp)
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = "Reorder",
+                                text = if (isReordered) "By Volume" else "Sort",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = slateSub
@@ -508,24 +444,69 @@ fun FinancialAccountsScreen(
                 }
             }
 
-            // 4. Accounts List Cards OR Empty State (if no real accounts yet)
-            if (accounts.isNotEmpty()) {
-                items(accounts, key = { it.id }) { account ->
-                    val isSelected = account.id == selectedAccountId
-                    val txnCount = getTxnCount(account, accountTxnCounts[account.id], isDemoMode)
-                    val outflow = accountOutflows[account.id] ?: 0.0
-                    val inflow = accountInflows[account.id] ?: 0.0
+            // 4. Grouped Accounts (Needs review -> Detected -> Confirmed; hide empty groups!)
+            if (orderedSummaries.isNotEmpty()) {
+                if (needsReviewSummaries.isNotEmpty()) {
+                    item(key = "group_needs_review") {
+                        Text(
+                            text = "NEEDS REVIEW (${needsReviewSummaries.size})",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp,
+                            color = ArcColors.Warning,
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .semantics { heading() }
+                        )
+                    }
+                    items(needsReviewSummaries, key = { "review_${it.account.id}" }) { summary ->
+                        ManageAccountSummaryCard(
+                            summary = summary,
+                            onClick = { openDetails(summary.account.id) }
+                        )
+                    }
+                }
 
-                    FinancialAccountThemedCard(
-                        account = account,
-                        txnCount = txnCount,
-                        outflow = outflow,
-                        inflow = inflow,
-                        isSelected = isSelected,
-                        onClick = {
-                            selectedAccountId = if (selectedAccountId == account.id) null else account.id
-                        }
-                    )
+                if (detectedSummaries.isNotEmpty()) {
+                    item(key = "group_detected") {
+                        Text(
+                            text = "DETECTED (${detectedSummaries.size})",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp,
+                            color = ArcColors.TextMuted,
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .semantics { heading() }
+                        )
+                    }
+                    items(detectedSummaries, key = { "detected_${it.account.id}" }) { summary ->
+                        ManageAccountSummaryCard(
+                            summary = summary,
+                            onClick = { openDetails(summary.account.id) }
+                        )
+                    }
+                }
+
+                if (confirmedSummaries.isNotEmpty()) {
+                    item(key = "group_confirmed") {
+                        Text(
+                            text = "CONFIRMED (${confirmedSummaries.size})",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp,
+                            color = ArcColors.Success,
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .semantics { heading() }
+                        )
+                    }
+                    items(confirmedSummaries, key = { "confirmed_${it.account.id}" }) { summary ->
+                        ManageAccountSummaryCard(
+                            summary = summary,
+                            onClick = { openDetails(summary.account.id) }
+                        )
+                    }
                 }
             } else {
                 item(key = "empty_accounts_state") {
@@ -665,155 +646,22 @@ fun FinancialAccountsScreen(
         }
     }
 
-    // Manual Opening / Balance Correction Dialog (Phase 1.9 Batch 2.1 — Fix 7)
-    accountForBalanceEdit?.let { targetAccount ->
-        val existingObs = remember(targetAccount.id, allObservations) {
-            allObservations.filter { it.accountId == targetAccount.id }
+    // Reusable Manual Balance Sheet (Phase 1.10.3 Batch 2A)
+    summaryForBalanceEdit?.let { targetSummary ->
+        val existingObsCount = remember(targetSummary.account.id, allObservations) {
+            allObservations.count { it.accountId == targetSummary.account.id }
         }
-        val currentComputed = remember(targetAccount, allObservations, allExpenses, metadataByAccount, uniqueSuffixMap) {
-            com.subhashrelangi.arctrackr.engine.finance.HybridAccountBalanceEngine.computeAccountBalance(
-                account = targetAccount,
-                allObservations = allObservations,
-                allExpenses = allExpenses,
-                metadata = metadataByAccount[targetAccount.id],
-                uniqueSuffixToAccountId = uniqueSuffixMap
-            )
-        }
-        var balanceInput by remember(targetAccount.id) { mutableStateOf("") }
-        var noteInput by remember(targetAccount.id) { mutableStateOf("") }
-        var isOpening by remember(targetAccount.id, existingObs.isEmpty()) { mutableStateOf(existingObs.isEmpty()) }
-        var inputError by remember(targetAccount.id) { mutableStateOf<String?>(null) }
-
-        AlertDialog(
-            onDismissRequest = { accountForBalanceEdit = null },
-            title = {
-                Text(
-                    text = if (isOpening) "Set Opening Balance" else "Correct Account Balance",
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = if (currentComputed.isKnown) {
-                            val rel = com.subhashrelangi.arctrackr.engine.finance.HybridAccountBalanceEngine.formatReliabilityLabel(currentComputed.reliability)
-                            "Current: ${com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(currentComputed.balancePaise!!)} ($rel)"
-                        } else {
-                            "Current: Unknown (no reliable observation yet)"
-                        },
-                        fontSize = 12.5.sp,
-                        color = ArcColors.TextSecondary
-                    )
-                    if (currentComputed.discrepancyPaise != null && currentComputed.discrepancyPaise != 0L) {
-                        Text(
-                            text = "Discrepancy detected: ${com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(currentComputed.discrepancyPaise, showPlusSign = true)}",
-                            fontSize = 12.sp,
-                            color = Color(0xFFD97706),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = isOpening,
-                            onClick = { isOpening = true },
-                            label = { Text("Opening") }
-                        )
-                        FilterChip(
-                            selected = !isOpening,
-                            onClick = { isOpening = false },
-                            label = { Text("Correction") }
-                        )
-                    }
-                    OutlinedTextField(
-                        value = balanceInput,
-                        onValueChange = {
-                            balanceInput = it
-                            inputError = null
-                        },
-                        label = {
-                            Text(if (currentComputed.isCreditCard) "Outstanding balance (₹)" else "Balance amount (₹)")
-                        },
-                        singleLine = true,
-                        isError = inputError != null,
-                        supportingText = inputError?.let { msg -> { Text(msg) } }
-                    )
-                    OutlinedTextField(
-                        value = noteInput,
-                        onValueChange = { noteInput = it },
-                        label = { Text("Reason / note (optional)") },
-                        singleLine = true
-                    )
-                    Text(
-                        text = "Manual adjustments never create income, expenses, or budget usage. History entries: ${existingObs.size}",
-                        fontSize = 11.sp,
-                        color = ArcColors.TextSecondary
-                    )
+        ManualBalanceSheet(
+            summary = targetSummary,
+            observationCount = existingObsCount,
+            accountBalanceDao = database.accountBalanceDao(),
+            onSaved = { obsType ->
+                summaryForBalanceEdit = null
+                scope.launch {
+                    snackbarHostState.showSnackbar("Saved ${obsType.name.replace('_', ' ').lowercase(Locale.US)} without affecting income/spending")
                 }
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val cleaned = balanceInput.trim().replace(",", "")
-                        val parsed = try {
-                            java.math.BigDecimal(cleaned).movePointRight(2).longValueExact()
-                        } catch (_: Exception) {
-                            null
-                        }
-                        if (parsed == null) {
-                            inputError = "Enter a valid INR amount (up to 2 decimals)"
-                            return@TextButton
-                        }
-                        val now = System.currentTimeMillis()
-                        val obsType = if (isOpening) {
-                            com.subhashrelangi.arctrackr.data.BalanceObservationType.MANUAL_OPENING
-                        } else {
-                            com.subhashrelangi.arctrackr.data.BalanceObservationType.MANUAL_CORRECTION
-                        }
-                        val obs = com.subhashrelangi.arctrackr.data.AccountBalanceObservation(
-                            id = java.util.UUID.randomUUID().toString(),
-                            accountId = targetAccount.id,
-                            amountMinor = parsed,
-                            balanceType = obsType.name,
-                            reliability = com.subhashrelangi.arctrackr.data.BalanceReliabilityState.MANUAL.name,
-                            source = "USER_MANUAL",
-                            sourceKey = null,
-                            transactionId = null,
-                            effectiveAtMillis = now,
-                            observedAtMillis = now,
-                            timestampPrecision = com.subhashrelangi.arctrackr.engine.pipeline.TimestampPrecision.EXPLICIT_DATE_TIME.name,
-                            reconciliationState = if (currentComputed.discrepancyPaise != null && currentComputed.discrepancyPaise != 0L) {
-                                com.subhashrelangi.arctrackr.data.BalanceReconciliationState.RECONCILED.name
-                            } else {
-                                com.subhashrelangi.arctrackr.data.BalanceReconciliationState.NONE.name
-                            },
-                            discrepancyMinor = if (!isOpening && currentComputed.balancePaise != null) {
-                                parsed - currentComputed.balancePaise
-                            } else null,
-                            note = noteInput.trim().ifEmpty { null }
-                        )
-                        accountForBalanceEdit = null
-                        scope.launch(Dispatchers.IO) {
-                            try {
-                                database.accountBalanceDao().upsertObservation(obs)
-                                withContext(Dispatchers.Main) {
-                                    snackbarHostState.showSnackbar("Saved ${obsType.name.replace('_', ' ').lowercase()} without affecting income/spending")
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    snackbarHostState.showSnackbar("Failed to save balance: ${e.message}")
-                                }
-                            }
-                        }
-                    }
-                ) {
-                    Text("Save Balance", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { accountForBalanceEdit = null }) {
-                    Text("Cancel")
-                }
-            }
+            onDismiss = { summaryForBalanceEdit = null }
         )
     }
 
@@ -882,7 +730,21 @@ fun FinancialAccountsScreen(
                             scope.launch(Dispatchers.IO) {
                                 try {
                                     val res = if (shouldReject) {
-                                        reconciliationManager.rejectAccount(target.id)
+                                        val previewRes = service.previewRejectionImpact(target.id)
+                                        val preview = previewRes.getOrNull()
+                                        if (preview == null) {
+                                            previewRes.map { 0 }
+                                        } else if (preview.requiresManualDataConfirmation) {
+                                            Result.failure(
+                                                IllegalStateException("Account has manual balance data or custom name; full previewed rejection will arrive in Batch 2B")
+                                            )
+                                        } else {
+                                            service.rejectAccountWithPreview(
+                                                accountId = target.id,
+                                                expectedPreview = preview,
+                                                confirmManualDataRemoval = false
+                                            )
+                                        }
                                     } else {
                                         reconciliationManager.deleteAccount(target.id)
                                     }
@@ -909,7 +771,7 @@ fun FinancialAccountsScreen(
         }
     }
 
-    // ArcTrackr Bottom Sheet: Restore Rejected Account Confirmation
+    // ArcTrackr Bottom Sheet: Restore Rejected Account Confirmation (async-safe)
     rejectedToRestore?.let { rejected ->
         val label = rejected.displayLabel?.takeIf { it.isNotBlank() } ?: rejected.institutionId?.uppercase() ?: "Account"
         val suffixDesc = if (rejected.accountSuffix.isNotBlank()) " ••••${rejected.accountSuffix}" else ""
@@ -921,21 +783,32 @@ fun FinancialAccountsScreen(
             icon = Icons.Outlined.Restore,
             iconColor = ArcColors.Primary,
             isDestructive = false,
+            isSubmitting = isRestoring,
+            errorMessage = restoreError,
+            dismissOnConfirm = false,
             onConfirm = {
                 val target = rejected
-                rejectedToRestore = null
+                isRestoring = true
+                restoreError = null
                 scope.launch(Dispatchers.IO) {
-                    val res = reconciliationManager.restoreRejectedAccount(target.id)
+                    val res = service.restoreRejectedAccount(target.id)
                     withContext(Dispatchers.Main) {
+                        isRestoring = false
                         if (res.isSuccess) {
+                            rejectedToRestore = null
                             snackbarHostState.showSnackbar("Restored $label$suffixDesc")
                         } else {
-                            snackbarHostState.showSnackbar("Failed to restore account: ${res.exceptionOrNull()?.message ?: "error"}")
+                            restoreError = "Could not restore this account. It may conflict with an existing account."
                         }
                     }
                 }
             },
-            onDismiss = { rejectedToRestore = null }
+            onDismiss = {
+                if (!isRestoring) {
+                    rejectedToRestore = null
+                    restoreError = null
+                }
+            }
         )
     }
 
@@ -1006,7 +879,7 @@ fun FinancialAccountsScreen(
                                         color = slateTitle
                                     )
                                     Text(
-                                        text = if (candidate.instrumentType == InstrumentType.CARD) "Credit Card" else "Savings Account",
+                                        text = com.subhashrelangi.arctrackr.ui.accounts.AccountOwnershipDisplay.instrumentTypeLabel(candidate.instrumentType),
                                         fontSize = 11.5.sp,
                                         color = slateSub
                                     )
