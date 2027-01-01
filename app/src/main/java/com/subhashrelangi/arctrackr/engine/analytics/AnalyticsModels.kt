@@ -97,19 +97,13 @@ enum class AnalyticsDateRange(val label: String) {
                     Pair(start, end)
                 }
                 THIS_WEEK -> {
-                    val cal = Calendar.getInstance().apply {
-                        timeInMillis = referenceTimeMillis
-                        set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
-                        set(Calendar.HOUR_OF_DAY, 0)
-                        set(Calendar.MINUTE, 0)
-                        set(Calendar.SECOND, 0)
-                        set(Calendar.MILLISECOND, 0)
-                    }
-                    val start = cal.timeInMillis
-                    cal.add(Calendar.DAY_OF_YEAR, 7)
-                    cal.add(Calendar.MILLISECOND, -1)
-                    val end = cal.timeInMillis
-                    Pair(start, end)
+                    val bounds = com.subhashrelangi.arctrackr.engine.finance.FinancialPeriodEngine.boundsFor(
+                        period = com.subhashrelangi.arctrackr.engine.finance.FinancialPeriod.CURRENT_WEEK,
+                        referenceTimeMillis = referenceTimeMillis,
+                        timeZone = java.util.TimeZone.getDefault(),
+                        firstDayOfWeek = firstDayOfWeek
+                    )
+                    Pair(bounds.startMillis, bounds.endInclusiveMillis)
                 }
                 ALL_TIME -> {
                     Pair(0L, Long.MAX_VALUE)
@@ -122,8 +116,6 @@ enum class AnalyticsDateRange(val label: String) {
                         s = e
                         e = tmp
                     }
-                    // If end of custom range is specified and on midnight (e.g. from datepicker),
-                    // expand to 23:59:59.999 so transactions on the end day are fully included.
                     if (e != Long.MAX_VALUE && e > 0L) {
                         val cal = Calendar.getInstance().apply {
                             timeInMillis = e

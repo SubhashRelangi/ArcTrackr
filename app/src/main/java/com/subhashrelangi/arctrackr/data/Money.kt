@@ -28,7 +28,7 @@ fun Expense.forSpendingReport(): Expense =
     if (!isPending && isPaymentReturn) copy(type = "Debit", amount = -amount) else this
 
 val Expense.isInternalMovement: Boolean
-    get() = TransactionRelationshipType.isInternal(relationshipType)
+    get() = TransactionRelationshipType.isInternal(relationshipType) || type.equals("Transfer", ignoreCase = true)
 
 fun Iterable<Expense>.externalActivity(): List<Expense> =
     filterNot { it.isInternalMovement }.map { it.forSpendingReport() }

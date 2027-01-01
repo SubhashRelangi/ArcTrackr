@@ -553,6 +553,7 @@ fun SmsSetupScreen(
             { _, fromYear, fromMonth, fromDay ->
                 val pickedStartCal = Calendar.getInstance().apply {
                     set(fromYear, fromMonth, fromDay, 0, 0, 0)
+                    set(Calendar.MILLISECOND, 0)
                 }
                 val newStart = pickedStartCal.timeInMillis
 
@@ -563,6 +564,7 @@ fun SmsSetupScreen(
                     { _, toYear, toMonth, toDay ->
                         val pickedEndCal = Calendar.getInstance().apply {
                             set(toYear, toMonth, toDay, 23, 59, 59)
+                            set(Calendar.MILLISECOND, 999)
                         }
                         val newEnd = maxOf(newStart, pickedEndCal.timeInMillis)
                         startDateMillis = newStart
