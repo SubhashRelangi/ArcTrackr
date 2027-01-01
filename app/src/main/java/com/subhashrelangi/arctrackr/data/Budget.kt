@@ -36,6 +36,16 @@ enum class BudgetStatus {
 }
 
 /**
+ * Exact integer-paise limit boundary state (Phase 1.9.8).
+ * Distinct from alert threshold percentages so exact equality and 1-paise overruns are unambiguous.
+ */
+enum class BudgetLimitState {
+    WITHIN_LIMIT,
+    LIMIT_REACHED,
+    OVER_LIMIT
+}
+
+/**
  * Persistent Budget Entity for ArcTrackr (Milestone 14).
  *
  * Guarantees:
@@ -106,7 +116,9 @@ data class BudgetAlertState(
 data class BudgetPeriodBounds(
     val startMillis: Long,
     val endMillis: Long,
-    val daysRemaining: Int
+    val daysRemaining: Int,
+    val endMillisExclusive: Long = if (endMillis == Long.MAX_VALUE) Long.MAX_VALUE else endMillis + 1L,
+    val daysElapsed: Int = 1
 ) {
     companion object {
         fun calculate(
@@ -206,14 +218,46 @@ data class BudgetPeriodBounds(
                 }
             }
 
-            val remainingMs = maxOf(0L, endMillis - referenceTimeMillis)
-            val daysRemaining = ceil(remainingMs.toDouble() / (24.0 * 60 * 60 * 1000)).toInt()
+            val endMillisExclusive = if (endMillis == Long.MAX_VALUE) Long.MAX_VALUE else endMillis + 1L
+            val calTz = cal.timeZone
+            val daysRemaining = calendarDaysInclusive(referenceTimeMillis, endMillis, calTz)
+            val daysElapsed = calendarDaysInclusive(startMillis, minOf(referenceTimeMillis, endMillis), calTz).coerceAtLeast(1)
 
             return BudgetPeriodBounds(
                 startMillis = startMillis,
                 endMillis = endMillis,
-                daysRemaining = daysRemaining
+                daysRemaining = daysRemaining,
+                endMillisExclusive = endMillisExclusive,
+                daysElapsed = daysElapsed
             )
+        }
+
+        /**
+         * Calendar-aware inclusive day count in [timeZone] (never divides epoch millis by 86_400_000).
+         * Respects leap years, month lengths, and DST transitions.
+         */
+        fun calendarDaysInclusive(startMillis: Long, endMillis: Long, timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()): Int {
+            if (endMillis < startMillis) return 0
+            val cur = Calendar.getInstance(timeZone).apply {
+                timeInMillis = startMillis
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val target = Calendar.getInstance(timeZone).apply {
+                timeInMillis = endMillis
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            var count = 0
+            while (!cur.after(target) && count < 4000) {
+                count++
+                cur.add(Calendar.DAY_OF_YEAR, 1)
+            }
+            return count
         }
     }
 }
@@ -240,7 +284,22 @@ data class BudgetProgress(
     val warningThreshold: Double,
     val exceededThreshold: Double,
     val isCategoryArchived: Boolean = false,
-    val isCategoryDeleted: Boolean = false
+    val isCategoryDeleted: Boolean = false,
+    // Exact integer-paise fields added in Phase 1.9.8 (defaults preserve backward compatibility)
+    val limitPaise: Long = java.math.BigDecimal.valueOf(limit).movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toLong(),
+    val grossSpentPaise: Long = java.math.BigDecimal.valueOf(spent).movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toLong(),
+    val refundsPaise: Long = 0L,
+    val spentPaise: Long = java.math.BigDecimal.valueOf(spent).movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toLong(),
+    val remainingPaise: Long = limitPaise - spentPaise,
+    val overspentPaise: Long = maxOf(0L, spentPaise - limitPaise),
+    val limitState: BudgetLimitState = when {
+        spentPaise > limitPaise -> BudgetLimitState.OVER_LIMIT
+        spentPaise == limitPaise -> BudgetLimitState.LIMIT_REACHED
+        else -> BudgetLimitState.WITHIN_LIMIT
+    },
+    val daysElapsed: Int = 1,
+    val averageDailySpendPaise: Long = 0L,
+    val dailyAllowancePaise: Long = if (daysRemaining > 0 && remainingPaise > 0L) remainingPaise / daysRemaining else 0L
 ) {
     val isExceeded: Boolean
         get() = status == BudgetStatus.EXCEEDED

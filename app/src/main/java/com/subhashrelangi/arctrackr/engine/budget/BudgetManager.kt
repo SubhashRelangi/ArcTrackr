@@ -168,6 +168,10 @@ class BudgetManager(
             anchor = budget.periodAnchor,
             referenceTimeMillis = referenceTimeMillis
         )
+        val dateBounds = com.subhashrelangi.arctrackr.engine.finance.DateBounds(
+            startMillis = bounds.startMillis,
+            endMillisExclusive = bounds.endMillisExclusive
+        )
 
         val categoriesMap = (categories + BuiltInCategories.ALL).associateBy { it.id }
         val category = budget.categoryId?.let { categoriesMap[it] }
@@ -175,51 +179,69 @@ class BudgetManager(
         val isCategoryDeleted = budget.categoryId != null && category == null
         val isCategoryArchived = category?.isArchived ?: false
 
-        // Eligible transactions:
-        // 1. Must be inside current period
-        // 2. Must be Debit (Expense)
-        // 3. Must NOT be SELF_TRANSFER
-        val inPeriodExpenses = expenses.map { it.forSpendingReport() }.filter { exp ->
-            exp.dateMillis in bounds.startMillis..bounds.endMillis &&
-                exp.type.equals("Debit", ignoreCase = true) &&
-                !TransactionRelationshipType.isInternal(exp.relationshipType)
+        // Canonical half-open period + category filter using FinancialSummaryEngine (Phase 1.9.8).
+        val matchingExpenses = expenses.filter { exp ->
+            if (!dateBounds.contains(exp.dateMillis)) return@filter false
+            if (budget.isOverallBudget) return@filter true
+            val resolvedCatId = exp.categoryId?.takeIf { it.isNotBlank() }
+                ?: BuiltInCategories.findLegacyMapping(exp.tag)?.id
+            resolvedCatId == budget.categoryId
         }
 
-        // Category matching:
-        // If overall budget: all in-period expenses
-        // If category budget: strictly matching categoryId (no guessing on uncategorized!)
-        val eligibleExpenses = if (budget.isOverallBudget) {
-            inPeriodExpenses
-        } else {
-            inPeriodExpenses.filter { exp ->
-                val resolvedCatId = exp.categoryId?.takeIf { it.isNotBlank() }
-                    ?: BuiltInCategories.findLegacyMapping(exp.tag)?.id
-                resolvedCatId == budget.categoryId
+        val summary = com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.summarize(matchingExpenses)
+
+        val limitPaise = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.toRoundedPaise(budget.amountLimit)
+        val grossSpentPaise = summary.grossExpensesPaise
+        val refundsPaise = summary.refundsPaise
+        // Signed net spending preserved (may be negative when refunds exceed spending!)
+        val spentPaise = summary.netSpendingPaise
+        val remainingPaise = limitPaise - spentPaise
+        val overspentPaise = maxOf(0L, spentPaise - limitPaise)
+
+        val limitState = when {
+            spentPaise > limitPaise -> BudgetLimitState.OVER_LIMIT
+            spentPaise == limitPaise -> BudgetLimitState.LIMIT_REACHED
+            else -> BudgetLimitState.WITHIN_LIMIT
+        }
+
+        val pendingSpentPaise = matchingExpenses
+            .filter {
+                val cls = com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.classify(it)
+                cls == com.subhashrelangi.arctrackr.engine.finance.FinancialClassification.PENDING_DEBIT
             }
-        }
+            .fold(java.math.BigDecimal.ZERO) { acc, e -> acc.add(e.decimalAmount()) }
+            .movePointRight(2)
+            .setScale(0, java.math.RoundingMode.HALF_UP)
+            .toLong()
 
-        val settledExpenses = eligibleExpenses.filter { !it.isPending }
-        val pendingExpenses = eligibleExpenses.filter { it.isPending }
+        val spent = java.math.BigDecimal.valueOf(spentPaise, 2).toDouble()
+        val pendingSpent = java.math.BigDecimal.valueOf(pendingSpentPaise, 2).toDouble()
+        val remaining = java.math.BigDecimal.valueOf(maxOf(0L, remainingPaise), 2).toDouble()
 
-        val spent = settledExpenses.totalAmount()
-        val pendingSpent = pendingExpenses.totalAmount()
-        val remaining = maxOf(0.0, budget.amountLimit.minusMoney(spent))
+        val percentageExact = if (limitPaise > 0L) {
+            java.math.BigDecimal.valueOf(spentPaise)
+                .multiply(java.math.BigDecimal.valueOf(100))
+                .divide(java.math.BigDecimal.valueOf(limitPaise), 4, java.math.RoundingMode.HALF_UP)
+        } else java.math.BigDecimal.ZERO
+        val percentageUsed = percentageExact.toDouble()
 
-        val percentageUsed = if (budget.amountLimit > 0.0) {
-            (spent / budget.amountLimit) * 100.0
-        } else 0.0
-
+        val warningBd = java.math.BigDecimal.valueOf(budget.warningThreshold)
+        val exceededBd = java.math.BigDecimal.valueOf(budget.exceededThreshold)
         val status = when {
-            percentageUsed >= budget.exceededThreshold -> BudgetStatus.EXCEEDED
-            percentageUsed >= budget.warningThreshold -> BudgetStatus.WARNING
+            limitPaise <= 0L -> BudgetStatus.UNDER_BUDGET
+            budget.exceededThreshold == 100.0 && spentPaise > limitPaise -> BudgetStatus.EXCEEDED
+            percentageExact >= exceededBd -> BudgetStatus.EXCEEDED
+            percentageExact >= warningBd -> BudgetStatus.WARNING
             else -> BudgetStatus.UNDER_BUDGET
         }
 
-        // Simple, safe projection: average daily spend * remaining days
-        val elapsedMillis = maxOf(1L, referenceTimeMillis - bounds.startMillis)
-        val elapsedDays = maxOf(1, ceil(elapsedMillis.toDouble() / (24.0 * 60 * 60 * 1000)).toInt())
-        val avgDailySpend = spent / elapsedDays.toDouble()
-        val projectedSpent = spent + (avgDailySpend * bounds.daysRemaining)
+        // Calendar-aware daily average & remaining allowance (zero division-by-zero / NaN / Infinity).
+        val daysElapsed = bounds.daysElapsed.coerceAtLeast(1)
+        val avgDailySpendPaise = spentPaise / daysElapsed
+        val dailyAllowancePaise = if (bounds.daysRemaining > 0 && remainingPaise > 0L) {
+            remainingPaise / bounds.daysRemaining
+        } else 0L
+        val projectedSpent = java.math.BigDecimal.valueOf(spentPaise + (avgDailySpendPaise * maxOf(0, bounds.daysRemaining - 1)), 2).toDouble()
 
         return BudgetProgress(
             budget = budget,
@@ -234,19 +256,34 @@ class BudgetManager(
             currentPeriodStart = bounds.startMillis,
             currentPeriodEnd = bounds.endMillis,
             daysRemaining = bounds.daysRemaining,
-            eligibleTransactionCount = settledExpenses.size,
+            eligibleTransactionCount = summary.confirmedDebitCount,
             pendingSpent = pendingSpent,
             projectedSpent = projectedSpent,
             warningThreshold = budget.warningThreshold,
             exceededThreshold = budget.exceededThreshold,
             isCategoryArchived = isCategoryArchived,
-            isCategoryDeleted = isCategoryDeleted
+            isCategoryDeleted = isCategoryDeleted,
+            limitPaise = limitPaise,
+            grossSpentPaise = grossSpentPaise,
+            refundsPaise = refundsPaise,
+            spentPaise = spentPaise,
+            remainingPaise = remainingPaise,
+            overspentPaise = overspentPaise,
+            limitState = limitState,
+            daysElapsed = daysElapsed,
+            averageDailySpendPaise = avgDailySpendPaise,
+            dailyAllowancePaise = dailyAllowancePaise
         )
     }
 
     /**
      * Checks alert thresholds and dispatches notifications if crossing a transition boundary.
-     * Ensures alerts are strictly transition-based and duplicate alerts are suppressed.
+     *
+     * Phase 1.9.10 (FIN-010 fix):
+     * - ONLY marks `warningSent` / `exceededSent` as true when the notifier returns `true` (posted to Android).
+     *   Failed posts or permission denials remain retry-eligible instead of silently suppressing future alerts.
+     * - Deterministic re-arming: if spending drops below the warning threshold (e.g. refund or increased budget limit),
+     *   resets sent flags so recrossing fires again once without duplicate alert spam.
      */
     suspend fun evaluateAndDispatchAlert(budget: Budget, progress: BudgetProgress): Boolean {
         if (!budget.isEnabled) return false
@@ -258,23 +295,46 @@ class BudgetManager(
         var warningSent = existingState?.warningSent ?: false
         var exceededSent = existingState?.exceededSent ?: false
         var alertTriggered = false
+        var stateChanged = false
 
-        if (progress.isExceeded) {
-            if (!exceededSent) {
-                alertNotifier?.sendExceededAlert(budget, progress)
-                exceededSent = true
-                warningSent = true // Exceeded implies warning threshold was also passed
-                alertTriggered = true
+        when {
+            progress.isExceeded -> {
+                if (!exceededSent) {
+                    val posted = alertNotifier?.sendExceededAlert(budget, progress) ?: false
+                    if (posted) {
+                        exceededSent = true
+                        warningSent = true // Exceeded implies warning threshold was also passed
+                        alertTriggered = true
+                        stateChanged = true
+                    }
+                }
             }
-        } else if (progress.isWarning) {
-            if (!warningSent) {
-                alertNotifier?.sendWarningAlert(budget, progress)
-                warningSent = true
-                alertTriggered = true
+            progress.isWarning -> {
+                if (exceededSent) {
+                    // Spending dropped back from EXCEEDED to WARNING (e.g., refund / limit edit): re-arm exceeded only.
+                    exceededSent = false
+                    stateChanged = true
+                }
+                if (!warningSent) {
+                    val posted = alertNotifier?.sendWarningAlert(budget, progress) ?: false
+                    if (posted) {
+                        warningSent = true
+                        alertTriggered = true
+                        stateChanged = true
+                    }
+                }
+            }
+            else -> {
+                // Spending is below warning threshold: re-arm flags deterministically so recrossing alerts again.
+                if (warningSent || exceededSent) {
+                    warningSent = false
+                    exceededSent = false
+                    stateChanged = true
+                }
             }
         }
 
-        if (alertTriggered || existingState == null) {
+        if (stateChanged || existingState == null) {
             val newState = BudgetAlertState(
                 id = stateId,
                 budgetId = budget.id,
