@@ -25,9 +25,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HistoricalImportSession::class,
         HistoricalImportItem::class,
         AccountBalanceObservation::class,
-        AccountMetadata::class
+        AccountMetadata::class,
+        RejectedFinancialAccount::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = true
 )
 @TypeConverters(KnownFinancialAccountConverters::class)
@@ -41,9 +42,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun budgetDao(): BudgetDao
     abstract fun historicalImportDao(): HistoricalImportDao
     abstract fun accountBalanceDao(): AccountBalanceDao
+    abstract fun rejectedFinancialAccountDao(): RejectedFinancialAccountDao
 
     companion object {
-        const val DATABASE_VERSION = 13
+        const val DATABASE_VERSION = 14
 
         @Volatile
         private var INSTANCE: AppDatabase? = null
@@ -415,6 +417,36 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Phase 1.10.2 Batch 2 additive migration (v13 -> v14 / AID-006):
+         * - Creates `rejected_financial_accounts` for persistent, canonical, reversible
+         *   account rejection preferences (no full account numbers, no raw SMS, no credentials).
+         * - Strictly preserves all existing tables, rows, IDs, links, observations, and tombstones.
+         * - Initially empty: never infers historical rejections from zero counts or missing accounts.
+         */
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `rejected_financial_accounts` (
+                        `id` TEXT NOT NULL,
+                        `institutionId` TEXT,
+                        `instrumentType` TEXT NOT NULL,
+                        `accountSuffix` TEXT NOT NULL,
+                        `rejectedAtMillis` INTEGER NOT NULL,
+                        `reason` TEXT NOT NULL,
+                        `displayLabel` TEXT,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_rejected_financial_accounts_accountSuffix` ON `rejected_financial_accounts` (`accountSuffix`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_rejected_financial_accounts_institutionId` ON `rejected_financial_accounts` (`institutionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_rejected_financial_accounts_instrumentType` ON `rejected_financial_accounts` (`instrumentType`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_rejected_financial_accounts_institutionId_instrumentType_accountSuffix` ON `rejected_financial_accounts` (`institutionId`, `instrumentType`, `accountSuffix`)")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -422,7 +454,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "arctrackr_database"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
                 .build()
                 INSTANCE = instance
                 instance
