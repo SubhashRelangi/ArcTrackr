@@ -315,8 +315,9 @@ class ArcMindPhase05HardeningTest {
             accountBreakdown = emptyList()
         )
         val velocity = InsightsCalculations.computeNetPositionVelocity(report)
-        assertEquals("Deficit", velocity.savingsStatus)
-        assertEquals(-100.0, velocity.savingsRate, 0.01)
+        // Phase 1.9 Batch 3 (Acceptance Test D): zero income yields unavailable savings rate (never fabricated -100%).
+        assertEquals("Unavailable (No Income)", velocity.savingsStatus)
+        assertEquals(0.0, velocity.savingsRate, 0.01)
         assertFalse(velocity.dailyRunRateChangeText.contains("8%"))
         assertFalse(velocity.targetStatusText.contains("80k"))
 

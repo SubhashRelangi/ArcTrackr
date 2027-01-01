@@ -24,16 +24,26 @@ object InsightsCalculations {
         val outflow = report.summary.totalExpenses
 
         val savingsRate = if (inflow > 0.0) {
-            ((inflow - outflow) / inflow) * 100.0
-        } else if (outflow == 0.0) {
-            0.0
+            val num = if (report.summary.grossIncomePaise > 0L) {
+                java.math.BigDecimal.valueOf(report.summary.economicSavingsPaise)
+            } else {
+                java.math.BigDecimal.valueOf(inflow).subtract(java.math.BigDecimal.valueOf(outflow)).movePointRight(2)
+            }
+            val den = if (report.summary.grossIncomePaise > 0L) {
+                java.math.BigDecimal.valueOf(report.summary.grossIncomePaise)
+            } else {
+                java.math.BigDecimal.valueOf(inflow).movePointRight(2)
+            }
+            num.multiply(java.math.BigDecimal.valueOf(100))
+                .divide(den, 2, java.math.RoundingMode.HALF_UP)
+                .toDouble()
         } else {
-            -100.0
+            0.0 // Kept non-null for existing UI row; savingsStatus reports "Unavailable" (and AnalyticsSummary.savingsRatePercent is null)
         }
 
         val savingsStatus = when {
             inflow <= 0.0 && outflow <= 0.0 -> "No Activity"
-            inflow <= 0.0 && outflow > 0.0 -> "Deficit"
+            inflow <= 0.0 && outflow > 0.0 -> "Unavailable (No Income)"
             savingsRate >= 50.0 -> "Balanced"
             savingsRate >= 20.0 -> "Moderate"
             savingsRate >= 0.0 -> "Conservative"
@@ -47,14 +57,20 @@ object InsightsCalculations {
         val daysElapsed = when (report.dateRange) {
             AnalyticsDateRange.THIS_MONTH -> maxOf(1, dayOfMonth)
             AnalyticsDateRange.TODAY -> 1
-            AnalyticsDateRange.THIS_WEEK -> maxOf(1, cal.get(Calendar.DAY_OF_WEEK))
+            AnalyticsDateRange.THIS_WEEK -> {
+                val dow = cal.get(Calendar.DAY_OF_WEEK)
+                ((dow - cal.firstDayOfWeek + 7) % 7 + 1).coerceIn(1, 7)
+            }
             AnalyticsDateRange.ALL_TIME -> {
                 val months = report.monthlyTrends.size
                 if (months > 0) (months * 30).coerceAtLeast(1) else 30
             }
             else -> {
-                val rawSpan = (report.endDateMillis - report.startDateMillis) / (24 * 3600 * 1000L)
-                rawSpan.coerceIn(1L, 36_500L).toInt()
+                com.subhashrelangi.arctrackr.data.BudgetPeriodBounds.calendarDaysInclusive(
+                    report.startDateMillis,
+                    report.endDateMillis,
+                    cal.timeZone
+                ).coerceIn(1, 36_500)
             }
         }
 

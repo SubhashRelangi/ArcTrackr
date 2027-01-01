@@ -148,7 +148,14 @@ data class AnalyticsSummary(
     val pendingCount: Int = 0,
     val pendingAmount: Double = 0.0,
     val selfTransferCount: Int = 0,
-    val selfTransferAmount: Double = 0.0
+    val selfTransferAmount: Double = 0.0,
+    // Exact integer-paise fields added in Phase 1.9.9
+    val grossExpensesPaise: Long = 0L,
+    val grossIncomePaise: Long = 0L,
+    val refundsPaise: Long = 0L,
+    val netSpendingPaise: Long = 0L,
+    val economicSavingsPaise: Long = 0L,
+    val savingsRatePercent: Double? = null
 )
 
 /**

@@ -111,12 +111,16 @@ class AnalyticsManager(
         startMillis: Long,
         endMillis: Long
     ): AnalyticsReport {
-        // Safe bounds filter (guarantees strict adherence to start..end)
-        val inRangeExpenses = (if (dateRange == AnalyticsDateRange.ALL_TIME) {
-            expenses
+        // Canonical half-open interval [startMillis, endMillisExclusive) eliminates midnight leakage (Phase 1.9.9)
+        val endExclusive = if (endMillis == Long.MAX_VALUE) Long.MAX_VALUE else endMillis + 1L
+        val dateBounds = if (dateRange == AnalyticsDateRange.ALL_TIME) {
+            null
         } else {
-            expenses.filter { it.dateMillis in startMillis..endMillis }
-        }).map { it.forSpendingReport() }
+            com.subhashrelangi.arctrackr.engine.finance.DateBounds(startMillis, endExclusive)
+        }
+        val rawInRange = if (dateBounds == null) expenses else expenses.filter { dateBounds.contains(it.dateMillis) }
+        val finSummary = com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.summarize(rawInRange)
+        val inRangeExpenses = rawInRange.map { it.forSpendingReport() }
 
         if (inRangeExpenses.isEmpty()) {
             return AnalyticsReport.empty(dateRange, startMillis, endMillis)
@@ -125,61 +129,60 @@ class AnalyticsManager(
         val categoriesMap = (categories + BuiltInCategories.ALL).associateBy { it.id }
         val accountsMap = accounts.associateBy { it.id }
 
-        var totalExpensesExact = BigDecimal.ZERO
-        var totalIncomeExact = BigDecimal.ZERO
-        var expenseCount = 0
-        var incomeCount = 0
-        var pendingCount = 0
-        var pendingAmountExact = BigDecimal.ZERO
-        var selfTransferCount = 0
-        var selfTransferAmountExact = BigDecimal.ZERO
-
-        // Filter collections
         val validExpenses = mutableListOf<Expense>()
         val validIncomes = mutableListOf<Expense>()
+        var pendingAmountExact = BigDecimal.ZERO
+        var selfTransferAmountExact = BigDecimal.ZERO
 
         for (exp in inRangeExpenses) {
             val isSelfTransfer = TransactionRelationshipType.isInternal(exp.relationshipType)
             if (isSelfTransfer) {
-                selfTransferCount++
                 if (exp.type.equals("Debit", ignoreCase = true)) {
                     selfTransferAmountExact += exp.decimalAmount()
                 }
-                continue // Exclude self-transfers from general spending, income, and category metrics
+                continue
             }
-
             if (exp.isPending) {
-                pendingCount++
                 pendingAmountExact += exp.decimalAmount()
-                continue // Exclude pending from settled spending/income totals
+                continue
             }
-
             if (exp.type.equals("Debit", ignoreCase = true)) {
-                totalExpensesExact += exp.decimalAmount()
-                if (!TransactionRelationshipType.isReturn(exp.relationshipType)) expenseCount++
                 validExpenses.add(exp)
             } else if (exp.type.equals("Credit", ignoreCase = true)) {
-                totalIncomeExact += exp.decimalAmount()
-                incomeCount++
                 validIncomes.add(exp)
             }
         }
 
-        val totalExpenses = totalExpensesExact.toDouble()
-        val totalIncome = totalIncomeExact.toDouble()
-        val netAmount = (totalIncomeExact - totalExpensesExact).toDouble()
+        val totalExpenses = finSummary.netSpending
+        val totalIncome = finSummary.grossIncome
+        val economicSavingsPaise = finSummary.grossIncomePaise - finSummary.netSpendingPaise
+        val netAmount = BigDecimal.valueOf(economicSavingsPaise, 2).toDouble()
+        val savingsRatePercent: Double? = if (finSummary.grossIncomePaise > 0L) {
+            BigDecimal.valueOf(economicSavingsPaise)
+                .multiply(BigDecimal.valueOf(100))
+                .divide(BigDecimal.valueOf(finSummary.grossIncomePaise), 2, java.math.RoundingMode.HALF_UP)
+                .toDouble()
+        } else {
+            null // Unavailable when income <= 0 (never fabricate -100% or 0%)
+        }
 
         val summary = AnalyticsSummary(
             totalExpenses = totalExpenses,
             totalIncome = totalIncome,
             netAmount = netAmount,
             totalTransactionCount = inRangeExpenses.size,
-            expenseCount = expenseCount,
-            incomeCount = incomeCount,
-            pendingCount = pendingCount,
+            expenseCount = finSummary.confirmedDebitCount,
+            incomeCount = finSummary.confirmedCreditCount,
+            pendingCount = finSummary.pendingCount,
             pendingAmount = pendingAmountExact.toDouble(),
-            selfTransferCount = selfTransferCount,
-            selfTransferAmount = selfTransferAmountExact.toDouble()
+            selfTransferCount = finSummary.internalCount,
+            selfTransferAmount = selfTransferAmountExact.toDouble(),
+            grossExpensesPaise = finSummary.grossExpensesPaise,
+            grossIncomePaise = finSummary.grossIncomePaise,
+            refundsPaise = finSummary.refundsPaise,
+            netSpendingPaise = finSummary.netSpendingPaise,
+            economicSavingsPaise = economicSavingsPaise,
+            savingsRatePercent = savingsRatePercent
         )
 
         // ==========================================
