@@ -118,9 +118,9 @@ class KnownFinancialAccountMatcher(
      * Strictly ignores package names to prevent inferring banks from UPI applications.
      */
     fun match(candidate: StructuredTransactionCandidate): KnownFinancialAccountMatchResult {
-        // 0. Check for explicit digital wallet references first
+        // 0. Check for explicit confirmed digital wallet transaction references first (AID-003)
         val raw = candidate.rawContent ?: ""
-        val walletProvider = WalletProviderRegistry.findProviderFromText(raw)
+        val walletProvider = WalletProviderRegistry.findConfirmedWalletTransaction(raw, candidate.packageName)
         if (walletProvider != null && candidate.cardSuffix.isNullOrBlank() && candidate.accountSuffix.isNullOrBlank()) {
             return match(
                 suffix = null,
@@ -152,8 +152,18 @@ class KnownFinancialAccountMatcher(
             return KnownFinancialAccountMatchResult.NoAccountData
         }
 
-        // 2. Extract reliable explicit institution (text only, never from packageName)
-        val institutionId = extractExplicitInstitutionId(candidate)
+        // 2. Extract reliable explicit institution (text + TRAI sender header; never from packageName)
+        val resolution = CanonicalInstitutionRegistry.resolve(
+            text = if (CardRepayment.fundingAccount(candidate)) CardRepayment.fundingText(raw) else raw,
+            sender = candidate.packageName,
+            direction = candidate.direction
+        )
+        if (resolution.hasConflict) {
+            // AID-004: Never guess an account when institution evidence is contradictory
+            return KnownFinancialAccountMatchResult.Unmatched
+        }
+
+        val institutionId = resolution.institutionId ?: extractExplicitInstitutionId(candidate)
 
         return match(
             suffix = suffix,
@@ -170,49 +180,18 @@ class KnownFinancialAccountMatcher(
         // Priority 1: Check candidate.bank if populated from explicit text patterns
         if (!candidate.bank.isNullOrBlank()) {
             val bankClean = candidate.bank.trim()
-            val fromText = AccountIdentityExtractor.extractBankFromText(bankClean)
-            if (fromText != null) {
-                return normalizeInstitutionNameToId(fromText)
+            val canonical = CanonicalInstitutionRegistry.normalizeToId(bankClean)
+            if (canonical != null) {
+                return canonical
             }
             return bankClean.lowercase().filter { it.isLetterOrDigit() }
         }
 
-        // Priority 2: Extract bank from raw notification content
-        val textBank = AccountIdentityExtractor.extractBankFromText(candidate.rawContent)
-        if (textBank != null) {
-            return normalizeInstitutionNameToId(textBank)
-        }
-
-        return null
-    }
-
-    private fun normalizeInstitutionNameToId(bankName: String): String {
-        val lower = bankName.lowercase()
-        return when {
-            lower.contains("hdfc") -> "hdfc"
-            lower.contains("state bank") || lower.contains("sbi") -> "sbi"
-            lower.contains("icici") -> "icici"
-            lower.contains("axis") -> "axis"
-            lower.contains("kotak") -> "kotak"
-            lower.contains("punjab") || lower.contains("pnb") -> "pnb"
-            lower.contains("baroda") || lower.contains("bob") -> "bob"
-            lower.contains("canara") -> "canara"
-            lower.contains("post") || lower.contains("ippb") -> "ippb"
-            lower.contains("apg") || lower.contains("pragathi") -> "apgb"
-            lower.contains("union") -> "union"
-            lower.contains("indusind") -> "indusind"
-            lower.contains("yes") -> "yesbank"
-            lower.contains("idfc") -> "idfc"
-            lower.contains("federal") -> "federal"
-            lower.contains("bank of india") || lower == "boi" -> "boi"
-            lower.contains("central bank") || lower.contains("cbin") -> "cbin"
-            lower.contains("indian bank") -> "indianbank"
-            lower.contains("rbl") -> "rbl"
-            lower.contains("jiopay") || lower.contains("jio payment") -> "jiopay"
-            lower.contains("idbi") -> "idbi"
-            lower.contains("airtel payment") || lower == "airtelpb" -> "airtelpb"
-            lower.contains("paytm payment") || lower == "paytmpb" -> "paytmpb"
-            else -> lower.filter { it.isLetterOrDigit() }
-        }
+        // Priority 2: Role-scoped resolution from raw content + TRAI sender (ignores package names)
+        return CanonicalInstitutionRegistry.resolve(
+            text = candidate.rawContent,
+            sender = candidate.packageName,
+            direction = candidate.direction
+        ).institutionId
     }
 }

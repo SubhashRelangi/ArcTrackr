@@ -38,8 +38,18 @@ class HistoricalSmsAccountRegistrySynchronizer(
     ): KnownFinancialAccount? {
         val repo = repository ?: return null
 
+        // AID-004: Never auto-register contradictory or ambiguous-suffix identities
+        val evidence = identity.evidenceSource ?: ""
+        if (evidence.contains("CONFLICT") || evidence.contains("SUFFIX_AMBIGUOUS")) {
+            return null
+        }
+
         // Digital Wallet & Cash do not require a numeric account suffix
         if (identity.instrumentType == InstrumentType.WALLET) {
+            // AID-003: Never auto-register SMS-inferred / non-HIGH digital wallets without user confirmation
+            if (identity.confidence != IdentityConfidence.HIGH || evidence.contains("body_tx_inferred")) {
+                return null
+            }
             val instId = identity.institutionId?.trim()?.lowercase().takeUnless { it.isNullOrBlank() } ?: return null
             val candidate = KnownFinancialAccount.create(
                 institutionId = instId,
