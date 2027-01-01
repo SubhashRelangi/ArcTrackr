@@ -360,11 +360,12 @@ object HybridAccountBalanceEngine {
         observations: List<AccountBalanceObservation>,
         expenses: List<Expense>,
         metadataByAccount: Map<String, AccountMetadata> = emptyMap(),
-        timeZone: TimeZone = FinancialPeriodEngine.defaultTimeZone()
+        timeZone: TimeZone = FinancialPeriodEngine.defaultTimeZone(),
+        rejectedSuffixes: Set<String> = emptySet()
     ): PortfolioBalanceSummary {
         val activeAccounts = accounts.filter { metadataByAccount[it.id]?.isTracked != false && metadataByAccount[it.id]?.isArchived != true }
         val uniqueSuffixMap = activeAccounts
-            .filter { it.accountSuffix.isNotBlank() }
+            .filter { it.accountSuffix.isNotBlank() && it.accountSuffix.trim() !in rejectedSuffixes }
             .groupBy { it.accountSuffix.trim() }
             .filterValues { it.size == 1 }
             .mapValues { it.value.single().id }

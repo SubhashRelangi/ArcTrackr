@@ -177,8 +177,12 @@ fun NewAccountDialog(
                             errorMessage = "Please enter last 4 digits suffix"
                             return@Button
                         }
+                        val canonicalInstId = com.subhashrelangi.arctrackr.engine.account.CanonicalInstitutionRegistry.canonicalStorageId(
+                            raw = trimmedName,
+                            instrumentType = selectedType
+                        ) ?: trimmedName.lowercase().replace(" ", "_")
                         val newAccount = KnownFinancialAccount.create(
-                            institutionId = trimmedName.lowercase().replace(" ", "_"),
+                            institutionId = canonicalInstId,
                             institutionName = trimmedName,
                             accountSuffix = cleanSuffix,
                             instrumentType = selectedType,

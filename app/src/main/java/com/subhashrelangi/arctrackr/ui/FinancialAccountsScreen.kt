@@ -119,8 +119,11 @@ fun FinancialAccountsScreen(
     val metadataByAccount = remember(allAccountMetadata) { allAccountMetadata.associateBy { it.accountId } }
     var accountForBalanceEdit by remember { mutableStateOf<KnownFinancialAccount?>(null) }
 
-    val uniqueSuffixMap = remember(dbAccounts) {
-        dbAccounts.filter { it.accountSuffix.isNotBlank() }
+    val rejectedSuffixes = remember(rejectedAccounts) {
+        rejectedAccounts.mapNotNull { it.accountSuffix.trim().takeIf { s -> s.isNotBlank() } }.toSet()
+    }
+    val uniqueSuffixMap = remember(dbAccounts, rejectedSuffixes) {
+        dbAccounts.filter { it.accountSuffix.isNotBlank() && it.accountSuffix.trim() !in rejectedSuffixes }
             .groupBy { it.accountSuffix.trim() }
             .filterValues { it.size == 1 }
             .mapValues { it.value.single().id }
@@ -1480,7 +1483,14 @@ fun FinancialAccountsScreen(
                                             isError = true
                                             return@Button
                                         }
-                                        val pid = if (walletProviderId.isNotBlank()) walletProviderId else name.lowercase().replace(" ", "_")
+                                        val pid = if (walletProviderId.isNotBlank()) {
+                                            WalletProviderRegistry.normalizeProviderId(walletProviderId) ?: walletProviderId
+                                        } else {
+                                            com.subhashrelangi.arctrackr.engine.account.CanonicalInstitutionRegistry.canonicalStorageId(
+                                                name,
+                                                InstrumentType.WALLET
+                                            ) ?: name.lowercase().replace(" ", "_")
+                                        }
                                         KnownFinancialAccount.create(
                                             institutionId = pid,
                                             institutionName = name,
@@ -1508,8 +1518,12 @@ fun FinancialAccountsScreen(
                                             isError = true
                                             return@Button
                                         }
+                                        val canonicalInstId = com.subhashrelangi.arctrackr.engine.account.CanonicalInstitutionRegistry.canonicalStorageId(
+                                            raw = instName,
+                                            instrumentType = selectedType
+                                        ) ?: instName.lowercase().replace(" ", "_")
                                         KnownFinancialAccount.create(
-                                            institutionId = instName.lowercase().replace(" ", "_"),
+                                            institutionId = canonicalInstId,
                                             institutionName = instName,
                                             accountSuffix = cleanSuffix,
                                             instrumentType = selectedType,
@@ -1520,10 +1534,20 @@ fun FinancialAccountsScreen(
                                 }
 
                                 showAddAccountDialog = false
-                                selectedAccountId = newAccount.id
                                 scope.launch(Dispatchers.IO) {
                                     try {
+                                        // RCS-008: Detect existing rejection and route through explicit restoration confirmation.
+                                        val existingRejection = reconciliationManager.findMatchingRejection(newAccount)
+                                        if (existingRejection != null) {
+                                            withContext(Dispatchers.Main) {
+                                                rejectedToRestore = existingRejection
+                                            }
+                                            return@launch
+                                        }
                                         reconciliationManager.registerAccount(newAccount)
+                                        withContext(Dispatchers.Main) {
+                                            selectedAccountId = newAccount.id
+                                        }
                                         val backfiller = com.subhashrelangi.arctrackr.engine.account.AccountReconciliationBackfiller(
                                             expenseDao = database.expenseDao(),
                                             accountRepository = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(

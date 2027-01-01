@@ -165,6 +165,7 @@ fun HomeScreenRedesign(
     expenses: List<Expense> = emptyList(),
     isDemoMode: Boolean = false,
     knownAccounts: List<KnownFinancialAccount> = emptyList(),
+    rejectedAccounts: List<com.subhashrelangi.arctrackr.data.RejectedFinancialAccount> = emptyList(),
     balanceObservations: List<com.subhashrelangi.arctrackr.data.AccountBalanceObservation> = emptyList(),
     accountMetadata: List<com.subhashrelangi.arctrackr.data.AccountMetadata> = emptyList(),
     showHeader: Boolean = true,
@@ -208,13 +209,17 @@ fun HomeScreenRedesign(
     val totalIncome = heroSummary.grossIncome
     val totalSpent = heroSummary.netSpending
 
+    val rejectedSuffixes = remember(rejectedAccounts) {
+        rejectedAccounts.mapNotNull { it.accountSuffix.trim().takeIf { s -> s.isNotBlank() } }.toSet()
+    }
     val metadataByAccount = remember(accountMetadata) { accountMetadata.associateBy { it.accountId } }
-    val portfolioBalance = remember(knownAccounts, balanceObservations, expenses, metadataByAccount) {
+    val portfolioBalance = remember(knownAccounts, balanceObservations, expenses, metadataByAccount, rejectedSuffixes) {
         com.subhashrelangi.arctrackr.engine.finance.HybridAccountBalanceEngine.computePortfolio(
             accounts = knownAccounts,
             observations = balanceObservations,
             expenses = expenses,
-            metadataByAccount = metadataByAccount
+            metadataByAccount = metadataByAccount,
+            rejectedSuffixes = rejectedSuffixes
         )
     }
     val accountBalanceById = remember(portfolioBalance) {
@@ -296,7 +301,7 @@ fun HomeScreenRedesign(
                 WalletCardTheme.NAVY_MIDNIGHT
             )
             val uniqueSuffixAccountIds = knownAccounts
-                .filter { it.accountSuffix.isNotBlank() }
+                .filter { it.accountSuffix.isNotBlank() && it.accountSuffix.trim() !in rejectedSuffixes }
                 .groupBy { it.accountSuffix.trim() }
                 .filterValues { it.size == 1 }
                 .mapValues { it.value.single().id }
@@ -479,7 +484,7 @@ fun HomeScreenRedesign(
             }
         } else if (hasTransactions) {
             val uniqueSuffixAccountIds = knownAccounts
-                .filter { it.accountSuffix.isNotBlank() }
+                .filter { it.accountSuffix.isNotBlank() && it.accountSuffix.trim() !in rejectedSuffixes }
                 .groupBy { it.accountSuffix.trim() }
                 .filterValues { it.size == 1 }
                 .mapValues { it.value.single().id }

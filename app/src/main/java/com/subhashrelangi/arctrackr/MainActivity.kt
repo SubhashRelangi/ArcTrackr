@@ -342,7 +342,8 @@ fun ExpenseScreen() {
             .take(8)
     }
 
-    val accountRepo = remember { KnownFinancialAccountRepository(knownAccountDao) }
+    val accountRepo = remember { KnownFinancialAccountRepository(knownAccountDao, database.rejectedFinancialAccountDao()) }
+    val rejectedAccounts by database.rejectedFinancialAccountDao().getAllFlow().collectAsState(initial = emptyList())
     val reconciliationManager = remember { AccountReconciliationManager(expenseDao, accountRepo, database) }
     val transactionManager = remember { TransactionManager(expenseDao, database.transactionCategoryDao()) }
     val preferenceLearner = remember {
@@ -1292,6 +1293,7 @@ fun ExpenseScreen() {
                     expenses = displayedExpenses,
                     isDemoMode = settingsRepo.isDemoMode(),
                     knownAccounts = knownAccounts,
+                    rejectedAccounts = rejectedAccounts,
                     balanceObservations = balanceObservations,
                     accountMetadata = accountMetadataList,
                     showHeader = false,
