@@ -8,6 +8,15 @@ import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Thrown internally inside [AccountBalanceDao.replaceNonManualObservationIfEligible] when the
+ * replacement insert returns `<= 0L`, forcing Room's `@Transaction` to roll back the preceding
+ * delete so the previous observation is never destroyed on a failed replacement (B33-002).
+ */
+class ObservationReplaceAbortedException(
+    message: String = "Observation replacement aborted; previous observation preserved"
+) : RuntimeException(message)
+
 @Dao
 interface AccountBalanceDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -15,11 +24,12 @@ interface AccountBalanceDao {
 
     /**
      * Atomic write-boundary conditional insert for historical balance recovery
-     * (Phase 1.10.2 Batch 3.1 / BR-002, Batch 3.2 / B32-005).
+     * (Phase 1.10.2 Batch 3.1 / BR-002, Batch 3.2 / B32-005, Batch 3.3 / B33-002).
      *
      * Verifies inside SQLite at commit time (without holding a write lock during regex parsing):
      * - Expense still exists, is not pending, is not Unknown direction, matches [expectedType],
-     *   [expectedDateMillis], [expectedNotificationKey], [expectedRawText], and still belongs to [accountId].
+     *   [expectedDateMillis], [expectedNotificationKey], [expectedExpenseAccountSuffix],
+     *   [expectedTimestampPrecision], [expectedSource], [expectedRawText], and still belongs to [accountId].
      * - Destination account still exists with matching [expectedInstrumentType], [expectedInstitutionId],
      *   and [expectedAccountSuffix].
      * - Destination account is NOT explicitly rejected (neither by exact ID nor by canonical
@@ -43,7 +53,10 @@ interface AccountBalanceDao {
               AND e.type = :expectedType
               AND e.type != 'Unknown'
               AND e.accountId = :accountId
+              AND e.accountSuffix IS :expectedExpenseAccountSuffix
               AND e.dateMillis = :expectedDateMillis
+              AND e.timestampPrecision IS :expectedTimestampPrecision
+              AND e.source IS :expectedSource
               AND e.notificationKey IS :expectedNotificationKey
               AND e.rawText IS :expectedRawText
         )
@@ -88,7 +101,10 @@ interface AccountBalanceDao {
         expectedNotificationKey: String?,
         expectedInstitutionId: String?,
         expectedAccountSuffix: String,
-        expectedCanonicalInstitutionId: String?
+        expectedCanonicalInstitutionId: String?,
+        expectedExpenseAccountSuffix: String? = null,
+        expectedTimestampPrecision: String? = timestampPrecision,
+        expectedSource: String? = source
     ): Long
 
     @Query("""
@@ -99,7 +115,10 @@ interface AccountBalanceDao {
               AND e.type = :expectedType
               AND e.type != 'Unknown'
               AND e.accountId = :accountId
+              AND e.accountSuffix IS :expectedExpenseAccountSuffix
               AND e.dateMillis = :expectedDateMillis
+              AND e.timestampPrecision IS :expectedTimestampPrecision
+              AND e.source IS :expectedSource
               AND e.notificationKey IS :expectedNotificationKey
               AND e.rawText IS :expectedRawText
         )
@@ -132,7 +151,10 @@ interface AccountBalanceDao {
         expectedNotificationKey: String?,
         expectedInstitutionId: String?,
         expectedAccountSuffix: String,
-        expectedCanonicalInstitutionId: String?
+        expectedCanonicalInstitutionId: String?,
+        expectedExpenseAccountSuffix: String?,
+        expectedTimestampPrecision: String?,
+        expectedSource: String?
     ): Boolean
 
     @Query("""
@@ -176,6 +198,7 @@ interface AccountBalanceDao {
               SELECT 1 FROM expenses e
               WHERE e.id = :transactionId
                 AND e.accountId = :accountId
+                AND e.accountSuffix IS :expectedExpenseAccountSuffix
                 AND e.type = :expectedType
                 AND e.dateMillis = :expectedDateMillis
                 AND e.notificationKey IS :expectedNotificationKey
@@ -189,7 +212,8 @@ interface AccountBalanceDao {
         expectedRawText: String,
         expectedType: String,
         expectedDateMillis: Long,
-        expectedNotificationKey: String?
+        expectedNotificationKey: String?,
+        expectedExpenseAccountSuffix: String?
     ): Int
 
     @Query("""
@@ -203,6 +227,7 @@ interface AccountBalanceDao {
               SELECT 1 FROM expenses e
               WHERE e.id = :transactionId
                 AND e.accountId = :accountId
+                AND e.accountSuffix IS :expectedExpenseAccountSuffix
                 AND e.type = :expectedType
                 AND e.dateMillis = :expectedDateMillis
                 AND e.notificationKey IS :expectedNotificationKey
@@ -217,13 +242,55 @@ interface AccountBalanceDao {
         expectedRawText: String,
         expectedType: String,
         expectedDateMillis: Long,
-        expectedNotificationKey: String?
+        expectedNotificationKey: String?,
+        expectedExpenseAccountSuffix: String?
     ): Int
 
     /**
+     * Cleans up orphaned/ineligible non-manual transaction-derived observations whose source expense
+     * became deleted, pending, Unknown-direction, unlinked, reassigned, evidence-cleared (`rawText`
+     * null/empty), key-changed, or whose account is rejected (Phase 1.10.2 Batch 3.3 / B33-005).
+     *
+     * Strictly preserves:
+     * - `MANUAL_OPENING` and `MANUAL_CORRECTION` reconciliations.
+     * - Independent account-level observations (`transactionId IS NULL`).
+     */
+    @Query("""
+        DELETE FROM account_balance_observations
+        WHERE transactionId IS NOT NULL
+          AND balanceType NOT IN ('MANUAL_OPENING', 'MANUAL_CORRECTION')
+          AND (
+              NOT EXISTS (
+                  SELECT 1 FROM expenses e
+                  WHERE e.id = account_balance_observations.transactionId
+                    AND e.isPending = 0
+                    AND e.type != 'Unknown'
+                    AND e.accountId = account_balance_observations.accountId
+                    AND e.rawText IS NOT NULL
+                    AND e.rawText != ''
+                    AND (
+                        account_balance_observations.sourceKey IS NULL
+                        OR account_balance_observations.sourceKey = CASE
+                            WHEN e.notificationKey IS NOT NULL AND e.notificationKey != ''
+                            THEN e.notificationKey
+                            ELSE 'exp_' || e.id
+                        END
+                    )
+              )
+              OR EXISTS (
+                  SELECT 1 FROM rejected_financial_accounts r
+                  WHERE r.id = account_balance_observations.accountId
+              )
+          )
+    """)
+    suspend fun deleteOrphanedNonManualObservations(): Int
+
+    /**
      * Atomically replaces a stale non-manual transaction-derived observation ONLY if the expense
-     * and account still match the exact snapshot verified during extraction (B32-001, B32-005).
+     * and account still match the exact snapshot verified during extraction (B32-001, B32-005, B33-002).
      * Never deletes or overwrites `MANUAL_OPENING` or `MANUAL_CORRECTION`.
+     * Throws [ObservationReplaceAbortedException] if the subsequent insert writes 0 rows so Room rolls
+     * back the delete and preserves the previous observation intact.
      */
     @Transaction
     suspend fun replaceNonManualObservationIfEligible(
@@ -248,7 +315,10 @@ interface AccountBalanceDao {
         expectedNotificationKey: String?,
         expectedInstitutionId: String?,
         expectedAccountSuffix: String,
-        expectedCanonicalInstitutionId: String?
+        expectedCanonicalInstitutionId: String?,
+        expectedExpenseAccountSuffix: String?,
+        expectedTimestampPrecision: String?,
+        expectedSource: String?
     ): Long {
         if (balanceType == BalanceObservationType.MANUAL_OPENING.name ||
             balanceType == BalanceObservationType.MANUAL_CORRECTION.name
@@ -265,11 +335,14 @@ interface AccountBalanceDao {
             expectedNotificationKey = expectedNotificationKey,
             expectedInstitutionId = expectedInstitutionId,
             expectedAccountSuffix = expectedAccountSuffix,
-            expectedCanonicalInstitutionId = expectedCanonicalInstitutionId
+            expectedCanonicalInstitutionId = expectedCanonicalInstitutionId,
+            expectedExpenseAccountSuffix = expectedExpenseAccountSuffix,
+            expectedTimestampPrecision = expectedTimestampPrecision,
+            expectedSource = expectedSource
         )
         if (!eligible) return 0L
         deleteNonManualObservationByKey(transactionId, accountId, sourceKey, balanceType)
-        return insertObservationIfEligible(
+        val insertedRowId = insertObservationIfEligible(
             id = id,
             accountId = accountId,
             amountMinor = amountMinor,
@@ -291,8 +364,16 @@ interface AccountBalanceDao {
             expectedNotificationKey = expectedNotificationKey,
             expectedInstitutionId = expectedInstitutionId,
             expectedAccountSuffix = expectedAccountSuffix,
-            expectedCanonicalInstitutionId = expectedCanonicalInstitutionId
+            expectedCanonicalInstitutionId = expectedCanonicalInstitutionId,
+            expectedExpenseAccountSuffix = expectedExpenseAccountSuffix,
+            expectedTimestampPrecision = expectedTimestampPrecision,
+            expectedSource = expectedSource
         )
+        if (insertedRowId <= 0L) {
+            // Force Room @Transaction rollback so the preceding delete never destroys the prior observation!
+            throw ObservationReplaceAbortedException()
+        }
+        return insertedRowId
     }
 
     @Query("SELECT * FROM account_balance_observations WHERE transactionId IN (:transactionIds)")

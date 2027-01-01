@@ -321,7 +321,10 @@ object AccountBalanceObservationRecorder {
                 expectedNotificationKey = expense.notificationKey,
                 expectedInstitutionId = account.institutionId,
                 expectedAccountSuffix = account.accountSuffix,
-                expectedCanonicalInstitutionId = canonicalInst
+                expectedCanonicalInstitutionId = canonicalInst,
+                expectedExpenseAccountSuffix = expense.accountSuffix,
+                expectedTimestampPrecision = expense.timestampPrecision,
+                expectedSource = expense.source
             )
             if (rowId > 0L) inserted++
         }
