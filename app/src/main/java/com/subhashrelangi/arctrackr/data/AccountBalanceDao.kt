@@ -397,6 +397,26 @@ interface AccountBalanceDao {
     @Query("SELECT * FROM account_balance_observations WHERE accountId = :accountId ORDER BY effectiveAtMillis DESC, observedAtMillis DESC")
     suspend fun getObservationsForAccount(accountId: String): List<AccountBalanceObservation>
 
+    /**
+     * Atomically migrates ONLY explicit manual balance observations (`MANUAL_OPENING`,
+     * `MANUAL_CORRECTION`) from [fromAccountId] to [toAccountId] while preserving every primary key
+     * `id`, exact `amountMinor`, timestamps, notes, and reconciliation states (F103-003).
+     */
+    @Query("""
+        UPDATE account_balance_observations
+        SET accountId = :toAccountId
+        WHERE accountId = :fromAccountId
+          AND balanceType IN ('MANUAL_OPENING', 'MANUAL_CORRECTION')
+    """)
+    suspend fun reassignManualObservations(fromAccountId: String, toAccountId: String): Int
+
+    @Query("""
+        SELECT COUNT(*) FROM account_balance_observations
+        WHERE accountId = :accountId
+          AND balanceType IN ('MANUAL_OPENING', 'MANUAL_CORRECTION')
+    """)
+    suspend fun countManualObservationsForAccount(accountId: String): Int
+
     @Query("DELETE FROM account_balance_observations WHERE id = :id")
     suspend fun deleteObservationById(id: String): Int
 

@@ -80,10 +80,71 @@ data class AccountConflictItem(
 )
 
 /**
+ * Exact immutable snapshot captured during [AccountOwnershipService.previewRejectionImpact]
+ * and structurally revalidated inside Room `withTransaction` before execution (F103-005).
+ */
+data class RejectionPreviewSnapshot(
+    val account: KnownFinancialAccount,
+    val metadata: AccountMetadata?,
+    val linkedExpenses: List<ExpenseSnapshot>,
+    val observations: List<ObservationSnapshot>,
+    val isRejected: Boolean
+)
+
+/**
+ * Exact immutable snapshot captured during [AccountOwnershipService.previewIdentityCorrection]
+ * and structurally revalidated inside Room `withTransaction` before execution (F103-005, F103-006).
+ */
+data class IdentityCorrectionPreviewSnapshot(
+    val sourceAccount: KnownFinancialAccount,
+    val proposedAccountId: String,
+    val metadata: AccountMetadata?,
+    val linkedExpenses: List<ExpenseSnapshot>,
+    val manualObservations: List<ObservationSnapshot>,
+    val canonicalEquivalentIds: List<String>,
+    val isProposedRejected: Boolean
+)
+
+/**
+ * Exact immutable snapshot captured during [AccountOwnershipService.previewBulkReassignment]
+ * and structurally revalidated inside Room `withTransaction` before execution (F103-004, F103-005).
+ */
+data class BulkReassignmentPreviewSnapshot(
+    val destinationAccount: KnownFinancialAccount?,
+    val isDestinationRejected: Boolean,
+    val selectedExpenses: List<ExpenseSnapshot>,
+    val nonManualObservationIds: List<String>
+)
+
+data class ExpenseSnapshot(
+    val id: Int,
+    val accountId: String?,
+    val accountSuffix: String?,
+    val type: String,
+    val amountMinor: Long?,
+    val dateMillis: Long,
+    val isPending: Boolean,
+    val rawText: String?,
+    val relationshipType: String?,
+    val relationshipId: String?
+)
+
+data class ObservationSnapshot(
+    val id: String,
+    val accountId: String,
+    val amountMinor: Long,
+    val balanceType: String,
+    val effectiveAtMillis: Long,
+    val observedAtMillis: Long,
+    val reconciliationState: String,
+    val note: String?
+)
+
+/**
  * Impact preview shown before rejecting an account ("This account does not belong to me").
  *
- * Includes [previewFingerprint] so execution detects intervening mutations and returns
- * [AccountManagementErrorCode.STALE_PREVIEW] instead of silently dropping unexpected records.
+ * Carries an exact [snapshot] revalidated atomically inside `database.withTransaction` so
+ * same-count mutations (e.g., edited manual balance or renamed metadata) trigger [AccountManagementErrorCode.STALE_PREVIEW].
  */
 data class AccountRejectionImpactPreview(
     val accountId: String,
@@ -96,7 +157,8 @@ data class AccountRejectionImpactPreview(
     val affectedRelationshipCount: Int,
     val linkedExpenseIds: List<Int>,
     val requiresManualDataConfirmation: Boolean,
-    val previewFingerprint: Int
+    val previewFingerprint: Int,
+    val snapshot: RejectionPreviewSnapshot? = null
 )
 
 /**
@@ -112,7 +174,8 @@ data class AccountIdentityCorrectionPreview(
     val collidesWithRejection: Boolean,
     val isBlocked: Boolean,
     val blockReason: String?,
-    val errorCode: AccountManagementErrorCode?
+    val errorCode: AccountManagementErrorCode?,
+    val snapshot: IdentityCorrectionPreviewSnapshot? = null
 )
 
 /**
@@ -182,7 +245,12 @@ data class BulkReassignmentPreview(
     val expectedObservationChanges: Int,
     val expectedRelationshipChanges: Int,
     val blockedReasons: Map<Int, AccountManagementErrorCode>,
-    val previewFingerprint: Int
+    val previewFingerprint: Int,
+    val eligibleExpenseIds: List<Int> = emptyList(),
+    val blockedExpenseIds: List<Int> = emptyList(),
+    val conflictingExpenseIds: List<Int> = emptyList(),
+    val relationshipImpactIds: List<Int> = emptyList(),
+    val snapshot: BulkReassignmentPreviewSnapshot? = null
 )
 
 /**

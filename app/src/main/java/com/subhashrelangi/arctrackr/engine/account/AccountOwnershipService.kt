@@ -160,42 +160,54 @@ class AccountOwnershipService(
         return txResult
     }
 
-    // --- B. Reject Account Impact Preview & Safe Rejection ---
+    // --- B. Reject Account Impact Preview & Safe Atomic Rejection (F103-005) ---
 
-    suspend fun previewRejectionImpact(accountId: String): Result<AccountRejectionImpactPreview> = try {
+    private suspend fun buildRejectionPreviewLocked(accountId: String): AccountRejectionImpactPreview {
         val account = accountRepository.getById(accountId)
-            ?: return Result.failure(AccountManagementException(AccountManagementErrorCode.ACCOUNT_NOT_FOUND, "Account not found"))
+            ?: throw AccountManagementException(AccountManagementErrorCode.ACCOUNT_NOT_FOUND, "Account not found")
         val metadata = effectiveBalanceDao?.getMetadata(accountId)
-        val linkedExpenses = expenseDao.getExpensesByAccountId(accountId)
-        val observations = effectiveBalanceDao?.getObservationsForAccount(accountId).orEmpty()
+        val linkedExpenses = expenseDao.getExpensesByAccountId(accountId).sortedBy { it.id }
+        val observations = effectiveBalanceDao?.getObservationsForAccount(accountId).orEmpty().sortedBy { it.id }
         val manualObsCount = observations.count {
             BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual == true
         }
         val relCount = linkedExpenses.count { !it.relationshipId.isNullOrBlank() }
         val pendingCount = linkedExpenses.count { it.isPending }
-        val linkedIds = linkedExpenses.map { it.id }.sorted()
+        val linkedIds = linkedExpenses.map { it.id }
         val hasMetadata = metadata != null
         val requiresConfirm = manualObsCount > 0 || hasMetadata
         val fp = computeRejectionFingerprint(accountId, linkedIds, observations.size, manualObsCount, hasMetadata, pendingCount)
-        Result.success(
-            AccountRejectionImpactPreview(
-                accountId = accountId,
-                displayName = metadata?.displayName?.takeIf { it.isNotBlank() }
-                    ?: account.institutionName?.takeIf { it.isNotBlank() }
-                    ?: account.id,
-                linkedTransactionCount = linkedExpenses.size,
-                pendingTransactionCount = pendingCount,
-                affectedBalanceObservationCount = observations.size,
-                affectedManualBalanceCount = manualObsCount,
-                hasAccountMetadata = hasMetadata,
-                affectedRelationshipCount = relCount,
-                linkedExpenseIds = linkedIds,
-                requiresManualDataConfirmation = requiresConfirm,
-                previewFingerprint = fp
-            )
+        val snapshot = RejectionPreviewSnapshot(
+            account = account,
+            metadata = metadata,
+            linkedExpenses = linkedExpenses.map { it.toSnapshot() },
+            observations = observations.map { it.toSnapshot() },
+            isRejected = accountRepository.isRejected(accountId) || accountRepository.findMatchingRejection(account) != null
         )
+        return AccountRejectionImpactPreview(
+            accountId = accountId,
+            displayName = metadata?.displayName?.takeIf { it.isNotBlank() }
+                ?: account.institutionName?.takeIf { it.isNotBlank() }
+                ?: account.id,
+            linkedTransactionCount = linkedExpenses.size,
+            pendingTransactionCount = pendingCount,
+            affectedBalanceObservationCount = observations.size,
+            affectedManualBalanceCount = manualObsCount,
+            hasAccountMetadata = hasMetadata,
+            affectedRelationshipCount = relCount,
+            linkedExpenseIds = linkedIds,
+            requiresManualDataConfirmation = requiresConfirm,
+            previewFingerprint = fp,
+            snapshot = snapshot
+        )
+    }
+
+    suspend fun previewRejectionImpact(accountId: String): Result<AccountRejectionImpactPreview> = try {
+        Result.success(buildRejectionPreviewLocked(accountId))
     } catch (ce: CancellationException) {
         throw ce
+    } catch (e: AccountManagementException) {
+        Result.failure(e)
     } catch (e: Exception) {
         Result.failure(AccountManagementException(AccountManagementErrorCode.DATABASE_FAILURE, e.message ?: "Preview failed", e))
     }
@@ -206,33 +218,46 @@ class AccountOwnershipService(
         confirmManualDataRemoval: Boolean = false,
         reason: String = RejectedFinancialAccount.REASON_USER_REJECTED
     ): Result<Int> {
-        val currentPreview = previewRejectionImpact(accountId).getOrElse { return Result.failure(it) }
-        if (expectedPreview != null && currentPreview.previewFingerprint != expectedPreview.previewFingerprint) {
-            return Result.failure(
-                AccountManagementException(
-                    AccountManagementErrorCode.STALE_PREVIEW,
-                    "Account state changed since preview was generated; please review updated impact"
-                )
-            )
-        }
-        if (currentPreview.requiresManualDataConfirmation && !confirmManualDataRemoval) {
-            return Result.failure(
-                AccountManagementException(
+        val txResult = runResultTransaction {
+            // F103-005: Authoritative revalidation & mutation inside ONE Room transaction!
+            val currentPreview = buildRejectionPreviewLocked(accountId)
+            if (expectedPreview != null) {
+                val snapMatches = expectedPreview.snapshot != null &&
+                    expectedPreview.snapshot == currentPreview.snapshot
+                if (!snapMatches || currentPreview.previewFingerprint != expectedPreview.previewFingerprint) {
+                    throw AccountManagementException(
+                        AccountManagementErrorCode.STALE_PREVIEW,
+                        "Account state changed since preview was generated; please review updated impact"
+                    )
+                }
+            }
+            if (currentPreview.requiresManualDataConfirmation && !confirmManualDataRemoval) {
+                throw AccountManagementException(
                     AccountManagementErrorCode.MANUAL_DATA_REQUIRES_CONFIRMATION,
                     "Account has manual balance entries or custom metadata that will be removed; explicit confirmation required"
                 )
-            )
+            }
+            val account = currentPreview.snapshot!!.account
+            val rejection = try {
+                RejectedFinancialAccount.fromAccount(account, reason = reason)
+            } catch (e: IllegalArgumentException) {
+                throw AccountManagementException(AccountManagementErrorCode.INVALID_ACCOUNT, e.message ?: "Invalid account identity", e)
+            }
+            val unlinkedCount = expenseDao.clearAccountIdForAccount(accountId)
+            if (database != null) {
+                accountRepository.recordRejectionInTransaction(rejection)
+            } else {
+                accountRepository.recordRejection(rejection)
+            }
+            if (!accountRepository.deleteById(accountId)) {
+                throw AccountManagementException(AccountManagementErrorCode.DATABASE_FAILURE, "Failed to delete rejected account")
+            }
+            unlinkedCount
         }
-        // Validate rejection identity specificity up front for typed error mapping.
-        val account = accountRepository.getById(accountId)
-            ?: return Result.failure(AccountManagementException(AccountManagementErrorCode.ACCOUNT_NOT_FOUND, "Account not found"))
-        try {
-            RejectedFinancialAccount.fromAccount(account, reason = reason)
-        } catch (e: IllegalArgumentException) {
-            return Result.failure(AccountManagementException(AccountManagementErrorCode.INVALID_ACCOUNT, e.message ?: "Invalid account identity", e))
+        if (txResult.isSuccess) {
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
         }
-        val res = reconciliationManager.rejectAccount(accountId, reason = reason)
-        return res.recoverCatching { throw mapReconciliationError(it) }
+        return txResult
     }
 
     // --- C. Restore Rejected Account ---
@@ -282,7 +307,76 @@ class AccountOwnershipService(
         }
     }
 
-    // --- E. Account Identity Correction Preview & Safe Guarded Execution ---
+    // --- E. Account Identity Correction Preview & Safe Atomic Execution (F103-003, F103-005, F103-006) ---
+
+    private suspend fun buildIdentityCorrectionPreviewLocked(
+        sourceAccountId: String,
+        newInstitutionId: String?,
+        newInstitutionName: String?,
+        newInstrumentType: InstrumentType,
+        newAccountSuffix: String
+    ): AccountIdentityCorrectionPreview {
+        val source = accountRepository.getById(sourceAccountId)
+            ?: throw AccountManagementException(AccountManagementErrorCode.ACCOUNT_NOT_FOUND, "Account not found")
+        val safeSuffix = when (newInstrumentType) {
+            InstrumentType.CASH, InstrumentType.WALLET -> ""
+            else -> AccountIdentityExtractor.safeSuffix(newAccountSuffix) ?: newAccountSuffix.filter { it.isDigit() }
+        }
+        val normalizedInstId = CanonicalInstitutionRegistry.canonicalStorageId(newInstitutionId, newInstrumentType)
+        val proposedId = KnownFinancialAccount.generateId(newInstitutionId, newInstrumentType, safeSuffix)
+        val linkedExpenses = expenseDao.getExpensesByAccountId(sourceAccountId).sortedBy { it.id }
+        val observations = effectiveBalanceDao?.getObservationsForAccount(sourceAccountId).orEmpty().sortedBy { it.id }
+        val manualObs = observations.filter { BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual == true }
+        val metadata = effectiveBalanceDao?.getMetadata(sourceAccountId)
+
+        // F103-006: Use exact canonical equivalence check (matching KnownFinancialAccountRepository!)
+        // so legacy noncanonical rows (e.g. hdfc_bank_bank_account_1234) are caught as collisions.
+        val canonicalEquivalents = if (database != null) {
+            accountRepository.findCanonicalEquivalentsLocked(newInstitutionId, newInstrumentType, safeSuffix)
+        } else {
+            accountRepository.findCanonicalEquivalents(newInstitutionId, newInstrumentType, safeSuffix)
+        }
+        val otherCanonicalEquivalents = canonicalEquivalents.filter { it.id != source.id }
+        val directOther = proposedId != source.id && accountRepository.getById(proposedId) != null
+        val collision = directOther || otherCanonicalEquivalents.isNotEmpty()
+        val rejCollision = accountRepository.isIdentityRejected(newInstitutionId, newInstrumentType, safeSuffix)
+
+        val (blocked, reason, code) = when {
+            newInstrumentType == InstrumentType.UNKNOWN ->
+                Triple(true, "Cannot correct identity to UNKNOWN instrument type", AccountManagementErrorCode.INVALID_ACCOUNT)
+            newInstrumentType != InstrumentType.CASH && normalizedInstId.isNullOrBlank() ->
+                Triple(true, "A valid institution identifier is required", AccountManagementErrorCode.INVALID_ACCOUNT)
+            (newInstrumentType == InstrumentType.BANK_ACCOUNT || newInstrumentType == InstrumentType.CARD) && safeSuffix.length !in 3..4 ->
+                Triple(true, "Bank accounts and cards require a valid 3-4 digit suffix", AccountManagementErrorCode.INVALID_ACCOUNT)
+            rejCollision ->
+                Triple(true, "Proposed identity matches an explicitly rejected account", AccountManagementErrorCode.ACCOUNT_REJECTED)
+            collision ->
+                Triple(true, "Proposed identity collides with an existing account or legacy alias; explicit merge required", AccountManagementErrorCode.IDENTITY_CONFLICT)
+            else -> Triple(false, null, null)
+        }
+        val snapshot = IdentityCorrectionPreviewSnapshot(
+            sourceAccount = source,
+            proposedAccountId = proposedId,
+            metadata = metadata,
+            linkedExpenses = linkedExpenses.map { it.toSnapshot() },
+            manualObservations = manualObs.map { it.toSnapshot() },
+            canonicalEquivalentIds = canonicalEquivalents.map { it.id }.sorted(),
+            isProposedRejected = rejCollision
+        )
+        return AccountIdentityCorrectionPreview(
+            sourceAccountId = sourceAccountId,
+            proposedAccountId = proposedId,
+            affectedExpenseCount = linkedExpenses.size,
+            affectedBalanceObservationCount = observations.size,
+            affectedManualBalanceCount = manualObs.size,
+            hasCollisionWithExisting = collision,
+            collidesWithRejection = rejCollision,
+            isBlocked = blocked,
+            blockReason = reason,
+            errorCode = code,
+            snapshot = snapshot
+        )
+    }
 
     suspend fun previewIdentityCorrection(
         sourceAccountId: String,
@@ -291,44 +385,15 @@ class AccountOwnershipService(
         newInstrumentType: InstrumentType,
         newAccountSuffix: String
     ): Result<AccountIdentityCorrectionPreview> = try {
-        val source = accountRepository.getById(sourceAccountId)
-            ?: return Result.failure(AccountManagementException(AccountManagementErrorCode.ACCOUNT_NOT_FOUND, "Account not found"))
-        val safeSuffix = when (newInstrumentType) {
-            InstrumentType.CASH, InstrumentType.WALLET -> ""
-            else -> AccountIdentityExtractor.safeSuffix(newAccountSuffix) ?: newAccountSuffix.filter { it.isDigit() }
-        }
-        val proposedId = KnownFinancialAccount.generateId(newInstitutionId, newInstrumentType, safeSuffix)
-        val linkedExpenses = expenseDao.getExpensesByAccountId(sourceAccountId)
-        val observations = effectiveBalanceDao?.getObservationsForAccount(sourceAccountId).orEmpty()
-        val manualCount = observations.count { BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual == true }
-
-        val collision = proposedId != source.id && accountRepository.getById(proposedId) != null
-        val rejCollision = accountRepository.isIdentityRejected(newInstitutionId, newInstrumentType, safeSuffix)
-
-        val (blocked, reason, code) = when {
-            rejCollision -> Triple(true, "Proposed identity matches an explicitly rejected account", AccountManagementErrorCode.ACCOUNT_REJECTED)
-            collision -> Triple(true, "Proposed identity collides with an existing account; explicit merge required", AccountManagementErrorCode.IDENTITY_CONFLICT)
-            newInstrumentType == InstrumentType.UNKNOWN -> Triple(true, "Cannot correct identity to UNKNOWN instrument type", AccountManagementErrorCode.INVALID_ACCOUNT)
-            (newInstrumentType == InstrumentType.BANK_ACCOUNT || newInstrumentType == InstrumentType.CARD) && safeSuffix.length !in 3..4 ->
-                Triple(true, "Bank accounts and cards require a valid 3-4 digit suffix", AccountManagementErrorCode.INVALID_ACCOUNT)
-            else -> Triple(false, null, null)
-        }
         Result.success(
-            AccountIdentityCorrectionPreview(
-                sourceAccountId = sourceAccountId,
-                proposedAccountId = proposedId,
-                affectedExpenseCount = linkedExpenses.size,
-                affectedBalanceObservationCount = observations.size,
-                affectedManualBalanceCount = manualCount,
-                hasCollisionWithExisting = collision,
-                collidesWithRejection = rejCollision,
-                isBlocked = blocked,
-                blockReason = reason,
-                errorCode = code
+            buildIdentityCorrectionPreviewLocked(
+                sourceAccountId, newInstitutionId, newInstitutionName, newInstrumentType, newAccountSuffix
             )
         )
     } catch (ce: CancellationException) {
         throw ce
+    } catch (e: AccountManagementException) {
+        Result.failure(e)
     } catch (e: Exception) {
         Result.failure(AccountManagementException(AccountManagementErrorCode.DATABASE_FAILURE, e.message ?: "Correction preview failed", e))
     }
@@ -339,30 +404,38 @@ class AccountOwnershipService(
         newInstitutionName: String?,
         newInstrumentType: InstrumentType,
         newAccountSuffix: String,
-        confirmManualDataImpact: Boolean = false
+        confirmManualDataImpact: Boolean = false,
+        expectedPreview: AccountIdentityCorrectionPreview? = null
     ): Result<KnownFinancialAccount> {
-        val preview = previewIdentityCorrection(
-            sourceAccountId, newInstitutionId, newInstitutionName, newInstrumentType, newAccountSuffix
-        ).getOrElse { return Result.failure(it) }
-        if (preview.isBlocked) {
-            return Result.failure(
-                AccountManagementException(
+        val txResult = runResultTransaction {
+            // F103-005 & F103-006: Revalidate preview & canonical collisions INSIDE the Room transaction!
+            val preview = buildIdentityCorrectionPreviewLocked(
+                sourceAccountId, newInstitutionId, newInstitutionName, newInstrumentType, newAccountSuffix
+            )
+            if (expectedPreview != null) {
+                if (expectedPreview.snapshot == null || expectedPreview.snapshot != preview.snapshot) {
+                    throw AccountManagementException(
+                        AccountManagementErrorCode.STALE_PREVIEW,
+                        "Account state changed since identity correction preview was generated"
+                    )
+                }
+            }
+            if (preview.isBlocked) {
+                throw AccountManagementException(
                     preview.errorCode ?: AccountManagementErrorCode.IDENTITY_CONFLICT,
                     preview.blockReason ?: "Identity correction blocked"
                 )
-            )
-        }
-        if (preview.affectedManualBalanceCount > 0 && !confirmManualDataImpact && preview.proposedAccountId != sourceAccountId) {
-            return Result.failure(
-                AccountManagementException(
+            }
+            val source = preview.snapshot!!.sourceAccount
+            val isSameAccountId = preview.proposedAccountId == source.id ||
+                preview.snapshot.canonicalEquivalentIds == listOf(source.id)
+
+            if (preview.affectedManualBalanceCount > 0 && !confirmManualDataImpact && !isSameAccountId) {
+                throw AccountManagementException(
                     AccountManagementErrorCode.MANUAL_DATA_REQUIRES_CONFIRMATION,
                     "Changing account identity affects manual balance entries; explicit confirmation required"
                 )
-            )
-        }
-        val txResult = runResultTransaction {
-            val source = accountRepository.getById(sourceAccountId)
-                ?: throw AccountManagementException(AccountManagementErrorCode.ACCOUNT_NOT_FOUND, "Account not found")
+            }
             val corrected = KnownFinancialAccount.create(
                 institutionId = newInstitutionId,
                 institutionName = newInstitutionName,
@@ -371,29 +444,76 @@ class AccountOwnershipService(
                 confidence = IdentityConfidence.HIGH,
                 source = AccountSource.USER_CONFIRMED
             )
-            if (corrected.id == source.id) {
+            // Safe in-place update when identity resolves back to source itself.
+            if (isSameAccountId) {
                 val updated = source.copy(
+                    institutionId = corrected.institutionId ?: source.institutionId,
                     institutionName = corrected.institutionName ?: source.institutionName,
+                    accountSuffix = corrected.accountSuffix,
+                    instrumentType = corrected.instrumentType,
                     source = AccountSource.USER_CONFIRMED,
                     confidence = IdentityConfidence.HIGH,
                     updatedAt = System.currentTimeMillis()
                 )
-                return@runResultTransaction if (database != null) accountRepository.upsertInTransaction(updated) else accountRepository.upsert(updated)
+                return@runResultTransaction if (database != null) {
+                    accountRepository.upsertInTransaction(updated)
+                } else {
+                    accountRepository.upsert(updated)
+                }
             }
+
+            // Strictly insert NEW destination account (never silently merge into a different legacy row!).
             val balDao = effectiveBalanceDao
             val oldMeta = balDao?.getMetadata(source.id)
-            val saved = if (database != null) accountRepository.upsertInTransaction(corrected) else accountRepository.upsert(corrected)
+            val expectedManualIds = preview.snapshot.manualObservations.map { it.id }.toSet()
+            val saved = accountRepository.insertNewStrictInTransaction(corrected)
+
+            // 1. Reassign linked transactions (preserves IDs, amounts, dates, notes, categories, evidence).
             expenseDao.reassignAccountId(source.id, saved.id)
+
             if (balDao != null) {
+                // 2. Migrate metadata explicitly (refuse to overwrite pre-existing destination metadata).
                 if (oldMeta != null) {
+                    if (balDao.getMetadata(saved.id) != null) {
+                        throw AccountManagementException(
+                            AccountManagementErrorCode.IDENTITY_CONFLICT,
+                            "Destination account already has metadata; aborting identity correction"
+                        )
+                    }
                     balDao.upsertMetadata(oldMeta.copy(accountId = saved.id, updatedAt = System.currentTimeMillis()))
                 }
-                val oldManuals = balDao.getObservationsForAccount(source.id)
-                    .filter { BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual == true }
-                for (m in oldManuals) {
-                    balDao.insertObservationIgnore(m.copy(accountId = saved.id))
+                // 3. F103-003: Atomically UPDATE manual observation accountId in place (preserving PKs,
+                // exact amounts, timestamps, notes, reconciliation states!).
+                if (expectedManualIds.isNotEmpty()) {
+                    val movedCount = balDao.reassignManualObservations(source.id, saved.id)
+                    if (movedCount != expectedManualIds.size) {
+                        throw AccountManagementException(
+                            AccountManagementErrorCode.DATABASE_FAILURE,
+                            "Manual observation migration count mismatch (expected ${expectedManualIds.size}, moved $movedCount)"
+                        )
+                    }
+                    val destManualIds = balDao.getObservationsForAccount(saved.id)
+                        .filter { BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual == true }
+                        .map { it.id }
+                        .toSet()
+                    if (!destManualIds.containsAll(expectedManualIds)) {
+                        throw AccountManagementException(
+                            AccountManagementErrorCode.DATABASE_FAILURE,
+                            "Destination account missing expected manual observations after migration"
+                        )
+                    }
+                }
+                // Verify source has ZERO remaining manual observations before deletion!
+                if (balDao.countManualObservationsForAccount(source.id) != 0) {
+                    throw AccountManagementException(
+                        AccountManagementErrorCode.DATABASE_FAILURE,
+                        "Source account still owns manual observations; aborting deletion"
+                    )
                 }
             }
+
+            // 4. Delete source ONLY after all expenses, metadata, and manual observations are safely owned by destination.
+            // Derived observations cascade off source and will be re-evaluated cleanly from current evidence!
             if (!accountRepository.deleteById(source.id)) {
                 throw AccountManagementException(AccountManagementErrorCode.DATABASE_FAILURE, "Failed to remove previous account identity")
             }
@@ -405,27 +525,33 @@ class AccountOwnershipService(
         return txResult
     }
 
-    // --- F. Transaction Reassignment (Single & Bulk) + Unlink ---
+    // --- F. Transaction Reassignment (Single & Bulk) + Unlink (F103-004, F103-005) ---
 
-    suspend fun previewBulkReassignment(
+    private suspend fun buildBulkReassignmentPreviewLocked(
         expenseIds: List<Int>,
-        destinationAccountId: String
-    ): Result<BulkReassignmentPreview> = try {
+        destinationAccountId: String,
+        allowEvidenceConflictOverride: Boolean = false
+    ): BulkReassignmentPreview {
         val uniqueIds = expenseIds.distinct().sorted()
         val dest = accountRepository.getById(destinationAccountId)
         val destRejected = dest != null && (accountRepository.isRejected(dest.id) || accountRepository.findMatchingRejection(dest) != null)
 
-        val expenses = if (uniqueIds.isEmpty()) emptyList() else expenseDao.getExpensesByIds(uniqueIds)
+        val expenses = if (uniqueIds.isEmpty()) emptyList() else expenseDao.getExpensesByIds(uniqueIds).sortedBy { it.id }
         val byId = expenses.associateBy { it.id }
-        val obsByTx = effectiveBalanceDao?.let { dao ->
-            uniqueIds.chunked(900).flatMap { dao.getObservationsForTransactions(it) }.groupBy { it.transactionId }
+        val obsList = effectiveBalanceDao?.let { dao ->
+            uniqueIds.chunked(900).flatMap { dao.getObservationsForTransactions(it) }
         }.orEmpty()
+        val obsByTx = obsList.groupBy { it.transactionId }
+        val nonManualObsIds = obsList
+            .filter { BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual != true }
+            .map { it.id }
+            .sorted()
 
-        var eligible = 0
-        var blocked = 0
-        var conflict = 0
+        val eligibleIds = mutableListOf<Int>()
+        val blockedIds = mutableListOf<Int>()
+        val conflictIds = mutableListOf<Int>()
+        val relImpactIds = mutableListOf<Int>()
         var obsChanges = 0
-        var relChanges = 0
         val sources = linkedSetOf<String>()
         val blockedReasons = linkedMapOf<Int, AccountManagementErrorCode>()
 
@@ -433,15 +559,19 @@ class AccountOwnershipService(
             val exp = byId[id]
             when {
                 dest == null -> {
-                    blocked++
+                    blockedIds.add(id)
                     blockedReasons[id] = AccountManagementErrorCode.ACCOUNT_NOT_FOUND
                 }
                 destRejected -> {
-                    blocked++
+                    blockedIds.add(id)
                     blockedReasons[id] = AccountManagementErrorCode.ACCOUNT_REJECTED
                 }
                 exp == null -> {
-                    blocked++
+                    blockedIds.add(id)
+                    blockedReasons[id] = AccountManagementErrorCode.REASSIGNMENT_BLOCKED
+                }
+                exp.accountId == dest.id -> {
+                    blockedIds.add(id)
                     blockedReasons[id] = AccountManagementErrorCode.REASSIGNMENT_BLOCKED
                 }
                 else -> {
@@ -449,38 +579,57 @@ class AccountOwnershipService(
                     val direction = directionOf(exp)
                     val evidenceConflict = !exp.rawText.isNullOrBlank() &&
                         AccountBalanceObservationRecorder.hasConflictingAccountEvidence(exp.rawText!!, dest, direction)
-                    if (evidenceConflict) conflict++
-                    if (exp.accountId != dest.id) {
-                        eligible++
+                    if (evidenceConflict) {
+                        conflictIds.add(id)
+                    }
+                    if (evidenceConflict && !allowEvidenceConflictOverride) {
+                        blockedIds.add(id)
+                        blockedReasons[id] = AccountManagementErrorCode.IDENTITY_CONFLICT
+                    } else {
+                        eligibleIds.add(id)
                         obsChanges += obsByTx[id].orEmpty().count {
                             BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual != true
                         }
                         if (TransactionRelationshipType.isInternal(exp.relationshipType)) {
-                            relChanges++
+                            relImpactIds.add(id)
                         }
-                    } else {
-                        blocked++
-                        blockedReasons[id] = AccountManagementErrorCode.REASSIGNMENT_BLOCKED
                     }
                 }
             }
         }
         val fp = computeBulkFingerprint(uniqueIds, destinationAccountId, byId, obsChanges)
-        Result.success(
-            BulkReassignmentPreview(
-                selectedExpenseIds = uniqueIds,
-                destinationAccountId = destinationAccountId,
-                selectedCount = uniqueIds.size,
-                eligibleCount = eligible,
-                blockedCount = blocked,
-                conflictCount = conflict,
-                sourceAccountIds = sources,
-                expectedObservationChanges = obsChanges,
-                expectedRelationshipChanges = relChanges,
-                blockedReasons = blockedReasons,
-                previewFingerprint = fp
-            )
+        val snapshot = BulkReassignmentPreviewSnapshot(
+            destinationAccount = dest,
+            isDestinationRejected = destRejected,
+            selectedExpenses = expenses.map { it.toSnapshot() },
+            nonManualObservationIds = nonManualObsIds
         )
+        return BulkReassignmentPreview(
+            selectedExpenseIds = uniqueIds,
+            destinationAccountId = destinationAccountId,
+            selectedCount = uniqueIds.size,
+            eligibleCount = eligibleIds.size,
+            blockedCount = blockedIds.size,
+            conflictCount = conflictIds.size,
+            sourceAccountIds = sources,
+            expectedObservationChanges = obsChanges,
+            expectedRelationshipChanges = relImpactIds.size,
+            blockedReasons = blockedReasons,
+            previewFingerprint = fp,
+            eligibleExpenseIds = eligibleIds,
+            blockedExpenseIds = blockedIds,
+            conflictingExpenseIds = conflictIds,
+            relationshipImpactIds = relImpactIds,
+            snapshot = snapshot
+        )
+    }
+
+    suspend fun previewBulkReassignment(
+        expenseIds: List<Int>,
+        destinationAccountId: String,
+        allowEvidenceConflictOverride: Boolean = false
+    ): Result<BulkReassignmentPreview> = try {
+        Result.success(buildBulkReassignmentPreviewLocked(expenseIds, destinationAccountId, allowEvidenceConflictOverride))
     } catch (ce: CancellationException) {
         throw ce
     } catch (e: Exception) {
@@ -500,27 +649,101 @@ class AccountOwnershipService(
     suspend fun bulkReassignTransactions(
         expenseIds: List<Int>,
         destinationAccountId: String,
-        expectedPreview: BulkReassignmentPreview? = null
+        expectedPreview: BulkReassignmentPreview? = null,
+        eligibleOnly: Boolean = false,
+        allowEvidenceConflictOverride: Boolean = false
     ): Result<Int> {
         val uniqueIds = expenseIds.distinct().sorted()
         if (uniqueIds.isEmpty()) return Result.success(0)
 
-        val currentPreview = previewBulkReassignment(uniqueIds, destinationAccountId).getOrElse { return Result.failure(it) }
-        if (expectedPreview != null && currentPreview.previewFingerprint != expectedPreview.previewFingerprint) {
-            return Result.failure(
-                AccountManagementException(
-                    AccountManagementErrorCode.STALE_PREVIEW,
-                    "Selected transactions changed since preview was generated"
-                )
+        var targetIdsForRecovery: List<Int> = emptyList()
+        var committedDest: KnownFinancialAccount? = null
+        val txResult = runResultTransaction {
+            // F103-004 & F103-005: Shared policy + exact structural preview revalidation INSIDE ONE Room transaction!
+            val currentPreview = buildBulkReassignmentPreviewLocked(
+                uniqueIds, destinationAccountId, allowEvidenceConflictOverride
             )
+            if (expectedPreview != null) {
+                if (expectedPreview.snapshot == null || expectedPreview.snapshot != currentPreview.snapshot) {
+                    throw AccountManagementException(
+                        AccountManagementErrorCode.STALE_PREVIEW,
+                        "Selected transactions or destination changed since preview was generated"
+                    )
+                }
+            }
+            val dest = currentPreview.snapshot!!.destinationAccount
+                ?: throw AccountManagementException(AccountManagementErrorCode.ACCOUNT_NOT_FOUND, "Destination account not found")
+            if (currentPreview.snapshot.isDestinationRejected) {
+                throw AccountManagementException(AccountManagementErrorCode.ACCOUNT_REJECTED, "Cannot reassign to rejected account")
+            }
+            if (!eligibleOnly && currentPreview.blockedCount > 0) {
+                val firstCode = currentPreview.blockedReasons.values.firstOrNull()
+                    ?: AccountManagementErrorCode.REASSIGNMENT_BLOCKED
+                throw AccountManagementException(
+                    firstCode,
+                    "Selection contains ${currentPreview.blockedCount} blocked transaction(s); resolve or pass eligibleOnly=true"
+                )
+            }
+            val targetIds = currentPreview.eligibleExpenseIds
+            if (targetIds.isEmpty()) {
+                // Never upgrade destination or mutate anything when zero transactions are eligible!
+                return@runResultTransaction 0
+            }
+
+            // 1. Mandatory non-manual observation invalidation ONLY for eligible transactions (never blocked!).
+            effectiveBalanceDao?.let { balDao ->
+                balDao.deleteNonManualObservationsForTransactions(targetIds)
+            }
+
+            // 2. Atomic update + strict affected row-count validation!
+            val updatedRows = expenseDao.bulkUpdateAccountId(targetIds, dest.id)
+            if (updatedRows != targetIds.size) {
+                throw AccountManagementException(
+                    AccountManagementErrorCode.DATABASE_FAILURE,
+                    "Bulk reassignment row count mismatch (expected ${targetIds.size}, updated $updatedRows)"
+                )
+            }
+
+            // 3. Upgrade destination to USER_CONFIRMED only when at least 1 transaction moved.
+            val upgraded = dest.copy(
+                source = AccountSource.USER_CONFIRMED,
+                confidence = IdentityConfidence.HIGH,
+                updatedAt = System.currentTimeMillis()
+            )
+            committedDest = if (database != null) {
+                accountRepository.upsertInTransaction(upgraded)
+            } else {
+                accountRepository.upsert(upgraded)
+            }
+            targetIdsForRecovery = targetIds
+            updatedRows
         }
-        val dest = accountRepository.getById(destinationAccountId)
-            ?: return Result.failure(AccountManagementException(AccountManagementErrorCode.ACCOUNT_NOT_FOUND, "Destination account not found"))
-        if (accountRepository.isRejected(dest.id) || accountRepository.findMatchingRejection(dest) != null) {
-            return Result.failure(AccountManagementException(AccountManagementErrorCode.ACCOUNT_REJECTED, "Cannot reassign to rejected account"))
+
+        if (txResult.isSuccess && targetIdsForRecovery.isNotEmpty()) {
+            val dest = committedDest
+            val balDao = effectiveBalanceDao
+            if (dest != null && balDao != null) {
+                var needsGlobalFallback = false
+                for (id in targetIdsForRecovery) {
+                    val exp = expenseDao.getExpenseById(id) ?: continue
+                    val outcome = AccountBalanceObservationRecorder.recoverFromExpenseDetailed(
+                        dao = balDao,
+                        account = dest,
+                        expense = exp,
+                        accountRepository = accountRepository
+                    )
+                    if (outcome is BalanceRecoveryOutcome.RetryableFailure) {
+                        needsGlobalFallback = true
+                    }
+                }
+                if (needsGlobalFallback) {
+                    StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                }
+            } else {
+                StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+            }
         }
-        return reconciliationManager.bulkReassign(uniqueIds, dest.id)
-            .recoverCatching { throw mapReconciliationError(it) }
+        return txResult
     }
 
     suspend fun unlinkTransaction(expenseId: Int): Result<Expense> {
@@ -532,6 +755,30 @@ class AccountOwnershipService(
 
     companion object {
         const val MAX_DISPLAY_NAME_LENGTH = 60
+
+        private fun Expense.toSnapshot(): ExpenseSnapshot = ExpenseSnapshot(
+            id = id,
+            accountId = accountId,
+            accountSuffix = accountSuffix,
+            type = type,
+            amountMinor = amountMinor,
+            dateMillis = dateMillis,
+            isPending = isPending,
+            rawText = rawText,
+            relationshipType = relationshipType,
+            relationshipId = relationshipId
+        )
+
+        private fun AccountBalanceObservation.toSnapshot(): ObservationSnapshot = ObservationSnapshot(
+            id = id,
+            accountId = accountId,
+            amountMinor = amountMinor,
+            balanceType = balanceType,
+            effectiveAtMillis = effectiveAtMillis,
+            observedAtMillis = observedAtMillis,
+            reconciliationState = reconciliationState,
+            note = note
+        )
 
         private fun directionOf(expense: Expense): TransactionDirection = when {
             expense.type.equals("Credit", ignoreCase = true) -> TransactionDirection.CREDIT

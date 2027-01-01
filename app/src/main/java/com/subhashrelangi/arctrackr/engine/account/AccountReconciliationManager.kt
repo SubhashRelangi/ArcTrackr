@@ -374,7 +374,10 @@ class AccountReconciliationManager(
                 }
             }
 
-            val count = expenseDao.bulkUpdateAccountId(expenseIds, newAccount.id)
+            val count = expenseDao.bulkUpdateAccountId(expenseIds.distinct(), newAccount.id)
+            if (count != expenseIds.distinct().size) {
+                throw IllegalStateException("Bulk reassign row count mismatch: expected ${expenseIds.distinct().size}, updated $count")
+            }
 
             val savedAccount = upsertRepo(
                 newAccount.copy(

@@ -113,6 +113,37 @@ class KnownFinancialAccountRepository(
         return merged
     }
 
+    /**
+     * Inserts a strictly NEW account inside an active Room transaction without ever merging into
+     * an existing canonical or legacy equivalent row (Phase 1.10.3 Batch 1.1 / F103-006).
+     */
+    internal fun insertNewStrictInTransaction(incoming: KnownFinancialAccount): KnownFinancialAccount {
+        val activeRejection = findMatchingRejectionLocked(
+            id = incoming.id,
+            institutionId = incoming.institutionId,
+            instrumentType = incoming.instrumentType,
+            accountSuffix = incoming.accountSuffix
+        )
+        if (activeRejection != null) {
+            throw AccountRejectedException(activeRejection.id)
+        }
+        if (dao.getById(incoming.id) != null) {
+            throw AccountIdentityConflictException("Account ${incoming.id} already exists")
+        }
+        val equivalents = findCanonicalEquivalentsLocked(
+            institutionId = incoming.institutionId,
+            instrumentType = incoming.instrumentType,
+            accountSuffix = incoming.accountSuffix
+        )
+        if (equivalents.isNotEmpty()) {
+            throw AccountIdentityConflictException(
+                "Proposed identity collides with existing canonical/legacy account record(s)"
+            )
+        }
+        dao.insert(incoming)
+        return incoming
+    }
+
     companion object {
         // RCS-004: Process-wide lock shared across all repository instances.
         private val PROCESS_WRITE_LOCK = Any()
