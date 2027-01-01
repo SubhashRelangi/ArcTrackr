@@ -29,6 +29,35 @@ data class BalanceExtractionResult(
 )
 
 /**
+ * Typed outcome for targeted single-expense balance recovery (Phase 1.10.3 / F103-002).
+ *
+ * Explicitly separates legitimate no-op outcomes from retryable transient failures so callers
+ * only fall back to global recovery invalidation when a genuine retryable failure occurs.
+ */
+sealed class BalanceRecoveryOutcome {
+    data class Recovered(val insertedCount: Int) : BalanceRecoveryOutcome()
+    data class NoChange(val reason: NoChangeReason) : BalanceRecoveryOutcome()
+    data class RetryableFailure(val reason: RetryableFailureReason, val cause: Throwable? = null) : BalanceRecoveryOutcome()
+
+    enum class NoChangeReason {
+        INELIGIBLE_EXPENSE,
+        MISSING_ACCOUNT,
+        REJECTED_ACCOUNT,
+        UNSUPPORTED_INSTRUMENT,
+        NO_BALANCE_EVIDENCE,
+        OWNERSHIP_CONFLICT,
+        AMBIGUOUS_BALANCE,
+        ALREADY_CURRENT,
+        STALE_SNAPSHOT
+    }
+
+    enum class RetryableFailureReason {
+        PARSER_FAILURE,
+        DATABASE_FAILURE
+    }
+}
+
+/**
  * Extracts and persists verified balance / limit observations from parsed [StructuredTransactionCandidate]s
  * (Phase 1.9.4, FIN-044 / Phase 1.10.2 Batch 3 & 3.1, AID-008, BR-002, BR-006).
  *
@@ -246,27 +275,50 @@ object AccountBalanceObservationRecorder {
      * Uses atomic conditional SQLite insert (`insertObservationIfEligible`) when recovering
      * persisted expenses so concurrent reassignment/rejection/editing cannot attach stale observations.
      */
-    suspend fun recoverFromExpense(
+    /**
+     * Typed variant of [recoverFromExpense] distinguishing retryable transient failures from
+     * legitimate no-op outcomes (Phase 1.10.3 / F103-002).
+     * Always propagates [kotlinx.coroutines.CancellationException].
+     */
+    suspend fun recoverFromExpenseDetailed(
         dao: AccountBalanceDao,
         account: KnownFinancialAccount,
         expense: Expense,
         accountRepository: KnownFinancialAccountRepository? = null
-    ): Int {
-        if (expense.isPending || expense.type.equals("Unknown", ignoreCase = true)) return 0
-        if (expense.accountId != account.id) return 0
-        if (account.instrumentType == InstrumentType.UNKNOWN) return 0
-        if (accountRepository != null) {
-            if (accountRepository.isRejected(account.id)) return 0
-            if (accountRepository.findMatchingRejection(account) != null) return 0
-            if (accountRepository.getById(account.id) == null) return 0
+    ): BalanceRecoveryOutcome {
+        if (expense.isPending || expense.type.equals("Unknown", ignoreCase = true)) {
+            return BalanceRecoveryOutcome.NoChange(BalanceRecoveryOutcome.NoChangeReason.INELIGIBLE_EXPENSE)
         }
-        val raw = expense.rawText?.takeIf { it.isNotBlank() } ?: return 0
+        if (expense.accountId != account.id) {
+            return BalanceRecoveryOutcome.NoChange(BalanceRecoveryOutcome.NoChangeReason.INELIGIBLE_EXPENSE)
+        }
+        if (account.instrumentType == InstrumentType.UNKNOWN) {
+            return BalanceRecoveryOutcome.NoChange(BalanceRecoveryOutcome.NoChangeReason.UNSUPPORTED_INSTRUMENT)
+        }
+        if (accountRepository != null) {
+            try {
+                if (accountRepository.isRejected(account.id) || accountRepository.findMatchingRejection(account) != null) {
+                    return BalanceRecoveryOutcome.NoChange(BalanceRecoveryOutcome.NoChangeReason.REJECTED_ACCOUNT)
+                }
+                if (accountRepository.getById(account.id) == null) {
+                    return BalanceRecoveryOutcome.NoChange(BalanceRecoveryOutcome.NoChangeReason.MISSING_ACCOUNT)
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                return BalanceRecoveryOutcome.RetryableFailure(BalanceRecoveryOutcome.RetryableFailureReason.DATABASE_FAILURE, e)
+            }
+        }
+        val raw = expense.rawText?.takeIf { it.isNotBlank() }
+            ?: return BalanceRecoveryOutcome.NoChange(BalanceRecoveryOutcome.NoChangeReason.NO_BALANCE_EVIDENCE)
         val direction = when {
             expense.type.equals("Credit", ignoreCase = true) -> TransactionDirection.CREDIT
             expense.type.equals("Debit", ignoreCase = true) -> TransactionDirection.DEBIT
             else -> TransactionDirection.UNKNOWN
         }
-        if (hasConflictingAccountEvidence(raw, account, direction)) return 0
+        if (hasConflictingAccountEvidence(raw, account, direction)) {
+            return BalanceRecoveryOutcome.NoChange(BalanceRecoveryOutcome.NoChangeReason.OWNERSHIP_CONFLICT)
+        }
 
         val key = expense.notificationKey.takeIf { it.isNotBlank() } ?: "exp_${expense.id}"
         val candidate = try {
@@ -277,14 +329,16 @@ object AccountBalanceObservationRecorder {
                 text = raw
             )
             val normalized = com.subhashrelangi.arctrackr.engine.pipeline.NotificationNormalizer.normalize(captured)
-                ?: return 0
+                ?: return BalanceRecoveryOutcome.NoChange(BalanceRecoveryOutcome.NoChangeReason.NO_BALANCE_EVIDENCE)
             StructuredTransactionExtractor.extractDirect(normalized)
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
-        } catch (_: Exception) {
-            return 0
+        } catch (e: Exception) {
+            return BalanceRecoveryOutcome.RetryableFailure(BalanceRecoveryOutcome.RetryableFailureReason.PARSER_FAILURE, e)
         }
-        if (candidate.secondaryAmounts.isEmpty()) return 0
+        if (candidate.secondaryAmounts.isEmpty()) {
+            return BalanceRecoveryOutcome.NoChange(BalanceRecoveryOutcome.NoChangeReason.NO_BALANCE_EVIDENCE)
+        }
         val aligned = candidate.copy(
             transactionTimestamp = expense.dateMillis,
             timestampPrecision = com.subhashrelangi.arctrackr.engine.pipeline.TimestampPrecision.fromName(expense.timestampPrecision)
@@ -296,39 +350,74 @@ object AccountBalanceObservationRecorder {
             source = expense.source.ifBlank { "SMS_HISTORY" },
             isCreditCard = account.instrumentType == InstrumentType.CARD
         )
+        if (extraction.observations.isEmpty()) {
+            return if (extraction.ambiguousTypes.isNotEmpty()) {
+                BalanceRecoveryOutcome.NoChange(BalanceRecoveryOutcome.NoChangeReason.AMBIGUOUS_BALANCE)
+            } else {
+                BalanceRecoveryOutcome.NoChange(BalanceRecoveryOutcome.NoChangeReason.NO_BALANCE_EVIDENCE)
+            }
+        }
         val canonicalInst = CanonicalInstitutionRegistry.canonicalStorageId(account.institutionId, account.instrumentType)
         var inserted = 0
+        var dupCount = 0
+        var staleCount = 0
         for (obs in extraction.observations) {
-            val rowId = dao.insertObservationIfEligible(
-                id = obs.id,
-                accountId = obs.accountId,
-                amountMinor = obs.amountMinor,
-                balanceType = obs.balanceType,
-                reliability = obs.reliability,
-                source = obs.source,
-                sourceKey = obs.sourceKey,
-                transactionId = expense.id,
-                effectiveAtMillis = obs.effectiveAtMillis,
-                observedAtMillis = obs.observedAtMillis,
-                timestampPrecision = obs.timestampPrecision,
-                reconciliationState = obs.reconciliationState,
-                discrepancyMinor = obs.discrepancyMinor,
-                note = obs.note,
-                expectedRawText = raw,
-                expectedInstrumentType = account.instrumentType.name,
-                expectedType = expense.type,
-                expectedDateMillis = expense.dateMillis,
-                expectedNotificationKey = expense.notificationKey,
-                expectedInstitutionId = account.institutionId,
-                expectedAccountSuffix = account.accountSuffix,
-                expectedCanonicalInstitutionId = canonicalInst,
-                expectedExpenseAccountSuffix = expense.accountSuffix,
-                expectedTimestampPrecision = expense.timestampPrecision,
-                expectedSource = expense.source
-            )
-            if (rowId > 0L) inserted++
+            try {
+                val rowId = dao.insertObservationIfEligible(
+                    id = obs.id,
+                    accountId = obs.accountId,
+                    amountMinor = obs.amountMinor,
+                    balanceType = obs.balanceType,
+                    reliability = obs.reliability,
+                    source = obs.source,
+                    sourceKey = obs.sourceKey,
+                    transactionId = expense.id,
+                    effectiveAtMillis = obs.effectiveAtMillis,
+                    observedAtMillis = obs.observedAtMillis,
+                    timestampPrecision = obs.timestampPrecision,
+                    reconciliationState = obs.reconciliationState,
+                    discrepancyMinor = obs.discrepancyMinor,
+                    note = obs.note,
+                    expectedRawText = raw,
+                    expectedInstrumentType = account.instrumentType.name,
+                    expectedType = expense.type,
+                    expectedDateMillis = expense.dateMillis,
+                    expectedNotificationKey = expense.notificationKey,
+                    expectedInstitutionId = account.institutionId,
+                    expectedAccountSuffix = account.accountSuffix,
+                    expectedCanonicalInstitutionId = canonicalInst,
+                    expectedExpenseAccountSuffix = expense.accountSuffix,
+                    expectedTimestampPrecision = expense.timestampPrecision,
+                    expectedSource = expense.source
+                )
+                if (rowId > 0L) {
+                    inserted++
+                } else {
+                    val exists = dao.countObservationForKey(obs.accountId, obs.sourceKey, obs.balanceType) > 0
+                    if (exists) dupCount++ else staleCount++
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                return BalanceRecoveryOutcome.RetryableFailure(BalanceRecoveryOutcome.RetryableFailureReason.DATABASE_FAILURE, e)
+            }
         }
-        return inserted
+        return when {
+            inserted > 0 -> BalanceRecoveryOutcome.Recovered(inserted)
+            staleCount > 0 -> BalanceRecoveryOutcome.NoChange(BalanceRecoveryOutcome.NoChangeReason.STALE_SNAPSHOT)
+            dupCount > 0 -> BalanceRecoveryOutcome.NoChange(BalanceRecoveryOutcome.NoChangeReason.ALREADY_CURRENT)
+            else -> BalanceRecoveryOutcome.NoChange(BalanceRecoveryOutcome.NoChangeReason.NO_BALANCE_EVIDENCE)
+        }
+    }
+
+    suspend fun recoverFromExpense(
+        dao: AccountBalanceDao,
+        account: KnownFinancialAccount,
+        expense: Expense,
+        accountRepository: KnownFinancialAccountRepository? = null
+    ): Int = when (val outcome = recoverFromExpenseDetailed(dao, account, expense, accountRepository)) {
+        is BalanceRecoveryOutcome.Recovered -> outcome.insertedCount
+        else -> 0
     }
 
     suspend fun recoverFromExpenses(

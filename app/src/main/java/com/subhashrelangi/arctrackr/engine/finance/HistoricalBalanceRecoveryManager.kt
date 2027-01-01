@@ -481,8 +481,33 @@ class HistoricalBalanceRecoveryManager(
         if (account.instrumentType == InstrumentType.UNKNOWN) {
             return SingleOutcome(unsupportedInstrument = 1)
         }
-        val raw = expense.rawText?.takeIf { it.isNotBlank() }
-            ?: return SingleOutcome(missingEvidence = 1)
+        val raw = expense.rawText?.takeIf { it.isNotBlank() } ?: run {
+            val fallbackKey = expense.notificationKey.takeIf { it.isNotBlank() } ?: "exp_${expense.id}"
+            val staleObs = existingForTx.filter { obs ->
+                obs.accountId == account.id &&
+                    obs.sourceKey == fallbackKey &&
+                    BalanceObservationType.fromNameOrNull(obs.balanceType)?.isManual != true
+            }
+            if (staleObs.isNotEmpty() && expense.rawText != null) {
+                try {
+                    accountBalanceDao.deleteNonManualObservationsForTxIfMatches(
+                        transactionId = expense.id,
+                        accountId = account.id,
+                        sourceKey = fallbackKey,
+                        expectedRawText = expense.rawText!!,
+                        expectedType = expense.type,
+                        expectedDateMillis = expense.dateMillis,
+                        expectedNotificationKey = expense.notificationKey,
+                        expectedExpenseAccountSuffix = expense.accountSuffix
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    return SingleOutcome(missingEvidence = 1, databaseFailure = 1)
+                }
+            }
+            return SingleOutcome(missingEvidence = 1)
+        }
 
         val sourceKey = expense.notificationKey.takeIf { it.isNotBlank() } ?: "exp_${expense.id}"
         val isCreditCard = account.instrumentType == InstrumentType.CARD

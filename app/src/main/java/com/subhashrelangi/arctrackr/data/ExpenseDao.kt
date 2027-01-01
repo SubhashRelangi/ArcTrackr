@@ -531,7 +531,7 @@ interface ExpenseDao {
           AND accountId IS NOT NULL
           AND isPending = 0
           AND rawText IS NOT NULL
-          AND rawText != ''
+          AND TRIM(rawText, ' ' || char(9) || char(10) || char(13)) != ''
         ORDER BY id ASC
         LIMIT :limit
     """)
@@ -545,7 +545,7 @@ interface ExpenseDao {
         WHERE accountId IS NOT NULL
           AND isPending = 0
           AND rawText IS NOT NULL
-          AND rawText != ''
+          AND TRIM(rawText, ' ' || char(9) || char(10) || char(13)) != ''
     """)
     suspend fun getRecoverableExpenseCount(): Int
 

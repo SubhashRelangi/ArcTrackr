@@ -188,12 +188,16 @@ class AccountReconciliationManager(
             val balDao = balanceDao()
             if (targetAccount != null && balDao != null) {
                 try {
-                    AccountBalanceObservationRecorder.recoverFromExpense(
+                    val outcome = AccountBalanceObservationRecorder.recoverFromExpenseDetailed(
                         dao = balDao,
                         account = targetAccount,
                         expense = assigned,
                         accountRepository = knownAccountRepo
                     )
+                    if (outcome is com.subhashrelangi.arctrackr.engine.finance.BalanceRecoveryOutcome.RetryableFailure) {
+                        SecureLogger.w(TAG, "Post-assign balance recovery deferred: ${outcome.reason}")
+                        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                    }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (e: Exception) {
@@ -250,12 +254,16 @@ class AccountReconciliationManager(
             val balDao = balanceDao()
             if (targetAccount != null && balDao != null) {
                 try {
-                    AccountBalanceObservationRecorder.recoverFromExpense(
+                    val outcome = AccountBalanceObservationRecorder.recoverFromExpenseDetailed(
                         dao = balDao,
                         account = targetAccount,
                         expense = reassigned,
                         accountRepository = knownAccountRepo
                     )
+                    if (outcome is com.subhashrelangi.arctrackr.engine.finance.BalanceRecoveryOutcome.RetryableFailure) {
+                        SecureLogger.w(TAG, "Post-reassign balance recovery deferred: ${outcome.reason}")
+                        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                    }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (e: Exception) {

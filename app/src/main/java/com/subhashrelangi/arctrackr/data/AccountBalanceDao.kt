@@ -267,7 +267,7 @@ interface AccountBalanceDao {
                     AND e.type != 'Unknown'
                     AND e.accountId = account_balance_observations.accountId
                     AND e.rawText IS NOT NULL
-                    AND e.rawText != ''
+                    AND TRIM(e.rawText, ' ' || char(9) || char(10) || char(13)) != ''
                     AND (
                         account_balance_observations.sourceKey IS NULL
                         OR account_balance_observations.sourceKey = CASE

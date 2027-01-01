@@ -251,12 +251,15 @@ class TransactionManager(
                     val repo = KnownFinancialAccountRepository(db.knownFinancialAccountDao(), db.rejectedFinancialAccountDao())
                     val acct = repo.getById(targetAcctId)
                     if (acct != null) {
-                        AccountBalanceObservationRecorder.recoverFromExpense(
+                        val outcome = AccountBalanceObservationRecorder.recoverFromExpenseDetailed(
                             dao = balDao,
                             account = acct,
                             expense = updated,
                             accountRepository = repo
                         )
+                        if (outcome is com.subhashrelangi.arctrackr.engine.finance.BalanceRecoveryOutcome.RetryableFailure) {
+                            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                        }
                     }
                 } catch (ce: CancellationException) {
                     throw ce
