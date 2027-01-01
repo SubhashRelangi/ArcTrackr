@@ -64,6 +64,9 @@ data class PortfolioBalanceSummary(
     val unknownLiquidAccountCount: Int,
     val trackedCardCount: Int,
     val knownCardCount: Int,
+    val unknownCardCount: Int = 0,
+    val isPartialAssetCoverage: Boolean = false,
+    val isPartialLiabilityCoverage: Boolean = false,
     val isPartialCoverage: Boolean
 )
 
@@ -381,17 +384,34 @@ object HybridAccountBalanceEngine {
         }
 
         val knownCards = cardAccounts.filter { it.isKnown }
+        val unknownCardCount = cardAccounts.size - knownCards.size
         val liabilityTotal: Long? = if (knownCards.isEmpty()) null else knownCards.fold<ComputedAccountBalance, Long?>(0L) { acc, item ->
             val b = item.balancePaise
             if (acc == null || b == null) null else checkedAdd(acc, b)
         }
 
-        val netWorth: Long? = if (liquidTotal != null) {
-            if (liabilityTotal != null) checkedSubtract(liquidTotal, liabilityTotal) else liquidTotal
-        } else null
+        val partialAssets = unknownLiquidCount > 0 || (liquidAccounts.isNotEmpty() && liquidTotal == null)
+        val partialLiabilities = unknownCardCount > 0 || (cardAccounts.isNotEmpty() && liabilityTotal == null)
 
-        val totalLimit = cardAccounts.mapNotNull { it.creditLimitPaise }.takeIf { it.isNotEmpty() }?.sum()
-        val totalAvailCredit = cardAccounts.mapNotNull { it.availableCreditPaise }.takeIf { it.isNotEmpty() }?.sum()
+        // Complete net worth is strictly NULL whenever ANY tracked liquid asset OR liability account is unknown (Fix 5).
+        val netWorth: Long? = when {
+            partialAssets || partialLiabilities -> null
+            liquidTotal == null && cardAccounts.isEmpty() -> null
+            liquidTotal != null && cardAccounts.isEmpty() -> liquidTotal
+            liquidTotal != null && liabilityTotal != null -> checkedSubtract(liquidTotal, liabilityTotal)
+            liquidTotal == null && liabilityTotal != null && liquidAccounts.isEmpty() -> checkedSubtract(0L, liabilityTotal)
+            else -> null
+        }
+
+        // Overflow-safe aggregation for credit limits and available credit (Fix 5).
+        val limitValues = cardAccounts.mapNotNull { it.creditLimitPaise }
+        val totalLimit: Long? = if (limitValues.isEmpty()) null else limitValues.fold<Long, Long?>(0L) { acc, v ->
+            if (acc == null) null else checkedAdd(acc, v)
+        }
+        val availValues = cardAccounts.mapNotNull { it.availableCreditPaise }
+        val totalAvailCredit: Long? = if (availValues.isEmpty()) null else availValues.fold<Long, Long?>(0L) { acc, v ->
+            if (acc == null) null else checkedAdd(acc, v)
+        }
 
         return PortfolioBalanceSummary(
             accountBalances = computed,
@@ -405,7 +425,10 @@ object HybridAccountBalanceEngine {
             unknownLiquidAccountCount = unknownLiquidCount,
             trackedCardCount = cardAccounts.size,
             knownCardCount = knownCards.size,
-            isPartialCoverage = unknownLiquidCount > 0 || knownCards.size < cardAccounts.size
+            unknownCardCount = unknownCardCount,
+            isPartialAssetCoverage = partialAssets,
+            isPartialLiabilityCoverage = partialLiabilities,
+            isPartialCoverage = partialAssets || partialLiabilities
         )
     }
 
