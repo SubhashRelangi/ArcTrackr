@@ -131,7 +131,8 @@ enum class AccountRegistrationReason {
     COUNTERPARTY_ONLY_EVIDENCE,
     UNCONFIRMED_WALLET,
     LOW_CONFIDENCE_IDENTITY,
-    EXISTING_IDENTITY_CONFLICT
+    EXISTING_IDENTITY_CONFLICT,
+    USER_REJECTED_ACCOUNT
 }
 
 /**
@@ -187,17 +188,19 @@ object AccountRegistrationPolicy {
         repository: KnownFinancialAccountRepository? = null
     ): AccountRegistrationEvaluation {
         val existingAll = repository?.getAll()
-        return evaluateWithSnapshot(identity, lifecycleOutcome, existingAll)
+        val rejectedIds = repository?.getRejectedIds().orEmpty()
+        return evaluateWithSnapshot(identity, lifecycleOutcome, existingAll, rejectedIds)
     }
 
     /**
      * Evaluates an extracted [FinancialAccountIdentity] against a pre-fetched registry snapshot
-     * (pure, deterministic, side-effect free).
+     * and optional rejected identity IDs (pure, deterministic, side-effect free).
      */
     fun evaluateWithSnapshot(
         identity: FinancialAccountIdentity,
         lifecycleOutcome: AccountRegistrationLifecycleOutcome,
-        existingAccounts: List<KnownFinancialAccount>?
+        existingAccounts: List<KnownFinancialAccount>?,
+        rejectedAccountIds: Set<String> = emptySet()
     ): AccountRegistrationEvaluation {
         val isValidTx = lifecycleOutcome.isValidTransaction
         val bankEv = identity.effectiveBankEvidence()
@@ -319,9 +322,27 @@ object AccountRegistrationPolicy {
             InstrumentType.UNKNOWN -> null
         }
 
+        // AID-006: Persistent explicit user rejection overrides ALL automatic/inferred lifecycle outcomes.
+        // Only an explicit USER_CONFIRMED action may restore a rejected identity.
+        val isExplicitlyRejected = lifecycleOutcome != AccountRegistrationLifecycleOutcome.USER_CONFIRMED &&
+            candidateAccountId != null &&
+            candidateAccountId in rejectedAccountIds
+        if (isExplicitlyRejected) {
+            return AccountRegistrationEvaluation(
+                isValidTransaction = isValidTx,
+                ownershipLevel = ownershipLevel,
+                existingAccountMatch = ExistingAccountMatchDecision.None,
+                registrationDecision = RegistrationDecision.DENY,
+                reasons = listOf(AccountRegistrationReason.USER_REJECTED_ACCOUNT),
+                requiresUserReview = isValidTx,
+                candidateAccountId = null,
+                normalizedSuffix = safeSuffix?.takeIf { it.isNotBlank() }
+            )
+        }
+
         // Decision 3: Evaluate existing account match independently.
         val existingMatch: ExistingAccountMatchDecision = resolveExistingMatch(
-            existingAccounts = existingAccounts,
+            existingAccounts = existingAccounts?.filterNot { it.id in rejectedAccountIds },
             candidateAccountId = candidateAccountId,
             effectiveInstrument = effectiveInstrument,
             normalizedInstId = normalizedInstId,

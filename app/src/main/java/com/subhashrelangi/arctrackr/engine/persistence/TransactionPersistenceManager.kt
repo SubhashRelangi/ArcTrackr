@@ -111,7 +111,10 @@ object TransactionPersistenceManager {
         val stale = prev !== database || !prev.isOpen
         if (stale) {
             boundDatabase = database
-            val accountRepo = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(database.knownFinancialAccountDao())
+            val accountRepo = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(
+                database.knownFinancialAccountDao(),
+                database.rejectedFinancialAccountDao()
+            )
             matcher = KnownFinancialAccountMatcher(accountRepo)
             categoryDao = database.transactionCategoryDao()
             accountBalanceDao = database.accountBalanceDao()
@@ -121,7 +124,10 @@ object TransactionPersistenceManager {
             return
         }
         if (matcher == null) {
-            val accountRepo = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(database.knownFinancialAccountDao())
+            val accountRepo = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(
+                database.knownFinancialAccountDao(),
+                database.rejectedFinancialAccountDao()
+            )
             matcher = KnownFinancialAccountMatcher(accountRepo)
         }
         if (categoryDao == null) {
@@ -586,9 +592,9 @@ object TransactionPersistenceManager {
             null
         } ?: return result
 
-        // Verify persisted account actually exists before linking Expense.accountId.
+        // Verify persisted account actually exists and is not rejected before linking Expense.accountId.
         val repo = accountSynchronizer.repository ?: return result
-        if (repo.getById(syncedAccount.id) == null) return result
+        if (repo.isRejected(syncedAccount.id) || repo.getById(syncedAccount.id) == null) return result
 
         return when (result) {
             is ExpensePersistenceResult.Inserted -> {
@@ -757,6 +763,7 @@ object TransactionPersistenceManager {
         accountRepository: com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository?
     ): String? {
         if (rawAccountId.isNullOrBlank() || accountRepository == null) return null
+        if (accountRepository.isRejected(rawAccountId)) return null
         return if (accountRepository.getById(rawAccountId) != null) rawAccountId else null
     }
 
@@ -1114,6 +1121,7 @@ object TransactionPersistenceManager {
         // Historical/provisional imports may carry an inferred accountId before registration; skip
         // balance observation attachment rather than rolling back a legitimate transaction.
         if (db != null) {
+            if (db.rejectedFinancialAccountDao().isRejected(acctId)) return
             if (db.knownFinancialAccountDao().getById(acctId) == null) return
         }
         val isCreditCard = candidate.accountEnrichment?.instrumentType == InstrumentType.CARD ||

@@ -39,6 +39,7 @@ class KnownFinancialAccountMatcher(
         // 1. Digital Wallet Matching (Zero Suffix required)
         if (instrumentType == InstrumentType.WALLET) {
             val allWallets = repo.findByInstrumentType(InstrumentType.WALLET)
+                .filterNot { repo.isRejected(it.id) }
             val candidates = if (!institutionId.isNullOrBlank()) {
                 val clean = institutionId.trim().lowercase()
                 allWallets.filter { it.institutionId != null && it.institutionId.equals(clean, ignoreCase = true) }
@@ -55,6 +56,7 @@ class KnownFinancialAccountMatcher(
         // 2. Liquid Cash Matching (Zero Suffix required)
         if (instrumentType == InstrumentType.CASH) {
             val allCash = repo.findByInstrumentType(InstrumentType.CASH)
+                .filterNot { repo.isRejected(it.id) }
             return when (allCash.size) {
                 0 -> KnownFinancialAccountMatchResult.Unmatched
                 1 -> KnownFinancialAccountMatchResult.Matched(allCash.first())
@@ -70,8 +72,9 @@ class KnownFinancialAccountMatcher(
             ?: suffix.filter { it.isDigit() }.takeIf { it.length >= 3 }
             ?: return KnownFinancialAccountMatchResult.NoAccountData
 
-        // Query repository for all accounts matching this suffix
+        // Query repository for all active (non-rejected) accounts matching this suffix
         val allWithSuffix = repo.findBySuffix(safeSuffix)
+            .filterNot { repo.isRejected(it.id) }
         if (allWithSuffix.isEmpty()) {
             return KnownFinancialAccountMatchResult.Unmatched
         }

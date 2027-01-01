@@ -126,6 +126,10 @@ class HistoricalSmsAccountRegistrySynchronizer(
                         )
                     }
                 }
+                // AID-006: Defense-in-depth rejection check under global lock.
+                if (repo.isRejected(candidate.id)) {
+                    return null
+                }
                 // RCS-001: Strictly create/update the destination account ONLY.
                 // Never bulk-reassign historical expenses from unknown_bank_account_<suffix>
                 // and never delete any existing account that may still own historical transactions.

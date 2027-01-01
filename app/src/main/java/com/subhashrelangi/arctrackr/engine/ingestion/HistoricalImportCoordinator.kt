@@ -984,7 +984,10 @@ object HistoricalImportCoordinator {
 
     private fun createEngine(app: Context): HistoricalImportEngine {
         val db = AppDatabase.getDatabase(app)
-        val accountRepo = KnownFinancialAccountRepository(db.knownFinancialAccountDao())
+        val accountRepo = KnownFinancialAccountRepository(
+            db.knownFinancialAccountDao(),
+            db.rejectedFinancialAccountDao()
+        )
         val synchronizer = HistoricalSmsAccountRegistrySynchronizer(accountRepo, db.expenseDao())
         return HistoricalImportEngine(
             expenseDao = db.expenseDao(),

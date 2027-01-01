@@ -659,7 +659,10 @@ class HistoricalSmsImportManager(
             smsReader: SmsReader = SmsReader.create(context),
             database: AppDatabase = AppDatabase.getDatabase(context)
         ): HistoricalSmsImportManager {
-            val accountRepo = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(database.knownFinancialAccountDao())
+            val accountRepo = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(
+                database.knownFinancialAccountDao(),
+                database.rejectedFinancialAccountDao()
+            )
             val synchronizer = HistoricalSmsAccountRegistrySynchronizer(accountRepo, database.expenseDao())
             return HistoricalSmsImportManager(
                 smsReader = smsReader,
