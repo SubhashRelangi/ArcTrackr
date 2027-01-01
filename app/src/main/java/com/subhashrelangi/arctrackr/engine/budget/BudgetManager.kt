@@ -3,8 +3,11 @@ package com.subhashrelangi.arctrackr.engine.budget
 import com.subhashrelangi.arctrackr.data.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Calendar
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 
 /**
@@ -24,6 +27,15 @@ class BudgetManager(
     private val categoryDao: TransactionCategoryDao? = null,
     private val alertNotifier: BudgetAlertNotifier? = null
 ) {
+
+    companion object {
+        // Process-wide per-(budgetId, periodStart) locks serialize alert evaluation across
+        // multiple BudgetManager instances without holding a DB transaction open during notify().
+        private val alertLocks = ConcurrentHashMap<String, Mutex>()
+
+        private fun lockFor(stateId: String): Mutex =
+            alertLocks.getOrPut(stateId) { Mutex() }
+    }
 
     /**
      * Creates a new budget configuration.
@@ -229,7 +241,11 @@ class BudgetManager(
         val exceededBd = java.math.BigDecimal.valueOf(budget.exceededThreshold)
         val status = when {
             limitPaise <= 0L -> BudgetStatus.UNDER_BUDGET
-            budget.exceededThreshold == 100.0 && spentPaise > limitPaise -> BudgetStatus.EXCEEDED
+            budget.exceededThreshold == 100.0 -> when {
+                spentPaise > limitPaise -> BudgetStatus.EXCEEDED
+                percentageExact >= warningBd -> BudgetStatus.WARNING
+                else -> BudgetStatus.UNDER_BUDGET
+            }
             percentageExact >= exceededBd -> BudgetStatus.EXCEEDED
             percentageExact >= warningBd -> BudgetStatus.WARNING
             else -> BudgetStatus.UNDER_BUDGET
@@ -290,63 +306,65 @@ class BudgetManager(
 
         val periodStart = progress.currentPeriodStart
         val stateId = BudgetAlertState.createId(budget.id, periodStart)
-        val existingState = budgetDao.getAlertState(budget.id, periodStart)
+        return lockFor(stateId).withLock {
+            val existingState = budgetDao.getAlertState(budget.id, periodStart)
 
-        var warningSent = existingState?.warningSent ?: false
-        var exceededSent = existingState?.exceededSent ?: false
-        var alertTriggered = false
-        var stateChanged = false
+            var warningSent = existingState?.warningSent ?: false
+            var exceededSent = existingState?.exceededSent ?: false
+            var alertTriggered = false
+            var stateChanged = false
 
-        when {
-            progress.isExceeded -> {
-                if (!exceededSent) {
-                    val posted = alertNotifier?.sendExceededAlert(budget, progress) ?: false
-                    if (posted) {
-                        exceededSent = true
-                        warningSent = true // Exceeded implies warning threshold was also passed
-                        alertTriggered = true
+            when {
+                progress.isExceeded -> {
+                    if (!exceededSent) {
+                        val posted = alertNotifier?.sendExceededAlert(budget, progress) ?: false
+                        if (posted) {
+                            exceededSent = true
+                            warningSent = true // Exceeded implies warning threshold was also passed
+                            alertTriggered = true
+                            stateChanged = true
+                        }
+                    }
+                }
+                progress.isWarning -> {
+                    if (exceededSent) {
+                        // Spending dropped back from EXCEEDED to WARNING (e.g., refund / limit edit): re-arm exceeded only.
+                        exceededSent = false
+                        stateChanged = true
+                    }
+                    if (!warningSent) {
+                        val posted = alertNotifier?.sendWarningAlert(budget, progress) ?: false
+                        if (posted) {
+                            warningSent = true
+                            alertTriggered = true
+                            stateChanged = true
+                        }
+                    }
+                }
+                else -> {
+                    // Spending is below warning threshold: re-arm flags deterministically so recrossing alerts again.
+                    if (warningSent || exceededSent) {
+                        warningSent = false
+                        exceededSent = false
                         stateChanged = true
                     }
                 }
             }
-            progress.isWarning -> {
-                if (exceededSent) {
-                    // Spending dropped back from EXCEEDED to WARNING (e.g., refund / limit edit): re-arm exceeded only.
-                    exceededSent = false
-                    stateChanged = true
-                }
-                if (!warningSent) {
-                    val posted = alertNotifier?.sendWarningAlert(budget, progress) ?: false
-                    if (posted) {
-                        warningSent = true
-                        alertTriggered = true
-                        stateChanged = true
-                    }
-                }
-            }
-            else -> {
-                // Spending is below warning threshold: re-arm flags deterministically so recrossing alerts again.
-                if (warningSent || exceededSent) {
-                    warningSent = false
-                    exceededSent = false
-                    stateChanged = true
-                }
-            }
-        }
 
-        if (stateChanged || existingState == null) {
-            val newState = BudgetAlertState(
-                id = stateId,
-                budgetId = budget.id,
-                periodStart = periodStart,
-                warningSent = warningSent,
-                exceededSent = exceededSent,
-                updatedAt = System.currentTimeMillis()
-            )
-            budgetDao.upsertAlertState(newState)
-        }
+            if (stateChanged || existingState == null) {
+                val newState = BudgetAlertState(
+                    id = stateId,
+                    budgetId = budget.id,
+                    periodStart = periodStart,
+                    warningSent = warningSent,
+                    exceededSent = exceededSent,
+                    updatedAt = System.currentTimeMillis()
+                )
+                budgetDao.upsertAlertState(newState)
+            }
 
-        return alertTriggered
+            alertTriggered
+        }
     }
 
     /**

@@ -63,10 +63,15 @@ class AndroidBudgetAlertNotifier(
         ) return false
 
         try {
-            val title = "Budget Warning: ${budget.name}"
+            val isLimitReached = progress.limitState == com.subhashrelangi.arctrackr.data.BudgetLimitState.LIMIT_REACHED
+            val title = if (isLimitReached) "Budget Reached: ${budget.name}" else "Budget Warning: ${budget.name}"
             val spentFmt = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(progress.spentPaise)
             val limitFmt = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(progress.limitPaise)
-            val text = "You've spent $spentFmt of $limitFmt (${String.format(Locale.US, "%.0f", progress.percentageUsed)}%)."
+            val text = if (isLimitReached) {
+                "You've reached your budget limit of $limitFmt (Spent: $spentFmt, Remaining: ₹0, Overspent: ₹0)."
+            } else {
+                "You've spent $spentFmt of $limitFmt (${String.format(Locale.US, "%.0f", progress.percentageUsed)}%)."
+            }
 
             val tapIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -102,7 +107,7 @@ class AndroidBudgetAlertNotifier(
         ) return false
 
         try {
-            val title = "Budget Exceeded: ${budget.name}"
+            val title = if (progress.overspentPaise > 0L) "Budget Exceeded: ${budget.name}" else "Budget Reached: ${budget.name}"
             val spentFmt = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(progress.spentPaise)
             val limitFmt = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(progress.limitPaise)
             val overFmt = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(progress.overspentPaise)
