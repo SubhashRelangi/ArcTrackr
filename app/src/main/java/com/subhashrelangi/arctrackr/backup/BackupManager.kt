@@ -373,6 +373,19 @@ class BackupManager(
             val alertStates = budgetDao.getAllAlertStates()
                 .filter { it.budgetId in exportedBudgetIds }
                 .map { BudgetAlertStateBackupDto.fromAlertState(it) }
+            val balanceObs = database?.accountBalanceDao()?.getAllObservations()
+                ?.map { BalanceObservationBackupDto.fromEntity(it) } ?: emptyList()
+            val acctMeta = database?.accountBalanceDao()?.getAllMetadata()
+                ?.map { AccountMetadataBackupDto.fromEntity(it) } ?: emptyList()
+            val tombstones = database?.openHelper?.readableDatabase?.let { sqlDb ->
+                val list = mutableListOf<DeletedTombstoneBackupDto>()
+                sqlDb.query("SELECT sourceKey, sourceType, deletedAtMillis FROM deleted_transaction_tombstones").use { c ->
+                    while (c.moveToNext()) {
+                        list.add(DeletedTombstoneBackupDto(c.getString(0), c.getString(1), c.getLong(2)))
+                    }
+                }
+                list
+            } ?: emptyList()
 
             val payload = ArcTrackrBackupPayload(
                 metadata = BackupMetadata(
@@ -387,7 +400,10 @@ class BackupManager(
                 rules = rules,
                 aliases = aliases,
                 budgets = budgets,
-                budgetAlertStates = alertStates
+                budgetAlertStates = alertStates,
+                balanceObservations = balanceObs,
+                accountMetadata = acctMeta,
+                deletedTombstones = tombstones
             )
 
             // Self-validation step: serialize into buffer and validate structure
@@ -706,6 +722,24 @@ class BackupManager(
                         importedTxCount = expensesToInsert.size
                     }
 
+                    // Step 8: Restore Phase 1.9.6 balance observations, account metadata, and tombstones atomically
+                    database?.accountBalanceDao()?.let { balDao ->
+                        balDao.clearAllObservations()
+                        balDao.clearAllMetadata()
+                        val validAcctIds = accountsToInsert.map { it.id }.toSet()
+                        val metaEntities = payload.accountMetadata.orEmpty()
+                            .filter { it.accountId in validAcctIds }
+                            .map { it.toEntity() }
+                        if (metaEntities.isNotEmpty()) balDao.upsertAllMetadata(metaEntities)
+                        val obsEntities = payload.balanceObservations.orEmpty()
+                            .filter { it.accountId in validAcctIds }
+                            .map { it.toEntity() }
+                        if (obsEntities.isNotEmpty()) balDao.upsertObservations(obsEntities)
+                    }
+                    for (t in payload.deletedTombstones.orEmpty()) {
+                        expenseDao.insertTombstone(t.toEntity())
+                    }
+
                     // Post-restore verification
                     val actualExpenseCount = expenseDao.getCount()
                     if (actualExpenseCount != expensesToInsert.size) {
@@ -856,6 +890,9 @@ class BackupManager(
                             }
                             val finalCategorySource = if (useExistingCategory) {
                                 existing.categorySource
+                            } else if (normCatId == null && existing.categoryId != null) {
+                                // FIN-021: preserve existing INFERRED/USER_ASSIGNED source when incoming has null category
+                                existing.categorySource
                             } else {
                                 txDto.categorySource
                             }
@@ -906,6 +943,26 @@ class BackupManager(
                             index.registerInserted(insertedExpense, txDto.evidence)
                             importedTxCount++
                         }
+                    }
+
+                    // Merge balance observations, metadata, and tombstones safely (idempotent)
+                    database?.accountBalanceDao()?.let { balDao ->
+                        val knownIds = accountDao.getAll().map { it.id }.toSet()
+                        for (meta in payload.accountMetadata.orEmpty()) {
+                            val mappedId = accountIdRemap[meta.accountId] ?: meta.accountId
+                            if (mappedId in knownIds && balDao.getMetadata(mappedId) == null) {
+                                balDao.upsertMetadata(meta.toEntity().copy(accountId = mappedId))
+                            }
+                        }
+                        for (obs in payload.balanceObservations.orEmpty()) {
+                            val mappedId = accountIdRemap[obs.accountId] ?: obs.accountId
+                            if (mappedId in knownIds) {
+                                balDao.insertObservationIgnore(obs.toEntity().copy(accountId = mappedId))
+                            }
+                        }
+                    }
+                    for (t in payload.deletedTombstones.orEmpty()) {
+                        expenseDao.insertTombstone(t.toEntity())
                     }
                 }
             }

@@ -145,6 +145,10 @@ object BackupValidator {
             if (!isValidConfirmedType && !isValidPendingUnknown) {
                 errors.add("Transaction ${tx.id} has invalid type: '${tx.type}' (expected 'Debit', 'Credit', 'Transfer', or pending 'Unknown')")
             }
+            // Strict relationshipType validation for ALL transactions (BAK-03, Scenario J, FIN-021)
+            if (!com.subhashrelangi.arctrackr.data.TransactionRelationshipType.isValid(tx.relationshipType)) {
+                errors.add("Transaction ${tx.id} has invalid relationshipType: '${tx.relationshipType}'")
+            }
             // Category reference check (accepts canonical IDs, custom/existing IDs, and legacy names/IDs)
             if (!tx.categoryId.isNullOrBlank() && !allValidCategoryIds.contains(tx.categoryId)) {
                 val legacy = BuiltInCategories.findLegacyMapping(tx.categoryId)
@@ -153,9 +157,49 @@ object BackupValidator {
                     errors.add("Transaction ${tx.id} references non-existent category '${tx.categoryId}'")
                 }
             }
-            // Account reference check
-            if (!tx.accountId.isNullOrBlank() && !allValidAccountIds.contains(tx.accountId)) {
+            if (tx.accountId != null && tx.accountId.isNotBlank() && !allValidAccountIds.contains(tx.accountId)) {
                 errors.add("Transaction ${tx.id} references non-existent account '${tx.accountId}'")
+            }
+        }
+
+        // 4b. Validate Balance Observations & Account Metadata (Phase 1.9.6)
+        val seenObsIds = mutableSetOf<String>()
+        for ((index, obs) in payload.balanceObservations.orEmpty().withIndex()) {
+            if (obs.id.isBlank()) {
+                errors.add("Balance observation at index $index has a blank id")
+            } else if (!seenObsIds.add(obs.id)) {
+                errors.add("Duplicate balance observation id in backup: '${obs.id}'")
+            }
+            if (com.subhashrelangi.arctrackr.data.BalanceObservationType.fromNameOrNull(obs.balanceType) == null) {
+                errors.add("Balance observation '${obs.id}' has invalid balanceType: '${obs.balanceType}'")
+            }
+            if (com.subhashrelangi.arctrackr.data.BalanceReliabilityState.fromNameOrNull(obs.reliability) == null) {
+                errors.add("Balance observation '${obs.id}' has invalid reliability: '${obs.reliability}'")
+            }
+            if (obs.effectiveAtMillis <= 0L) {
+                errors.add("Balance observation '${obs.id}' has invalid effectiveAtMillis: ${obs.effectiveAtMillis}")
+            }
+            if (obs.accountId.isBlank() || !allValidAccountIds.contains(obs.accountId)) {
+                errors.add("Balance observation '${obs.id}' references non-existent account '${obs.accountId}'")
+            }
+            if (TimestampPrecision.entries.none { it.name == obs.timestampPrecision }) {
+                errors.add("Balance observation '${obs.id}' has invalid timestampPrecision: '${obs.timestampPrecision}'")
+            }
+        }
+        val seenMetaIds = mutableSetOf<String>()
+        for (meta in payload.accountMetadata.orEmpty()) {
+            if (meta.accountId.isBlank() || !seenMetaIds.add(meta.accountId)) {
+                errors.add("Invalid or duplicate account metadata id: '${meta.accountId}'")
+            } else if (!allValidAccountIds.contains(meta.accountId)) {
+                errors.add("Account metadata '${meta.accountId}' references non-existent account")
+            }
+            if (meta.creditLimitMinor != null && meta.creditLimitMinor < 0L) {
+                errors.add("Account metadata '${meta.accountId}' has negative creditLimitMinor")
+            }
+        }
+        for (t in payload.deletedTombstones.orEmpty()) {
+            if (t.sourceKey.isBlank() || t.sourceType !in setOf("SMS_HISTORY", "NOTIFICATION")) {
+                errors.add("Invalid deleted tombstone in backup: type='${t.sourceType}'")
             }
         }
 

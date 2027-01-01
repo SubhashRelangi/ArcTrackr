@@ -14,8 +14,8 @@ import com.subhashrelangi.arctrackr.engine.pipeline.TimestampPrecision
  * - Preserves full relational integrity across transactions, accounts, categories, rules, and budgets.
  */
 
-const val CURRENT_BACKUP_FORMAT_VERSION = 1
-const val APP_VERSION_NAME = "1.0.0"
+const val CURRENT_BACKUP_FORMAT_VERSION = 2
+const val APP_VERSION_NAME = "1.1.1"
 
 /**
  * Metadata header for full ArcTrackr backup files.
@@ -95,6 +95,8 @@ data class ExpenseBackupDto(
     val timestampSource: String? = null,
     @SerializedName("timestampPrecision")
     val timestampPrecision: String? = null,
+    @SerializedName("amountMinor")
+    val amountMinor: Long? = null,
     @SerializedName("evidence")
     val evidence: List<TransactionEvidence>? = null
 ) {
@@ -143,7 +145,8 @@ data class ExpenseBackupDto(
                 categoryId = e.categoryId,
                 categorySource = e.categorySource,
                 timestampSource = e.timestampSource,
-                timestampPrecision = e.timestampPrecision
+                timestampPrecision = e.timestampPrecision,
+                amountMinor = e.amountMinor
             )
         }
     }
@@ -482,6 +485,94 @@ data class BudgetAlertStateBackupDto(
 }
 
 /**
+ * Portable DTO for a balance observation (Phase 1.9.6).
+ */
+data class BalanceObservationBackupDto(
+    @SerializedName("id") val id: String,
+    @SerializedName("accountId") val accountId: String,
+    @SerializedName("amountMinor") val amountMinor: Long,
+    @SerializedName("balanceType") val balanceType: String,
+    @SerializedName("reliability") val reliability: String,
+    @SerializedName("source") val source: String,
+    @SerializedName("sourceKey") val sourceKey: String? = null,
+    @SerializedName("transactionId") val transactionId: Int? = null,
+    @SerializedName("effectiveAtMillis") val effectiveAtMillis: Long,
+    @SerializedName("observedAtMillis") val observedAtMillis: Long,
+    @SerializedName("timestampPrecision") val timestampPrecision: String = "UNKNOWN_LEGACY",
+    @SerializedName("reconciliationState") val reconciliationState: String = "NONE",
+    @SerializedName("discrepancyMinor") val discrepancyMinor: Long? = null,
+    @SerializedName("note") val note: String? = null
+) {
+    fun toEntity() = AccountBalanceObservation(
+        id = id, accountId = accountId, amountMinor = amountMinor,
+        balanceType = balanceType, reliability = reliability, source = source,
+        sourceKey = sourceKey, transactionId = transactionId,
+        effectiveAtMillis = effectiveAtMillis, observedAtMillis = observedAtMillis,
+        timestampPrecision = timestampPrecision, reconciliationState = reconciliationState,
+        discrepancyMinor = discrepancyMinor, note = note
+    )
+
+    companion object {
+        fun fromEntity(o: AccountBalanceObservation) = BalanceObservationBackupDto(
+            id = o.id, accountId = o.accountId, amountMinor = o.amountMinor,
+            balanceType = o.balanceType, reliability = o.reliability, source = o.source,
+            sourceKey = o.sourceKey, transactionId = o.transactionId,
+            effectiveAtMillis = o.effectiveAtMillis, observedAtMillis = o.observedAtMillis,
+            timestampPrecision = o.timestampPrecision, reconciliationState = o.reconciliationState,
+            discrepancyMinor = o.discrepancyMinor, note = o.note
+        )
+    }
+}
+
+/**
+ * Portable DTO for optional account metadata (Phase 1.9.6).
+ */
+data class AccountMetadataBackupDto(
+    @SerializedName("accountId") val accountId: String,
+    @SerializedName("displayName") val displayName: String? = null,
+    @SerializedName("accountSubtype") val accountSubtype: String? = null,
+    @SerializedName("isArchived") val isArchived: Boolean = false,
+    @SerializedName("isTracked") val isTracked: Boolean = true,
+    @SerializedName("creditLimitMinor") val creditLimitMinor: Long? = null,
+    @SerializedName("billingCycleDay") val billingCycleDay: Int? = null,
+    @SerializedName("statementDay") val statementDay: Int? = null,
+    @SerializedName("paymentDueDay") val paymentDueDay: Int? = null,
+    @SerializedName("updatedAt") val updatedAt: Long = System.currentTimeMillis()
+) {
+    fun toEntity() = AccountMetadata(
+        accountId = accountId, displayName = displayName, accountSubtype = accountSubtype,
+        isArchived = isArchived, isTracked = isTracked, creditLimitMinor = creditLimitMinor,
+        billingCycleDay = billingCycleDay, statementDay = statementDay,
+        paymentDueDay = paymentDueDay, updatedAt = updatedAt
+    )
+
+    companion object {
+        fun fromEntity(m: AccountMetadata) = AccountMetadataBackupDto(
+            accountId = m.accountId, displayName = m.displayName, accountSubtype = m.accountSubtype,
+            isArchived = m.isArchived, isTracked = m.isTracked, creditLimitMinor = m.creditLimitMinor,
+            billingCycleDay = m.billingCycleDay, statementDay = m.statementDay,
+            paymentDueDay = m.paymentDueDay, updatedAt = m.updatedAt
+        )
+    }
+}
+
+/**
+ * Portable DTO for deleted transaction tombstones (Phase 1.9.6, FIN-042).
+ * Carries sourceKey + sourceType + timestamp only (never raw SMS body/content).
+ */
+data class DeletedTombstoneBackupDto(
+    @SerializedName("sourceKey") val sourceKey: String,
+    @SerializedName("sourceType") val sourceType: String,
+    @SerializedName("deletedAtMillis") val deletedAtMillis: Long
+) {
+    fun toEntity() = DeletedTransactionTombstone(sourceKey, sourceType, deletedAtMillis)
+    companion object {
+        fun fromEntity(t: DeletedTransactionTombstone) =
+            DeletedTombstoneBackupDto(t.sourceKey, t.sourceType, t.deletedAtMillis)
+    }
+}
+
+/**
  * Full top-level backup payload structure.
  */
 data class ArcTrackrBackupPayload(
@@ -500,7 +591,13 @@ data class ArcTrackrBackupPayload(
     @SerializedName("budgets")
     val budgets: List<BudgetBackupDto> = emptyList(),
     @SerializedName("budgetAlertStates")
-    val budgetAlertStates: List<BudgetAlertStateBackupDto> = emptyList()
+    val budgetAlertStates: List<BudgetAlertStateBackupDto> = emptyList(),
+    @SerializedName("balanceObservations")
+    val balanceObservations: List<BalanceObservationBackupDto> = emptyList(),
+    @SerializedName("accountMetadata")
+    val accountMetadata: List<AccountMetadataBackupDto> = emptyList(),
+    @SerializedName("deletedTombstones")
+    val deletedTombstones: List<DeletedTombstoneBackupDto> = emptyList()
 )
 
 /**

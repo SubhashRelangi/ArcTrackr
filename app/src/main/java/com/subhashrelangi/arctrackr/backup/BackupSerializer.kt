@@ -77,7 +77,10 @@ object BackupSerializer {
             aliases = payload.aliases ?: emptyList(),
             budgets = payload.budgets ?: emptyList(),
             budgetAlertStates = payload.budgetAlertStates ?: emptyList(),
-            transactions = payload.transactions ?: emptyList()
+            transactions = payload.transactions ?: emptyList(),
+            balanceObservations = payload.balanceObservations ?: emptyList(),
+            accountMetadata = payload.accountMetadata ?: emptyList(),
+            deletedTombstones = payload.deletedTombstones ?: emptyList()
         )
     }
 
@@ -134,6 +137,8 @@ object BackupSerializer {
 
     /**
      * Computes a deterministic SHA-256 checksum over the payload entities.
+     * - Format v1 preserves legacy v1 checksum formula for backward compatibility.
+     * - Format v2 covers ALL accounting-critical fields (FIN-020).
      */
     fun computePayloadChecksum(payload: ArcTrackrBackupPayload): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -142,25 +147,55 @@ object BackupSerializer {
         sb.append(payload.metadata.formatVersion).append("|")
         sb.append(payload.metadata.databaseSchemaVersion).append("|")
 
-        // Include key entity signatures
+        val isV2 = payload.metadata.formatVersion >= 2
+
         for (cat in payload.categories.sortedBy { it.id }) {
-            sb.append("cat:${cat.id}:${cat.name}:${cat.isSystem}|")
+            sb.append("cat:${cat.id}:${cat.name}:${cat.isSystem}")
+            if (isV2) sb.append(":${cat.isArchived}:${cat.iconKey}:${cat.colorKey}")
+            sb.append("|")
         }
         for (acc in payload.accounts.sortedBy { it.id }) {
-            sb.append("acc:${acc.id}:${acc.accountSuffix}:${acc.instrumentType}|")
+            sb.append("acc:${acc.id}:${acc.accountSuffix}:${acc.instrumentType}")
+            if (isV2) sb.append(":${acc.institutionId}:${acc.institutionName}:${acc.confidence}:${acc.source}")
+            sb.append("|")
         }
         for (tx in payload.transactions.sortedBy { it.id }) {
             sb.append("tx:${tx.id}:${tx.amount}:${tx.dateMillis}:${tx.merchant}|")
+            if (isV2) {
+                sb.append(
+                    "txm:${tx.type}:${tx.isPending}:${tx.amountMinor}:${tx.categoryId}:${tx.categorySource}:" +
+                        "${tx.accountId}:${tx.accountSuffix}:${tx.relationshipType}:${tx.relationshipId}:" +
+                        "${tx.tag}:${tx.note}:${tx.source}:${tx.timestampSource}:${tx.timestampPrecision}|"
+                )
+            }
             tx.evidence?.let { sb.append(gson.toJson(it)).append('|') }
         }
         for (rule in payload.rules.sortedBy { it.id }) {
-            sb.append("rule:${rule.id}:${rule.pattern}:${rule.categoryId}|")
+            sb.append("rule:${rule.id}:${rule.pattern}:${rule.categoryId}")
+            if (isV2) sb.append(":${rule.matchType}:${rule.priority}:${rule.isEnabled}")
+            sb.append("|")
         }
         for (alias in payload.aliases.sortedBy { it.id }) {
             sb.append("alias:${alias.id}:${alias.alias}:${alias.canonicalMerchant}|")
         }
         for (b in payload.budgets.sortedBy { it.id }) {
-            sb.append("b:${b.id}:${b.name}:${b.amountLimit}|")
+            sb.append("b:${b.id}:${b.name}:${b.amountLimit}")
+            if (isV2) sb.append(":${b.categoryId}:${b.periodType}:${b.periodAnchor}:${b.warningThreshold}:${b.exceededThreshold}:${b.isEnabled}")
+            sb.append("|")
+        }
+        if (isV2) {
+            for (s in payload.budgetAlertStates.sortedBy { it.id }) {
+                sb.append("bs:${s.id}:${s.budgetId}:${s.periodStart}:${s.warningSent}:${s.exceededSent}|")
+            }
+            for (o in payload.balanceObservations.sortedBy { it.id }) {
+                sb.append("bo:${o.id}:${o.accountId}:${o.amountMinor}:${o.balanceType}:${o.reliability}:${o.source}:${o.sourceKey}:${o.effectiveAtMillis}:${o.timestampPrecision}:${o.reconciliationState}:${o.discrepancyMinor}|")
+            }
+            for (m in payload.accountMetadata.sortedBy { it.accountId }) {
+                sb.append("am:${m.accountId}:${m.accountSubtype}:${m.isArchived}:${m.isTracked}:${m.creditLimitMinor}:${m.billingCycleDay}:${m.statementDay}:${m.paymentDueDay}|")
+            }
+            for (t in payload.deletedTombstones.sortedBy { it.sourceKey }) {
+                sb.append("dt:${t.sourceType}:${t.sourceKey}:${t.deletedAtMillis}|")
+            }
         }
 
         val hashBytes = digest.digest(sb.toString().toByteArray(StandardCharsets.UTF_8))
