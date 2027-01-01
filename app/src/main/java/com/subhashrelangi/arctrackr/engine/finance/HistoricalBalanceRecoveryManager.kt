@@ -97,30 +97,65 @@ object StartupBalanceRecoveryCheckpoint {
             }
     }
 
+    data class Snapshot(
+        val state: State?,
+        val activeGeneration: Long
+    )
+
     fun attachContext(context: Context) {
         attachedAppContext.set(context.applicationContext)
     }
 
-    fun read(context: Context): State? = synchronized(lock) {
+    /**
+     * Returns a single atomic snapshot of checkpoint state and monotonic generation (B32-004).
+     * Also persists any pre-attach [markDirtyGlobal] increments so early invalidations are never lost.
+     */
+    fun readSnapshot(context: Context): Snapshot = synchronized(lock) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        if (!prefs.contains(KEY_VERSION)) return@synchronized null
-        val version = prefs.getInt(KEY_VERSION, 0)
-        val dirtyGen = prefs.getLong(KEY_DIRTY_GENERATION, 0L)
-        inMemoryGeneration.updateAndGet { maxOf(it, dirtyGen) }
-        State(
-            version = version,
-            dirtyGeneration = dirtyGen,
-            completedGeneration = prefs.getLong(KEY_COMPLETED_GENERATION, -1L),
-            cursorGeneration = prefs.getLong(KEY_CURSOR_GENERATION, -1L),
-            lastSafeCursorId = prefs.getInt(KEY_LAST_SAFE_CURSOR_ID, 0)
-        )
+        val hasVersion = prefs.contains(KEY_VERSION)
+        val persistedDirtyGen = if (hasVersion) prefs.getLong(KEY_DIRTY_GENERATION, 0L) else 0L
+        val memGen = inMemoryGeneration.get()
+        val effectiveGen = maxOf(persistedDirtyGen, memGen)
+
+        if (memGen > persistedDirtyGen) {
+            // Preserve pre-attach / in-memory invalidations across restart and prevent stale completion.
+            prefs.edit {
+                putInt(KEY_VERSION, CURRENT_RECOVERY_VERSION)
+                putLong(KEY_DIRTY_GENERATION, effectiveGen)
+                putLong(KEY_COMPLETED_GENERATION, -1L)
+                putLong(KEY_CURSOR_GENERATION, effectiveGen)
+                putInt(KEY_LAST_SAFE_CURSOR_ID, 0)
+            }
+            return@synchronized Snapshot(
+                state = State(
+                    version = CURRENT_RECOVERY_VERSION,
+                    dirtyGeneration = effectiveGen,
+                    completedGeneration = -1L,
+                    cursorGeneration = effectiveGen,
+                    lastSafeCursorId = 0
+                ),
+                activeGeneration = effectiveGen
+            )
+        }
+
+        inMemoryGeneration.updateAndGet { maxOf(it, effectiveGen) }
+        val state = if (!hasVersion) {
+            null
+        } else {
+            State(
+                version = prefs.getInt(KEY_VERSION, 0),
+                dirtyGeneration = persistedDirtyGen,
+                completedGeneration = prefs.getLong(KEY_COMPLETED_GENERATION, -1L),
+                cursorGeneration = prefs.getLong(KEY_CURSOR_GENERATION, -1L),
+                lastSafeCursorId = prefs.getInt(KEY_LAST_SAFE_CURSOR_ID, 0)
+            )
+        }
+        Snapshot(state = state, activeGeneration = effectiveGen)
     }
 
-    fun currentGeneration(context: Context): Long = synchronized(lock) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val persisted = prefs.getLong(KEY_DIRTY_GENERATION, 0L)
-        inMemoryGeneration.updateAndGet { maxOf(it, persisted) }
-    }
+    fun read(context: Context): State? = readSnapshot(context).state
+
+    fun currentGeneration(context: Context): Long = readSnapshot(context).activeGeneration
 
     /**
      * Marks historical balance recovery dirty so the next bounded pass restarts from cursor 0.
@@ -215,6 +250,14 @@ class HistoricalBalanceRecoveryManager(
         maxExpenses: Int = DEFAULT_MAX_EXPENSES_PER_RUN,
         startAfterId: Int = 0
     ): HistoricalBalanceRecoveryReport = PROCESS_RECOVERY_MUTEX.withLock {
+        recoverAllUnlocked(batchSize = batchSize, maxExpenses = maxExpenses, startAfterId = startAfterId)
+    }
+
+    internal suspend fun recoverAllUnlocked(
+        batchSize: Int = DEFAULT_BATCH_SIZE,
+        maxExpenses: Int = DEFAULT_MAX_EXPENSES_PER_RUN,
+        startAfterId: Int = 0
+    ): HistoricalBalanceRecoveryReport {
         val startNs = System.nanoTime()
         var afterId = startAfterId
         var lastSafeCursorId = startAfterId
@@ -367,7 +410,7 @@ class HistoricalBalanceRecoveryManager(
             TAG,
             "Recovery done: examined=$examined eligible=$eligible recovered=$newRecovered skipped=$existingSkipped ambiguous=$ambiguousBalance stale=$staleSkipped conflict=$ownershipConflict rejected=$rejectedAccount missing=$missingEvidence failed=$failedExtraction dbFail=$dbFailure hasMore=$hasMore durationMs=$durationMs"
         )
-        return@withLock report
+        return report
     }
 
     suspend fun recoverForExpense(
@@ -392,40 +435,9 @@ class HistoricalBalanceRecoveryManager(
     }
 
     /**
-     * Fast-path heuristic (BR-005): when an expense already has observations matching [sourceKey]
-     * and [accountId], skip expensive regex parsing unless [raw] contains keywords for additional
-     * observation types that aren't stored yet.
+     * Recovers missing or stale balance observations for a single expense, keeping
+     * explicit manual reconciliations untouched.
      */
-    private fun alreadyHasAllLikelyObservations(
-        raw: String,
-        accountId: String,
-        sourceKey: String,
-        isCreditCard: Boolean,
-        existingForTx: List<AccountBalanceObservation>
-    ): Boolean {
-        val matchingTypes = existingForTx
-            .filter { it.accountId == accountId && it.sourceKey == sourceKey }
-            .map { it.balanceType }
-            .toSet()
-        if (matchingTypes.isEmpty()) return false
-
-        val lower = raw.lowercase()
-        if (isCreditCard) {
-            if (lower.contains("limit") && BalanceObservationType.CREDIT_LIMIT.name !in matchingTypes &&
-                BalanceObservationType.AVAILABLE_CREDIT.name !in matchingTypes) return false
-            if (lower.contains("outstanding") && BalanceObservationType.CARD_OUTSTANDING.name !in matchingTypes) return false
-            if (lower.contains("min") && lower.contains("due") && BalanceObservationType.MINIMUM_DUE.name !in matchingTypes) return false
-            if (lower.contains("total") && lower.contains("due") && BalanceObservationType.TOTAL_DUE.name !in matchingTypes) return false
-            if (lower.contains("statement") && BalanceObservationType.STATEMENT_AMOUNT.name !in matchingTypes) return false
-            return true
-        }
-        if (lower.contains("ledger") && BalanceObservationType.LEDGER_BALANCE.name !in matchingTypes) return false
-        if (lower.contains("closing") && BalanceObservationType.CLOSING_BALANCE.name !in matchingTypes) return false
-        if ((lower.contains("opening") || lower.contains("previous") || lower.contains("prev ")) &&
-            BalanceObservationType.OPENING_BALANCE.name !in matchingTypes) return false
-        return true
-    }
-
     private suspend fun recoverSingleInternal(
         expense: Expense,
         accountsById: Map<String, KnownFinancialAccount>,
@@ -460,15 +472,15 @@ class HistoricalBalanceRecoveryManager(
 
         val sourceKey = expense.notificationKey.takeIf { it.isNotBlank() } ?: "exp_${expense.id}"
         val isCreditCard = account.instrumentType == InstrumentType.CARD
+        val canonicalInst = com.subhashrelangi.arctrackr.engine.account.CanonicalInstitutionRegistry
+            .canonicalStorageId(account.institutionId, account.instrumentType)
 
-        // BR-005: Skip full regex extraction when existing observations already cover this row.
-        if (existingForTx.isNotEmpty() &&
-            alreadyHasAllLikelyObservations(raw, account.id, sourceKey, isCreditCard, existingForTx)
-        ) {
-            return SingleOutcome(
-                eligible = 1,
-                existingSkipped = existingForTx.count { it.accountId == account.id && it.sourceKey == sourceKey }
-            )
+        // B32-001: Separate non-manual observations scoped to (account.id, sourceKey).
+        // Explicit manual reconciliations (MANUAL_OPENING, MANUAL_CORRECTION) are NEVER deleted or overwritten.
+        val existingNonManualForTx = existingForTx.filter { obs ->
+            obs.accountId == account.id &&
+                obs.sourceKey == sourceKey &&
+                BalanceObservationType.fromNameOrNull(obs.balanceType)?.isManual != true
         }
 
         val direction = when {
@@ -477,6 +489,23 @@ class HistoricalBalanceRecoveryManager(
             else -> TransactionDirection.UNKNOWN
         }
         if (AccountBalanceObservationRecorder.hasConflictingAccountEvidence(raw, account, direction)) {
+            if (existingNonManualForTx.isNotEmpty()) {
+                try {
+                    accountBalanceDao.deleteNonManualObservationsForTxIfMatches(
+                        transactionId = expense.id,
+                        accountId = account.id,
+                        sourceKey = sourceKey,
+                        expectedRawText = raw,
+                        expectedType = expense.type,
+                        expectedDateMillis = expense.dateMillis,
+                        expectedNotificationKey = expense.notificationKey
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    return SingleOutcome(ownershipConflict = 1, databaseFailure = 1)
+                }
+            }
             return SingleOutcome(ownershipConflict = 1)
         }
 
@@ -493,6 +522,7 @@ class HistoricalBalanceRecoveryManager(
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
+            // Transient or parser failure: NEVER delete valid existing observations!
             return SingleOutcome(failedExtraction = 1)
         }
 
@@ -500,10 +530,44 @@ class HistoricalBalanceRecoveryManager(
             candidate.status == TransactionStatus.DECLINED ||
             CANCELLED_TX_REGEX.containsMatchIn(raw)
         ) {
+            if (existingNonManualForTx.isNotEmpty()) {
+                try {
+                    accountBalanceDao.deleteNonManualObservationsForTxIfMatches(
+                        transactionId = expense.id,
+                        accountId = account.id,
+                        sourceKey = sourceKey,
+                        expectedRawText = raw,
+                        expectedType = expense.type,
+                        expectedDateMillis = expense.dateMillis,
+                        expectedNotificationKey = expense.notificationKey
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    return SingleOutcome(missingEvidence = 1, databaseFailure = 1)
+                }
+            }
             return SingleOutcome(missingEvidence = 1)
         }
 
         if (candidate.secondaryAmounts.isEmpty()) {
+            if (existingNonManualForTx.isNotEmpty()) {
+                try {
+                    accountBalanceDao.deleteNonManualObservationsForTxIfMatches(
+                        transactionId = expense.id,
+                        accountId = account.id,
+                        sourceKey = sourceKey,
+                        expectedRawText = raw,
+                        expectedType = expense.type,
+                        expectedDateMillis = expense.dateMillis,
+                        expectedNotificationKey = expense.notificationKey
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    return SingleOutcome(missingEvidence = 1, databaseFailure = 1)
+                }
+            }
             return SingleOutcome(missingEvidence = 1)
         }
 
@@ -519,29 +583,110 @@ class HistoricalBalanceRecoveryManager(
             isCreditCard = isCreditCard
         )
         val ambiguousCount = if (extraction.ambiguousTypes.isNotEmpty()) 1 else 0
-        if (extraction.observations.isEmpty()) {
-            return SingleOutcome(
-                ambiguousBalance = ambiguousCount,
-                missingEvidence = if (ambiguousCount == 0) 1 else 0
-            )
-        }
-
-        val existingKeys = existingForTx
-            .mapNotNull { o -> o.sourceKey?.let { Triple(o.accountId, it, o.balanceType) } }
-            .toSet()
+        val extractedTypeNames = extraction.observations.map { it.balanceType }.toSet()
+        val ambiguousTypeNames = extraction.ambiguousTypes.map { it.name }.toSet()
 
         var inserted = 0
         var existing = 0
+        var dupSkipped = 0
         var stale = 0
         var dbFail = 0
+
+        // B32-001: Remove stale non-manual observations whose balanceType is now absent or ambiguous.
+        for (oldObs in existingNonManualForTx) {
+            if (oldObs.balanceType in ambiguousTypeNames || oldObs.balanceType !in extractedTypeNames) {
+                try {
+                    accountBalanceDao.deleteNonManualObservationByKeyIfMatches(
+                        transactionId = expense.id,
+                        accountId = account.id,
+                        sourceKey = oldObs.sourceKey,
+                        balanceType = oldObs.balanceType,
+                        expectedRawText = raw,
+                        expectedType = expense.type,
+                        expectedDateMillis = expense.dateMillis,
+                        expectedNotificationKey = expense.notificationKey
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    dbFail++
+                }
+            }
+        }
+
+        if (extraction.observations.isEmpty()) {
+            return SingleOutcome(
+                ambiguousBalance = ambiguousCount,
+                missingEvidence = if (ambiguousCount == 0) 1 else 0,
+                databaseFailure = dbFail
+            )
+        }
+
+        val existingNonManualByType = existingNonManualForTx.associateBy { it.balanceType }
+        val existingManualTypes = existingForTx
+            .filter { obs ->
+                obs.accountId == account.id &&
+                    obs.sourceKey == sourceKey &&
+                    BalanceObservationType.fromNameOrNull(obs.balanceType)?.isManual == true
+            }
+            .map { it.balanceType }
+            .toSet()
+
         for (obs in extraction.observations) {
-            val sig = obs.sourceKey?.let { Triple(obs.accountId, it, obs.balanceType) }
-            if (sig != null && sig in existingKeys) {
+            if (obs.balanceType in existingManualTypes) {
                 existing++
                 continue
             }
+            val prev = existingNonManualByType[obs.balanceType]
+            if (prev != null) {
+                val matchesExactly = prev.amountMinor == obs.amountMinor &&
+                    prev.effectiveAtMillis == obs.effectiveAtMillis &&
+                    prev.timestampPrecision == obs.timestampPrecision &&
+                    prev.reliability == obs.reliability
+                if (matchesExactly) {
+                    existing++
+                    continue
+                }
+                // B32-001: Stale non-manual observation differs from current evidence -> replace atomically!
+                try {
+                    val rowId = accountBalanceDao.replaceNonManualObservationIfEligible(
+                        id = obs.id,
+                        accountId = obs.accountId,
+                        amountMinor = obs.amountMinor,
+                        balanceType = obs.balanceType,
+                        reliability = obs.reliability,
+                        source = obs.source,
+                        sourceKey = obs.sourceKey,
+                        transactionId = expense.id,
+                        effectiveAtMillis = obs.effectiveAtMillis,
+                        observedAtMillis = obs.observedAtMillis,
+                        timestampPrecision = obs.timestampPrecision,
+                        reconciliationState = obs.reconciliationState,
+                        discrepancyMinor = obs.discrepancyMinor,
+                        note = obs.note,
+                        expectedRawText = raw,
+                        expectedInstrumentType = account.instrumentType.name,
+                        expectedType = expense.type,
+                        expectedDateMillis = expense.dateMillis,
+                        expectedNotificationKey = expense.notificationKey,
+                        expectedInstitutionId = account.institutionId,
+                        expectedAccountSuffix = account.accountSuffix,
+                        expectedCanonicalInstitutionId = canonicalInst
+                    )
+                    if (rowId > 0L) {
+                        inserted++
+                    } else {
+                        stale++
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    dbFail++
+                }
+                continue
+            }
             try {
-                // BR-002: Atomic write-boundary ownership check inside SQLite!
+                // BR-002 / B32-005: Atomic write-boundary ownership check inside SQLite!
                 val rowId = accountBalanceDao.insertObservationIfEligible(
                     id = obs.id,
                     accountId = obs.accountId,
@@ -558,12 +703,25 @@ class HistoricalBalanceRecoveryManager(
                     discrepancyMinor = obs.discrepancyMinor,
                     note = obs.note,
                     expectedRawText = raw,
-                    expectedInstrumentType = account.instrumentType.name
+                    expectedInstrumentType = account.instrumentType.name,
+                    expectedType = expense.type,
+                    expectedDateMillis = expense.dateMillis,
+                    expectedNotificationKey = expense.notificationKey,
+                    expectedInstitutionId = account.institutionId,
+                    expectedAccountSuffix = account.accountSuffix,
+                    expectedCanonicalInstitutionId = canonicalInst
                 )
                 if (rowId > 0L) {
                     inserted++
                 } else {
-                    stale++
+                    val alreadyExists = try {
+                        accountBalanceDao.countObservationForKey(obs.accountId, obs.sourceKey, obs.balanceType) > 0
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (alreadyExists) dupSkipped++ else stale++
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -576,6 +734,7 @@ class HistoricalBalanceRecoveryManager(
             existingSkipped = existing,
             newRecovered = inserted,
             ambiguousBalance = ambiguousCount,
+            duplicateSkipped = dupSkipped,
             staleSkipped = stale,
             databaseFailure = dbFail
         )
@@ -620,40 +779,45 @@ class HistoricalBalanceRecoveryManager(
             maxExpenses: Int = DEFAULT_MAX_EXPENSES_PER_RUN
         ): HistoricalBalanceRecoveryReport? = withContext(Dispatchers.IO) {
             StartupBalanceRecoveryCheckpoint.attachContext(context)
-            val prevState = StartupBalanceRecoveryCheckpoint.read(context)
-            val startGen = StartupBalanceRecoveryCheckpoint.currentGeneration(context)
-            if (prevState != null && prevState.isCompletedForCurrentGeneration) {
-                return@withContext null
-            }
-            val startAfterId = prevState?.resumeCursorId() ?: 0
+            // B32-004: Serialize checkpoint snapshot read, recovery pass, and progress save
+            // under PROCESS_RECOVERY_MUTEX (never holding a SQLite write lock during parsing).
+            PROCESS_RECOVERY_MUTEX.withLock {
+                val snapshot = StartupBalanceRecoveryCheckpoint.readSnapshot(context)
+                val prevState = snapshot.state
+                val startGen = snapshot.activeGeneration
+                if (prevState != null && prevState.isCompletedForCurrentGeneration) {
+                    return@withLock null
+                }
+                val startAfterId = prevState?.resumeCursorId() ?: 0
 
-            val expenseDao = database.expenseDao()
-            val accountRepo = KnownFinancialAccountRepository(
-                database.knownFinancialAccountDao(),
-                database.rejectedFinancialAccountDao()
-            )
-            val manager = HistoricalBalanceRecoveryManager(
-                expenseDao = expenseDao,
-                accountBalanceDao = database.accountBalanceDao(),
-                accountRepository = accountRepo
-            )
-            val report = manager.recoverAll(
-                batchSize = batchSize,
-                maxExpenses = maxExpenses,
-                startAfterId = startAfterId
-            )
-
-            // Persist safe cursor progress (or completion) ONLY if no concurrent invalidation occurred.
-            val completed = report.databaseFailure == 0 && !report.interrupted && !report.hasMore
-            if (!report.interrupted) {
-                StartupBalanceRecoveryCheckpoint.saveProgressIfCurrent(
-                    context = context,
-                    startGeneration = startGen,
-                    lastSafeCursorId = report.lastSafeCursorId,
-                    completed = completed
+                val expenseDao = database.expenseDao()
+                val accountRepo = KnownFinancialAccountRepository(
+                    database.knownFinancialAccountDao(),
+                    database.rejectedFinancialAccountDao()
                 )
+                val manager = HistoricalBalanceRecoveryManager(
+                    expenseDao = expenseDao,
+                    accountBalanceDao = database.accountBalanceDao(),
+                    accountRepository = accountRepo
+                )
+                val report = manager.recoverAllUnlocked(
+                    batchSize = batchSize,
+                    maxExpenses = maxExpenses,
+                    startAfterId = startAfterId
+                )
+
+                // Persist safe cursor progress (or completion) ONLY if no concurrent invalidation occurred.
+                val completed = report.databaseFailure == 0 && !report.interrupted && !report.hasMore
+                if (!report.interrupted) {
+                    StartupBalanceRecoveryCheckpoint.saveProgressIfCurrent(
+                        context = context,
+                        startGeneration = startGen,
+                        lastSafeCursorId = report.lastSafeCursorId,
+                        completed = completed
+                    )
+                }
+                report
             }
-            report
         }
     }
 }

@@ -1153,6 +1153,8 @@ class BackupManager(
             )
 
             Result.success(summary)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Result.failure(e)
         }

@@ -41,7 +41,8 @@ data class TransactionFilter(
  */
 class TransactionManager(
     private val expenseDao: ExpenseDao,
-    private val categoryDao: TransactionCategoryDao? = null
+    private val categoryDao: TransactionCategoryDao? = null,
+    private val accountBalanceDao: AccountBalanceDao? = null
 ) {
 
     suspend fun getTransaction(id: Int): Expense? = expenseDao.getExpenseById(id)
@@ -200,8 +201,19 @@ class TransactionManager(
             if (rows <= 0) {
                 Result.failure(IllegalStateException("Failed to update expense $expenseId in database"))
             } else {
+                val balanceRelevantChanged = dateWasEdited ||
+                    updated.type != existing.type ||
+                    updated.accountId != existing.accountId ||
+                    updated.accountSuffix != existing.accountSuffix ||
+                    updated.amountMinor != existing.amountMinor
+                if (balanceRelevantChanged) {
+                    accountBalanceDao?.deleteNonManualObservationsForTransaction(expenseId)
+                    com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                }
                 Result.success(updated)
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -238,10 +250,14 @@ class TransactionManager(
 
             val rows = expenseDao.deleteSelfTransferAware(expenseId)
             if (rows > 0) {
+                accountBalanceDao?.deleteNonManualObservationsForTransaction(expenseId)
+                com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
                 Result.success(true)
             } else {
                 Result.failure(IllegalStateException("Failed to delete expense $expenseId"))
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -260,7 +276,13 @@ class TransactionManager(
             } else {
                 expenseDao.deleteSelfTransferAware(expenseId)
             }
+            if (rows > 0) {
+                accountBalanceDao?.deleteNonManualObservationsForTransaction(expenseId)
+                com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+            }
             Result.success(rows > 0)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -295,7 +317,13 @@ class TransactionManager(
     suspend fun deleteTransferTransaction(expenseId: Int, deleteBoth: Boolean): Result<Int> {
         return try {
             val deleted = expenseDao.deleteTransferLeg(expenseId, deleteBoth)
+            if (deleted > 0) {
+                accountBalanceDao?.deleteNonManualObservationsForTransaction(expenseId)
+                com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+            }
             Result.success(deleted)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Result.failure(e)
         }

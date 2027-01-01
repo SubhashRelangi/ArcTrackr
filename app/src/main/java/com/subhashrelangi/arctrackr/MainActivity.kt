@@ -345,7 +345,9 @@ fun ExpenseScreen() {
     val accountRepo = remember { KnownFinancialAccountRepository(knownAccountDao, database.rejectedFinancialAccountDao()) }
     val rejectedAccounts by database.rejectedFinancialAccountDao().getAllFlow().collectAsState(initial = emptyList())
     val reconciliationManager = remember { AccountReconciliationManager(expenseDao, accountRepo, database) }
-    val transactionManager = remember { TransactionManager(expenseDao, database.transactionCategoryDao()) }
+    val transactionManager = remember {
+        TransactionManager(expenseDao, database.transactionCategoryDao(), database.accountBalanceDao())
+    }
     val preferenceLearner = remember {
         com.subhashrelangi.arctrackr.engine.persistence.TransactionPersistenceManager.ensureInitialized(database)
         com.subhashrelangi.arctrackr.engine.category.MerchantPreferenceLearner(
@@ -1589,6 +1591,7 @@ fun ExpenseScreen() {
                                     Toast.makeText(context, "Failed to approve transaction", Toast.LENGTH_SHORT).show()
                                 }
                             } else {
+                                com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
                                 BudgetAlertTrigger.onTransactionCommitted(context, updated)
                             }
                         } catch (e: Exception) {
@@ -1619,6 +1622,7 @@ fun ExpenseScreen() {
                                     Toast.makeText(context, "Failed to approve transaction", Toast.LENGTH_SHORT).show()
                                 }
                             } else {
+                                com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
                                 BudgetAlertTrigger.onTransactionCommitted(context, updated)
                             }
                         } catch (e: Exception) {
@@ -1653,6 +1657,9 @@ fun ExpenseScreen() {
                         try {
                             val approved = withContext(Dispatchers.IO) {
                                 expenseDao.approvePendingAndReturn(ids)
+                            }
+                            if (approved.isNotEmpty()) {
+                                com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
                             }
                             BudgetAlertTrigger.onTransactionsCommitted(context, approved)
                             refreshTrigger++

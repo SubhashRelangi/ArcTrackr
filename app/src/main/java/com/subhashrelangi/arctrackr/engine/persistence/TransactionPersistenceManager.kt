@@ -912,6 +912,17 @@ object TransactionPersistenceManager {
                         timestampPrecision = resolvedTimestampPrecision(existing, candidate)
                     )
                     dao.updateCaptured(updated, TransactionEvidence.from(safeCandidate))
+                    val balanceEvidenceChanged = updated.rawText != existing.rawText ||
+                        updated.dateMillis != existing.dateMillis ||
+                        updated.type != existing.type ||
+                        updated.isPending != existing.isPending ||
+                        updated.accountId != existing.accountId ||
+                        updated.accountSuffix != existing.accountSuffix
+                    if (balanceEvidenceChanged) {
+                        (accountBalanceDao ?: boundDatabase?.takeIf { it.isOpen }?.accountBalanceDao())
+                            ?.deleteNonManualObservationsForTransaction(updated.id)
+                        com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                    }
                     recordBalanceObservationsIfEligible(safeCandidate, updated)
                     SecureLogger.d(TAG, "Updated existing transaction id=${updated.id} to isPending=${updated.isPending}")
                     ExpensePersistenceResult.Updated(updated, existing, result.reason, matchResult = safeCandidate.accountMatchResult)
@@ -957,6 +968,17 @@ object TransactionPersistenceManager {
                         timestampPrecision = resolvedTimestampPrecision(existing, candidate)
                     )
                     dao.updateCaptured(enriched, TransactionEvidence.from(safeCandidate))
+                    val balanceEvidenceChanged = enriched.rawText != existing.rawText ||
+                        enriched.dateMillis != existing.dateMillis ||
+                        enriched.type != existing.type ||
+                        enriched.isPending != existing.isPending ||
+                        enriched.accountId != existing.accountId ||
+                        enriched.accountSuffix != existing.accountSuffix
+                    if (balanceEvidenceChanged) {
+                        (accountBalanceDao ?: boundDatabase?.takeIf { it.isOpen }?.accountBalanceDao())
+                            ?.deleteNonManualObservationsForTransaction(enriched.id)
+                        com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                    }
                     recordBalanceObservationsIfEligible(safeCandidate, enriched)
                     SecureLogger.d(TAG, "Correlated transaction id=${enriched.id}, enriched note. Row count preserved.")
                     ExpensePersistenceResult.Enriched(enriched, correlationDesc, matchResult = safeCandidate.accountMatchResult)
