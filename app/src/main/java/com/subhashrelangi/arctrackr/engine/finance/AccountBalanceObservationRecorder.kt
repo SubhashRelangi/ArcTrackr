@@ -279,6 +279,8 @@ object AccountBalanceObservationRecorder {
             val normalized = com.subhashrelangi.arctrackr.engine.pipeline.NotificationNormalizer.normalize(captured)
                 ?: return 0
             StructuredTransactionExtractor.extractDirect(normalized)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (_: Exception) {
             return 0
         }
@@ -294,6 +296,7 @@ object AccountBalanceObservationRecorder {
             source = expense.source.ifBlank { "SMS_HISTORY" },
             isCreditCard = account.instrumentType == InstrumentType.CARD
         )
+        val canonicalInst = CanonicalInstitutionRegistry.canonicalStorageId(account.institutionId, account.instrumentType)
         var inserted = 0
         for (obs in extraction.observations) {
             val rowId = dao.insertObservationIfEligible(
@@ -312,7 +315,13 @@ object AccountBalanceObservationRecorder {
                 discrepancyMinor = obs.discrepancyMinor,
                 note = obs.note,
                 expectedRawText = raw,
-                expectedInstrumentType = account.instrumentType.name
+                expectedInstrumentType = account.instrumentType.name,
+                expectedType = expense.type,
+                expectedDateMillis = expense.dateMillis,
+                expectedNotificationKey = expense.notificationKey,
+                expectedInstitutionId = account.institutionId,
+                expectedAccountSuffix = account.accountSuffix,
+                expectedCanonicalInstitutionId = canonicalInst
             )
             if (rowId > 0L) inserted++
         }
