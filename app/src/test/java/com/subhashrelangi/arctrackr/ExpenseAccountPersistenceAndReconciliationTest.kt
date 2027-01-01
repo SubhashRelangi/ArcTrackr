@@ -509,7 +509,8 @@ class ExpenseAccountPersistenceAndReconciliationTest {
             institutionName = "HDFC Bank",
             accountSuffix = "9020",
             instrumentType = InstrumentType.BANK_ACCOUNT,
-            confidence = IdentityConfidence.HIGH
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
 
         val synced = synchronizer.synchronize(definitiveIdentity)
@@ -558,7 +559,8 @@ class ExpenseAccountPersistenceAndReconciliationTest {
             institutionName = "HDFC Bank",
             accountSuffix = "9020",
             instrumentType = InstrumentType.BANK_ACCOUNT,
-            confidence = IdentityConfidence.HIGH
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
         val groupId = AccountIdentityExtractor.generateGroupId(identity)
 
@@ -630,8 +632,8 @@ class ExpenseAccountPersistenceAndReconciliationTest {
     // ==================================================
     @Test
     fun test20_historicalSmsUnselectedAccount_noExpenseCreated() = runBlocking {
-        val identityHdfc = FinancialAccountIdentity("hdfc", "HDFC Bank", "9020", null, InstrumentType.BANK_ACCOUNT)
-        val identityApgb = FinancialAccountIdentity("apgb", "APGB Bank", "1065", null, InstrumentType.BANK_ACCOUNT)
+        val identityHdfc = FinancialAccountIdentity("hdfc", "HDFC Bank", "9020", null, InstrumentType.BANK_ACCOUNT, IdentityConfidence.HIGH, bankEvidence = BankEvidenceKind.BODY_AND_SENDER)
+        val identityApgb = FinancialAccountIdentity("apgb", "APGB Bank", "1065", null, InstrumentType.BANK_ACCOUNT, IdentityConfidence.HIGH, bankEvidence = BankEvidenceKind.BODY_AND_SENDER)
 
         val groupIdHdfc = AccountIdentityExtractor.generateGroupId(identityHdfc)
 

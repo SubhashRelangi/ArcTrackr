@@ -52,7 +52,9 @@ class HistoricalSmsAccountRegistryDeviceTest {
             accountSuffix = "9020",
             instrumentType = InstrumentType.BANK_ACCOUNT,
             confidence = IdentityConfidence.HIGH,
-            evidenceSource = "bank=BODY_EXPLICIT;suffix=BODY_ACCOUNT"
+            evidenceSource = "bank=BODY_AND_SENDER;suffix=BODY_ACCOUNT",
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER,
+            suffixEvidence = SuffixEvidenceKind.BODY_ACCOUNT
         )
 
         val synced = synchronizer.synchronize(identity)
@@ -77,13 +79,17 @@ class HistoricalSmsAccountRegistryDeviceTest {
             institutionId = "hdfc",
             institutionName = "HDFC Bank",
             accountSuffix = "9020",
-            instrumentType = InstrumentType.BANK_ACCOUNT
+            instrumentType = InstrumentType.BANK_ACCOUNT,
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
         val apgb = FinancialAccountIdentity(
             institutionId = "apgb",
             institutionName = "Andhra Pragathi Grameena Bank",
             accountSuffix = "9020",
-            instrumentType = InstrumentType.BANK_ACCOUNT
+            instrumentType = InstrumentType.BANK_ACCOUNT,
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
 
         synchronizer.synchronize(hdfc)
@@ -111,13 +117,17 @@ class HistoricalSmsAccountRegistryDeviceTest {
             institutionId = "hdfc",
             institutionName = "HDFC Bank",
             accountSuffix = "9020",
-            instrumentType = InstrumentType.BANK_ACCOUNT
+            instrumentType = InstrumentType.BANK_ACCOUNT,
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
         val hdfc2 = FinancialAccountIdentity(
             institutionId = "hdfc",
             institutionName = "HDFC Bank",
             accountSuffix = "4381",
-            instrumentType = InstrumentType.BANK_ACCOUNT
+            instrumentType = InstrumentType.BANK_ACCOUNT,
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
 
         synchronizer.synchronize(hdfc1)
@@ -141,7 +151,8 @@ class HistoricalSmsAccountRegistryDeviceTest {
             institutionName = "State Bank of India",
             accountSuffix = "1234",
             instrumentType = InstrumentType.BANK_ACCOUNT,
-            confidence = IdentityConfidence.HIGH
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
         synchronizer.synchronize(identity)
 

@@ -32,13 +32,17 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
     // ==================================================
     @Test
     fun test01_knownHdfcAccountCreatesRegistryRecord() = runBlocking {
+        // Phase 1.10.2 Batch 1: updated from weak BODY_EXPLICIT to strong owner evidence (BODY_AND_SENDER);
+        // BODY_EXPLICIT rejection is verified in Phase1102Batch1LifecycleTest.s28/s29.
         val identity = FinancialAccountIdentity(
             institutionId = "hdfc",
             institutionName = "HDFC Bank",
             accountSuffix = "9020",
             instrumentType = InstrumentType.BANK_ACCOUNT,
             confidence = IdentityConfidence.HIGH,
-            evidenceSource = "bank=BODY_EXPLICIT;suffix=BODY_ACCOUNT"
+            evidenceSource = "bank=BODY_AND_SENDER;suffix=BODY_ACCOUNT",
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER,
+            suffixEvidence = SuffixEvidenceKind.BODY_ACCOUNT
         )
 
         val result = synchronizer.synchronize(identity)
@@ -66,21 +70,24 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             institutionName = "HDFC Bank",
             accountSuffix = "9020",
             instrumentType = InstrumentType.BANK_ACCOUNT,
-            confidence = IdentityConfidence.MEDIUM
+            confidence = IdentityConfidence.MEDIUM,
+            bankEvidence = BankEvidenceKind.BODY_OWNER_CLAUSE
         )
         val identity2 = FinancialAccountIdentity(
             institutionId = "hdfc",
             institutionName = "HDFC Bank",
             accountSuffix = "9020",
             instrumentType = InstrumentType.BANK_ACCOUNT,
-            confidence = IdentityConfidence.HIGH
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
         val identity3 = FinancialAccountIdentity(
             institutionId = "hdfc",
             institutionName = "HDFC Bank",
             accountSuffix = "9020",
             instrumentType = InstrumentType.BANK_ACCOUNT,
-            confidence = IdentityConfidence.MEDIUM
+            confidence = IdentityConfidence.MEDIUM,
+            bankEvidence = BankEvidenceKind.BODY_OWNER_CLAUSE
         )
 
         synchronizer.synchronize(identity1)
@@ -103,14 +110,16 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             institutionName = "HDFC Bank",
             accountSuffix = "9020",
             instrumentType = InstrumentType.BANK_ACCOUNT,
-            confidence = IdentityConfidence.HIGH
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
         val apgb = FinancialAccountIdentity(
             institutionId = "apgb",
             institutionName = "APG Bank",
             accountSuffix = "9020",
             instrumentType = InstrumentType.BANK_ACCOUNT,
-            confidence = IdentityConfidence.HIGH
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
 
         synchronizer.synchronize(hdfc)
@@ -130,13 +139,17 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             institutionId = "hdfc",
             institutionName = "HDFC Bank",
             accountSuffix = "9020",
-            instrumentType = InstrumentType.BANK_ACCOUNT
+            instrumentType = InstrumentType.BANK_ACCOUNT,
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
         val acc2 = FinancialAccountIdentity(
             institutionId = "hdfc",
             institutionName = "HDFC Bank",
             accountSuffix = "4381",
-            instrumentType = InstrumentType.BANK_ACCOUNT
+            instrumentType = InstrumentType.BANK_ACCOUNT,
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
 
         synchronizer.synchronize(acc1)
@@ -156,13 +169,17 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             institutionId = "hdfc",
             institutionName = "HDFC Bank",
             accountSuffix = "9020",
-            instrumentType = InstrumentType.BANK_ACCOUNT
+            instrumentType = InstrumentType.BANK_ACCOUNT,
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
         val card = FinancialAccountIdentity(
             institutionId = "hdfc",
             institutionName = "HDFC Bank",
             cardSuffix = "9020",
-            instrumentType = InstrumentType.CARD
+            instrumentType = InstrumentType.CARD,
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
 
         synchronizer.synchronize(bankAccount)
@@ -174,10 +191,12 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
     }
 
     // ==================================================
-    // TEST 6 — Unknown institution
+    // TEST 6 — Unknown institution (Phase 1.10.2 Batch 1 policy)
     // ==================================================
     @Test
-    fun test06_unknownInstitutionWithValidSuffixCreatesUnknownAccount() = runBlocking {
+    fun test06_unknownInstitutionWithValidSuffixDoesNotAutoCreateAccount() = runBlocking {
+        // Phase 1.10.2 Batch 1 Section 4: Automatic creation of bank accounts requires
+        // reliable institution identification. Unknown-bank identities must be denied auto-registration.
         val unknownAcc = FinancialAccountIdentity(
             institutionId = null,
             institutionName = null,
@@ -188,11 +207,8 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
 
         val result = synchronizer.synchronize(unknownAcc)
 
-        assertNotNull(result)
-        assertEquals("unknown_bank_account_9020", result?.id)
-        assertNull(result?.institutionId)
-        assertNull(result?.institutionName)
-        assertEquals("9020", result?.accountSuffix)
+        assertNull("Unknown institution must NOT auto-register an owned account", result)
+        assertEquals(0, repository.getCount())
     }
 
     // ==================================================
@@ -249,15 +265,18 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
     // ==================================================
     @Test
     fun test09_unknownToHdfcReconciliation() = runBlocking {
-        // Step 1: Provisional unknown account is in the registry
-        val unknownIdentity = FinancialAccountIdentity(
-            institutionId = null,
-            institutionName = null,
-            accountSuffix = "9020",
-            instrumentType = InstrumentType.BANK_ACCOUNT,
-            confidence = IdentityConfidence.LOW
+        // Step 1: Pre-existing legacy provisional unknown account in the registry
+        repository.upsert(
+            KnownFinancialAccount(
+                id = "unknown_bank_account_9020",
+                institutionId = null,
+                institutionName = null,
+                accountSuffix = "9020",
+                instrumentType = InstrumentType.BANK_ACCOUNT,
+                confidence = IdentityConfidence.LOW,
+                source = AccountSource.HISTORICAL_SMS
+            )
         )
-        synchronizer.synchronize(unknownIdentity)
         assertNotNull(repository.getById("unknown_bank_account_9020"))
 
         // Step 2: Definitive HDFC identity arrives
@@ -266,7 +285,8 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             institutionName = "HDFC Bank",
             accountSuffix = "9020",
             instrumentType = InstrumentType.BANK_ACCOUNT,
-            confidence = IdentityConfidence.HIGH
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
         synchronizer.synchronize(hdfcIdentity)
 
@@ -312,7 +332,9 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
                 institutionId = "hdfc",
                 institutionName = "HDFC Bank",
                 accountSuffix = "9020",
-                instrumentType = InstrumentType.BANK_ACCOUNT
+                instrumentType = InstrumentType.BANK_ACCOUNT,
+                confidence = IdentityConfidence.HIGH,
+                bankEvidence = BankEvidenceKind.BODY_AND_SENDER
             )
         )
 
@@ -322,14 +344,25 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
         assertNotNull(repository.getById("apgb_bank_account_9020"))
         assertNotNull(repository.getById("hdfc_bank_account_9020"))
 
-        // Also verify batch synchronization preserves unknown when both exist in batch
+        // Also verify batch synchronization preserves pre-existing unknown when both known exist in batch
         val freshRepo = KnownFinancialAccountRepository(FakeKnownFinancialAccountDao())
+        freshRepo.upsert(
+            KnownFinancialAccount(
+                id = "unknown_bank_account_9020",
+                institutionId = null,
+                institutionName = null,
+                accountSuffix = "9020",
+                instrumentType = InstrumentType.BANK_ACCOUNT,
+                confidence = IdentityConfidence.LOW,
+                source = AccountSource.HISTORICAL_SMS
+            )
+        )
         val freshSynchronizer = HistoricalSmsAccountRegistrySynchronizer(freshRepo)
         freshSynchronizer.synchronizeAll(
             listOf(
                 FinancialAccountIdentity(institutionId = null, accountSuffix = "9020"),
-                FinancialAccountIdentity(institutionId = "apgb", institutionName = "APG Bank", accountSuffix = "9020"),
-                FinancialAccountIdentity(institutionId = "hdfc", institutionName = "HDFC Bank", accountSuffix = "9020")
+                FinancialAccountIdentity(institutionId = "apgb", institutionName = "APG Bank", accountSuffix = "9020", instrumentType = InstrumentType.BANK_ACCOUNT, confidence = IdentityConfidence.HIGH, bankEvidence = BankEvidenceKind.BODY_AND_SENDER),
+                FinancialAccountIdentity(institutionId = "hdfc", institutionName = "HDFC Bank", accountSuffix = "9020", instrumentType = InstrumentType.BANK_ACCOUNT, confidence = IdentityConfidence.HIGH, bankEvidence = BankEvidenceKind.BODY_AND_SENDER)
             )
         )
         assertEquals(3, freshRepo.getCount())
@@ -343,21 +376,25 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
     // ==================================================
     @Test
     fun test11_existingKnownAccountUpgradesMetadata() = runBlocking {
-        val initial = FinancialAccountIdentity(
-            institutionId = "hdfc",
-            institutionName = "HDFC Bank",
-            accountSuffix = "9020",
-            instrumentType = InstrumentType.BANK_ACCOUNT,
-            confidence = IdentityConfidence.MEDIUM
+        // Pre-existing legacy MEDIUM account in registry
+        repository.upsert(
+            KnownFinancialAccount.create(
+                institutionId = "hdfc",
+                institutionName = "HDFC Bank",
+                accountSuffix = "9020",
+                instrumentType = InstrumentType.BANK_ACCOUNT,
+                confidence = IdentityConfidence.MEDIUM,
+                source = AccountSource.HISTORICAL_SMS
+            )
         )
-        synchronizer.synchronize(initial)
 
         val upgraded = FinancialAccountIdentity(
             institutionId = "hdfc",
             institutionName = "HDFC Bank",
             accountSuffix = "9020",
             instrumentType = InstrumentType.BANK_ACCOUNT,
-            confidence = IdentityConfidence.HIGH
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
         synchronizer.synchronize(upgraded)
 
@@ -376,7 +413,8 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             institutionName = "State Bank of India",
             accountSuffix = "1065",
             instrumentType = InstrumentType.BANK_ACCOUNT,
-            confidence = IdentityConfidence.HIGH
+            confidence = IdentityConfidence.HIGH,
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
         val result = synchronizer.synchronize(identity)
 

@@ -229,7 +229,7 @@ class ExpenseAccountPersistenceDeviceTest {
     // ==================================================
     @Test
     fun test05_device_historicalSmsSelectedImport_accountIdPersists() = runBlocking {
-        val identity = FinancialAccountIdentity("hdfc", "HDFC Bank", "9020", null, InstrumentType.BANK_ACCOUNT, IdentityConfidence.HIGH)
+        val identity = FinancialAccountIdentity("hdfc", "HDFC Bank", "9020", null, InstrumentType.BANK_ACCOUNT, IdentityConfidence.HIGH, bankEvidence = BankEvidenceKind.BODY_AND_SENDER, suffixEvidence = SuffixEvidenceKind.BODY_ACCOUNT)
         val groupId = AccountIdentityExtractor.generateGroupId(identity)
 
         val candidate = StructuredTransactionCandidate(

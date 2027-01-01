@@ -339,7 +339,9 @@ class FinancialAccountsDeviceTest {
             accountSuffix = "9020",
             instrumentType = InstrumentType.BANK_ACCOUNT,
             confidence = IdentityConfidence.HIGH,
-            evidenceSource = "SMS"
+            evidenceSource = "bank=BODY_AND_SENDER;suffix=BODY_ACCOUNT",
+            bankEvidence = BankEvidenceKind.BODY_AND_SENDER,
+            suffixEvidence = SuffixEvidenceKind.BODY_ACCOUNT
         )
 
         val synced = synchronizer.synchronize(identity)
