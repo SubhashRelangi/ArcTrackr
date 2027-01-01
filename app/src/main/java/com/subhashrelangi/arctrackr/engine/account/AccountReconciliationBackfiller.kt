@@ -158,15 +158,31 @@ class AccountReconciliationBackfiller(
             candidateAccounts
         }
 
-        // EXT-012: Always verify bank compatibility even when compatibleAccounts.size == 1!
+        // RCS-010: Check whether any rejected account shares this suffix and compatible instrument type.
+        // Rejecting account A must NEVER turn surviving sibling account B into the sole fallback owner
+        // for transactions that lack independent bank evidence.
+        val hasConflictingRejectedSibling = accountRepository.findRejectedBySuffix(safeSuffix).any { rej ->
+            detectedInstrument == InstrumentType.UNKNOWN ||
+                rej.instrumentType == InstrumentType.UNKNOWN ||
+                rej.instrumentType == detectedInstrument
+        }
+
+        // EXT-012 / RCS-009: Always verify canonical bank compatibility even when compatibleAccounts.size == 1!
         // Never link an explicit HDFC expense to a lone APGB registry account sharing suffix 9020.
         val bankName = extractBankEvidence(expense)
+        val canonicalBankId = bankName?.let { CanonicalInstitutionRegistry.normalizeInstitutionId(it) }
         val finalCandidates = if (!bankName.isNullOrBlank()) {
-            val matchingBank = compatibleAccounts.filter {
-                it.institutionName.equals(bankName, ignoreCase = true) ||
-                    it.institutionId.equals(bankName, ignoreCase = true)
+            val matchingBank = compatibleAccounts.filter { acct ->
+                val acctCanonical = CanonicalInstitutionRegistry.normalizeInstitutionId(acct.institutionId)
+                    ?: CanonicalInstitutionRegistry.normalizeInstitutionId(acct.institutionName)
+                acct.institutionName.equals(bankName, ignoreCase = true) ||
+                    acct.institutionId.equals(bankName, ignoreCase = true) ||
+                    (canonicalBankId != null && acctCanonical == canonicalBankId)
             }
             matchingBank // empty -> Outcome.UNMATCHED instead of wrong-bank linkage!
+        } else if (hasConflictingRejectedSibling) {
+            // No independent bank evidence and a sibling account sharing this suffix was rejected.
+            return Outcome.AMBIGUOUS
         } else {
             compatibleAccounts
         }
@@ -174,9 +190,15 @@ class AccountReconciliationBackfiller(
         return when {
             finalCandidates.size == 1 -> {
                 val matched = finalCandidates.first()
-                // RCS-005: Atomic conditional link checks accountId IS NULL, account exists,
+                // RCS-005 / RCS-006: Atomic conditional link checks accountId IS NULL,
+                // accountSuffix IS :expectedPreviousSuffix (null-safe), account exists,
                 // AND account is NOT in rejected_financial_accounts inside SQLite.
-                val updatedRows = expenseDao.linkAccountIfUnassignedAndEligible(expense.id, matched.id, safeSuffix)
+                val updatedRows = expenseDao.linkAccountIfUnassignedAndEligible(
+                    id = expense.id,
+                    accountId = matched.id,
+                    accountSuffix = safeSuffix,
+                    expectedPreviousSuffix = expense.accountSuffix
+                )
                 if (updatedRows <= 0) {
                     SecureLogger.d(TAG, "Skipped conditional backfill for expense id=${expense.id} (assigned, deleted, or rejected)")
                     return Outcome.SKIPPED

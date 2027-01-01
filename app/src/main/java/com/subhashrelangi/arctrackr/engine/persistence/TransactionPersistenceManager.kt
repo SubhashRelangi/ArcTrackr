@@ -842,12 +842,22 @@ object TransactionPersistenceManager {
                 val resolvedExisting = if (existing.id > 0 && existing.accountId == null &&
                     candidateAccountId != null && compatibleSuffix) {
                     val newSuffix = existing.accountSuffix ?: candidateAccountSuffix
-                    val enriched = existing.copy(
+                    // RCS-006: Conditional atomic update protects against intervening manual assignment
+                    // or stale suffix changes on duplicate enrichment.
+                    val rows = dao.linkAccountIfUnassignedAndEligible(
+                        id = existing.id,
                         accountId = candidateAccountId,
-                        accountSuffix = newSuffix
+                        accountSuffix = newSuffix,
+                        expectedPreviousSuffix = existing.accountSuffix
                     )
-                    dao.updateAccountMetadata(existing.id, candidateAccountId, newSuffix)
-                    enriched
+                    if (rows > 0) {
+                        existing.copy(
+                            accountId = candidateAccountId,
+                            accountSuffix = newSuffix
+                        )
+                    } else {
+                        existing
+                    }
                 } else {
                     existing
                 }
@@ -901,10 +911,10 @@ object TransactionPersistenceManager {
                         timestampSource = resolvedTimestampSource(existing, candidate),
                         timestampPrecision = resolvedTimestampPrecision(existing, candidate)
                     )
-                    dao.updateCaptured(updated, TransactionEvidence.from(candidate))
-                    recordBalanceObservationsIfEligible(candidate, updated)
+                    dao.updateCaptured(updated, TransactionEvidence.from(safeCandidate))
+                    recordBalanceObservationsIfEligible(safeCandidate, updated)
                     SecureLogger.d(TAG, "Updated existing transaction id=${updated.id} to isPending=${updated.isPending}")
-                    ExpensePersistenceResult.Updated(updated, existing, result.reason, matchResult = candidate.accountMatchResult)
+                    ExpensePersistenceResult.Updated(updated, existing, result.reason, matchResult = safeCandidate.accountMatchResult)
                 }
             }
 
@@ -946,10 +956,10 @@ object TransactionPersistenceManager {
                         timestampSource = resolvedTimestampSource(existing, candidate),
                         timestampPrecision = resolvedTimestampPrecision(existing, candidate)
                     )
-                    dao.updateCaptured(enriched, TransactionEvidence.from(candidate))
-                    recordBalanceObservationsIfEligible(candidate, enriched)
+                    dao.updateCaptured(enriched, TransactionEvidence.from(safeCandidate))
+                    recordBalanceObservationsIfEligible(safeCandidate, enriched)
                     SecureLogger.d(TAG, "Correlated transaction id=${enriched.id}, enriched note. Row count preserved.")
-                    ExpensePersistenceResult.Enriched(enriched, correlationDesc, matchResult = candidate.accountMatchResult)
+                    ExpensePersistenceResult.Enriched(enriched, correlationDesc, matchResult = safeCandidate.accountMatchResult)
                 }
             }
 

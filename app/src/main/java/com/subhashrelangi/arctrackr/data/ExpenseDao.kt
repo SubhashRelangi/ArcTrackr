@@ -402,9 +402,10 @@ interface ExpenseDao {
     suspend fun updateAccountMetadata(id: Int, accountId: String?, accountSuffix: String?): Int
 
     /**
-     * Atomic conditional backfill link (Phase 1.10.2 Batch 2 / RCS-005).
-     * Never overwrites an intervening manual assignment, never links a nonexistent account,
-     * and never links an explicitly rejected account.
+     * Atomic conditional backfill link (Phase 1.10.2 Batch 2 / RCS-005, Batch 2.1 / RCS-006).
+     * Never overwrites an intervening manual assignment, never overwrites a changed accountSuffix
+     * (null-safe `IS` comparison), never links a nonexistent account, and never links an explicitly
+     * rejected account.
      */
     @Query("""
         UPDATE expenses
@@ -412,6 +413,7 @@ interface ExpenseDao {
             accountSuffix = :accountSuffix
         WHERE id = :id
           AND accountId IS NULL
+          AND accountSuffix IS :expectedPreviousSuffix
           AND EXISTS (
               SELECT 1
               FROM known_financial_accounts
@@ -426,7 +428,8 @@ interface ExpenseDao {
     suspend fun linkAccountIfUnassignedAndEligible(
         id: Int,
         accountId: String,
-        accountSuffix: String?
+        accountSuffix: String?,
+        expectedPreviousSuffix: String?
     ): Int
 
     /**
