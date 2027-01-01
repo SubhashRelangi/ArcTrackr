@@ -55,6 +55,23 @@ class Phase19Batch3ComprehensiveTest {
             obsFlow.value = obs.toList()
             return 1L
         }
+        override suspend fun insertObservationIfEligible(
+            id: String, accountId: String, amountMinor: Long, balanceType: String,
+            reliability: String, source: String, sourceKey: String?, transactionId: Int,
+            effectiveAtMillis: Long, observedAtMillis: Long, timestampPrecision: String,
+            reconciliationState: String, discrepancyMinor: Long?, note: String?,
+            expectedRawText: String, expectedInstrumentType: String
+        ): Long = insertObservationIgnore(
+            AccountBalanceObservation(
+                id, accountId, amountMinor, balanceType, reliability, source,
+                sourceKey, transactionId, effectiveAtMillis, observedAtMillis,
+                timestampPrecision, reconciliationState, discrepancyMinor, note
+            )
+        )
+        override suspend fun getObservationsForTransactions(transactionIds: List<Int>): List<AccountBalanceObservation> {
+            val set = transactionIds.toSet()
+            return obs.filter { it.transactionId != null && it.transactionId in set }
+        }
         override suspend fun upsertObservation(observation: AccountBalanceObservation) {
             obs.removeAll { it.id == observation.id }
             obs.add(observation)

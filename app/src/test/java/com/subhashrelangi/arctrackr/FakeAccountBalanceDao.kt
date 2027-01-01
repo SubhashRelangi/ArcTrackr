@@ -18,6 +18,9 @@ class FakeAccountBalanceDao : AccountBalanceDao {
     private val metaFlow = MutableStateFlow<List<AccountMetadata>>(emptyList())
 
     var failOnInsert: Boolean = false
+    var linkedExpenseDaoForConditionalChecks: com.subhashrelangi.arctrackr.data.ExpenseDao? = null
+    var linkedAccountDaoForConditionalChecks: com.subhashrelangi.arctrackr.data.KnownFinancialAccountDao? = null
+    var linkedRejectedDaoForConditionalChecks: com.subhashrelangi.arctrackr.data.RejectedFinancialAccountDao? = null
 
     private fun emitObs() {
         obsFlow.value = obs.sortedWith(
@@ -42,6 +45,66 @@ class FakeAccountBalanceDao : AccountBalanceDao {
         obs.add(observation)
         emitObs()
         1L
+    }
+
+    override suspend fun insertObservationIfEligible(
+        id: String,
+        accountId: String,
+        amountMinor: Long,
+        balanceType: String,
+        reliability: String,
+        source: String,
+        sourceKey: String?,
+        transactionId: Int,
+        effectiveAtMillis: Long,
+        observedAtMillis: Long,
+        timestampPrecision: String,
+        reconciliationState: String,
+        discrepancyMinor: Long?,
+        note: String?,
+        expectedRawText: String,
+        expectedInstrumentType: String
+    ): Long {
+        val expDao = linkedExpenseDaoForConditionalChecks
+        if (expDao != null) {
+            val exp = expDao.getExpenseById(transactionId) ?: return 0L
+            if (exp.isPending || exp.type.equals("Unknown", ignoreCase = true) ||
+                exp.accountId != accountId || exp.rawText != expectedRawText
+            ) {
+                return 0L
+            }
+        }
+        val acctDao = linkedAccountDaoForConditionalChecks
+        if (acctDao != null) {
+            val acct = acctDao.getById(accountId) ?: return 0L
+            if (acct.instrumentType.name != expectedInstrumentType) return 0L
+        }
+        val rejDao = linkedRejectedDaoForConditionalChecks
+        if (rejDao != null && rejDao.isRejected(accountId)) return 0L
+
+        return insertObservationIgnore(
+            AccountBalanceObservation(
+                id = id,
+                accountId = accountId,
+                amountMinor = amountMinor,
+                balanceType = balanceType,
+                reliability = reliability,
+                source = source,
+                sourceKey = sourceKey,
+                transactionId = transactionId,
+                effectiveAtMillis = effectiveAtMillis,
+                observedAtMillis = observedAtMillis,
+                timestampPrecision = timestampPrecision,
+                reconciliationState = reconciliationState,
+                discrepancyMinor = discrepancyMinor,
+                note = note
+            )
+        )
+    }
+
+    override suspend fun getObservationsForTransactions(transactionIds: List<Int>): List<AccountBalanceObservation> = synchronized(lock) {
+        val set = transactionIds.toSet()
+        obs.filter { it.transactionId != null && it.transactionId in set }
     }
 
     override suspend fun upsertObservation(observation: AccountBalanceObservation) = synchronized(lock) {

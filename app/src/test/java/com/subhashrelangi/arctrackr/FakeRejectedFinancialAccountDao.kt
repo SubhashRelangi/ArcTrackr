@@ -20,6 +20,10 @@ class FakeRejectedFinancialAccountDao : RejectedFinancialAccountDao {
 
     override fun getById(id: String): RejectedFinancialAccount? = synchronized(lock) { items[id] }
 
+    override fun getByIds(ids: List<String>): List<RejectedFinancialAccount> = synchronized(lock) {
+        ids.mapNotNull { items[it] }
+    }
+
     override fun isRejected(id: String): Boolean = synchronized(lock) { items.containsKey(id) }
 
     override fun getAllIds(): List<String> = synchronized(lock) { items.keys.toList() }

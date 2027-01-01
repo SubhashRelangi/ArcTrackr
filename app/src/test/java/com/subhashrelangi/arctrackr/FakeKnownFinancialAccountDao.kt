@@ -19,6 +19,9 @@ class FakeKnownFinancialAccountDao : KnownFinancialAccountDao {
 
     override fun getById(id: String): KnownFinancialAccount? = accounts[id]
 
+    override fun getByIds(ids: List<String>): List<KnownFinancialAccount> =
+        ids.mapNotNull { accounts[it] }
+
     override fun findByCanonicalIdentity(
         institutionId: String?,
         instrumentType: InstrumentType,

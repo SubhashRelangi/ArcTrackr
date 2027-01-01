@@ -229,10 +229,11 @@ class Phase1102Batch3RecoveryDeviceTest {
         val second = HistoricalBalanceRecoveryManager.runStartupRecoveryIfNeeded(context, db)
         assertNull("Unchanged startup recovery must skip via checkpoint", second)
 
-        // Inserting a new expense automatically invalidates checkpoint match!
+        // Inserting a new expense + invalidating recovery generation triggers next bounded pass.
         db.expenseDao().insert(
             Expense(amount = 200.0, merchant = "C2", type = "Debit", dateMillis = decMillis + 1000, notificationKey = "cp2", accountId = acct.id, accountSuffix = "1234", source = "SMS_HISTORY", rawText = "HDFC A/c XX1234 debited Rs.200. Avl Bal Rs.4,800.00.")
         )
+        StartupBalanceRecoveryCheckpoint.markDirty(context)
         val third = HistoricalBalanceRecoveryManager.runStartupRecoveryIfNeeded(context, db)
         assertNotNull(third)
         assertEquals(1, third!!.newObservationsRecovered)
@@ -456,7 +457,10 @@ class Phase1102Batch3RecoveryDeviceTest {
         )
         assertNotNull(partial)
         assertTrue(partial!!.hasMore)
-        assertNull("Checkpoint must NOT advance after partial bounded pass", StartupBalanceRecoveryCheckpoint.read(context))
+        val state = StartupBalanceRecoveryCheckpoint.read(context)
+        assertNotNull("Partial pass must persist resumable cursor state", state)
+        assertFalse("Checkpoint must NOT mark completed after partial bounded pass", state!!.isCompletedForCurrentGeneration)
+        assertEquals(partial.lastSafeCursorId, state.resumeCursorId())
         db.close()
     }
 
