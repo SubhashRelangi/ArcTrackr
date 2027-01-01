@@ -714,15 +714,18 @@ class BackupManager(
                             accountId = resolvedAccId
                         )
                     }
+                    val txIdRemap = mutableMapOf<Int, Int>()
                     if (expensesToInsert.isNotEmpty()) {
                         val ids = expenseDao.insertAll(expensesToInsert)
                         payload.transactions.forEachIndexed { index, tx ->
-                            tx.evidence.orEmpty().forEach { expenseDao.saveEvidence(it.copy(expenseId = ids[index].toInt())) }
+                            val newExpId = ids[index].toInt()
+                            txIdRemap[tx.id] = newExpId
+                            tx.evidence.orEmpty().forEach { expenseDao.saveEvidence(it.copy(expenseId = newExpId)) }
                         }
                         importedTxCount = expensesToInsert.size
                     }
 
-                    // Step 8: Restore Phase 1.9.6 balance observations, account metadata, and tombstones atomically
+                    // Step 8: Restore Phase 1.9.6 balance observations (remapping transactionId — Fix 6!), account metadata, and tombstones atomically
                     database?.accountBalanceDao()?.let { balDao ->
                         balDao.clearAllObservations()
                         balDao.clearAllMetadata()
@@ -733,7 +736,10 @@ class BackupManager(
                         if (metaEntities.isNotEmpty()) balDao.upsertAllMetadata(metaEntities)
                         val obsEntities = payload.balanceObservations.orEmpty()
                             .filter { it.accountId in validAcctIds }
-                            .map { it.toEntity() }
+                            .map { dto ->
+                                val remappedTxId = dto.transactionId?.let { txIdRemap[it] }
+                                dto.toEntity().copy(transactionId = remappedTxId)
+                            }
                         if (obsEntities.isNotEmpty()) balDao.upsertObservations(obsEntities)
                     }
                     for (t in payload.deletedTombstones.orEmpty()) {
@@ -846,6 +852,7 @@ class BackupManager(
                     val existingExpenses = expenseDao.getAllExpensesList()
                     val existingEvidence = expenseDao.evidenceByExpense(existingExpenses.map { it.id })
                     val usedIds = existingExpenses.map { it.id }.toMutableSet()
+                    val mergeTxIdRemap = mutableMapOf<Int, Int>()
                     val index = BackupTransactionIndex(
                         existingExpenses, existingEvidence, ::txFingerprint, ::extractRefs, ::amountsEqual, ::hasTypedRefConflict
                     )
@@ -915,6 +922,7 @@ class BackupManager(
                                 timestampPrecision = if (upgradeTime) incomingPrec.name else existing.timestampPrecision
                             )
                             expenseDao.update(mergedExpense)
+                            mergeTxIdRemap[txDto.id] = existing.id
                             if (!txDto.evidence.isNullOrEmpty()) {
                                 val known = expenseDao.evidenceFor(listOf(existing.id))
                                 for (event in txDto.evidence) {
@@ -936,6 +944,7 @@ class BackupManager(
                                 expenseDao.insert(baseExpense).toInt()
                             }
                             val insertedExpense = baseExpense.copy(id = if (newId > 0) newId else baseExpense.id)
+                            mergeTxIdRemap[txDto.id] = insertedExpense.id
                             txDto.evidence.orEmpty().forEach {
                                 expenseDao.saveEvidence(it.copy(expenseId = insertedExpense.id))
                             }
@@ -957,12 +966,25 @@ class BackupManager(
                         for (obs in payload.balanceObservations.orEmpty()) {
                             val mappedId = accountIdRemap[obs.accountId] ?: obs.accountId
                             if (mappedId in knownIds) {
-                                balDao.insertObservationIgnore(obs.toEntity().copy(accountId = mappedId))
+                                // Fix 6: remap observation transactionId through mergeTxIdRemap; never trust source auto-increment IDs!
+                                val remappedTxId = obs.transactionId?.let { mergeTxIdRemap[it] }
+                                balDao.insertObservationIgnore(
+                                    obs.toEntity().copy(
+                                        accountId = mappedId,
+                                        transactionId = remappedTxId
+                                    )
+                                )
                             }
                         }
                     }
                     for (t in payload.deletedTombstones.orEmpty()) {
-                        expenseDao.insertTombstone(t.toEntity())
+                        // Fix 6: On cross-installation MERGE, skip installation-local numeric SMS IDs (`sms_<digits>`)
+                        // so a deleted row from another phone cannot suppress unrelated local SMS messages.
+                        val isLocalNumericSmsId = t.sourceType == "SMS_HISTORY" &&
+                            t.sourceKey.matches(Regex("^sms_\\d+$"))
+                        if (!isLocalNumericSmsId) {
+                            expenseDao.insertTombstone(t.toEntity())
+                        }
                     }
                 }
             }
