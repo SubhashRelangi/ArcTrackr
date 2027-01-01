@@ -98,16 +98,20 @@ fun BackupScreen(
         )
     }
 
-    // Apply FLAG_SECURE on sensitive screen
+    // Apply FLAG_SECURE on sensitive screen without ever disabling global screenshot protection (U-10)
     val activity = context as? Activity
-    DisposableEffect(Unit) {
-        activity?.window?.setFlags(
+    DisposableEffect(activity) {
+        val window = activity?.window
+        val hadSecureFlag = ((window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0
+        window?.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
         )
         onDispose {
-            if (!privacyManager.isScreenSecurityEnabled()) {
-                activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            val shouldKeepSecure = !com.subhashrelangi.arctrackr.BuildConfig.DEBUG &&
+                privacyManager.isScreenSecurityEnabled()
+            if (!hadSecureFlag && !shouldKeepSecure) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
         }
     }
