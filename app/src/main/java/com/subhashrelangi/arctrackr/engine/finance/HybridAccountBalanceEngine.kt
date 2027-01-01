@@ -46,6 +46,18 @@ data class ComputedAccountBalance(
     val isVerified: Boolean get() = reliability == BalanceReliabilityState.VERIFIED
     val isEstimated: Boolean get() = reliability == BalanceReliabilityState.ESTIMATED
     val isManual: Boolean get() = reliability == BalanceReliabilityState.MANUAL
+
+    fun isStale(
+        nowMillis: Long = System.currentTimeMillis(),
+        thresholdMillis: Long = DEFAULT_STALE_THRESHOLD_MS
+    ): Boolean {
+        val ts = asOfMillis ?: return false
+        return isKnown && (nowMillis - ts) > thresholdMillis
+    }
+
+    companion object {
+        const val DEFAULT_STALE_THRESHOLD_MS: Long = 30L * 24L * 60L * 60L * 1000L
+    }
 }
 
 /**

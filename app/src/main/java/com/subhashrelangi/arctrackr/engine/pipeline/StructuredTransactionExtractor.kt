@@ -57,7 +57,7 @@ object StructuredTransactionExtractor {
     // Universal inline secondary labeled monetary spans (Phase 1.8 EXT-001 / FND-006 / EXT-015).
     // Works with OR without currency markers, with dot/colon/slash punctuation, BEFORE or AFTER the primary transaction!
     private val INLINE_SECONDARY_AMOUNT_PATTERN = Regex(
-        """(?i)\b(available\s+cash\s+limit|available\s+bal(?:ance)?|avl\.?\s*bal(?:ance)?|closing\s+bal(?:ance)?|opening\s+bal(?:ance)?|ledger\s+bal(?:ance)?|remaining\s+bal(?:ance)?|rem\.?\s*bal(?:ance)?|current\s+bal(?:ance)?|clear\s+bal(?:ance)?|a/c\s+bal(?:ance)?|acc(?:ount)?\s+bal(?:ance)?|bal(?:ance)?|available\s+credit(?:\s+limit)?|avl\.?\s*credit(?:\s+limit)?|avail\.?\s*credit(?:\s+limit)?|remaining\s+credit|available\s+(?:limit|lmt)|avl\.?\s*(?:limit|lmt)|avail\.?\s*(?:limit|lmt)|total\s+(?:credit\s+)?(?:limit|lmt)|sanctioned\s+limit|credit\s+limit|card\s+limit|daily\s+limit|transaction\s+limit|transfer\s+limit|minimum\s+(?:amount\s+)?due|min\.?\s*(?:amt\.?\s*)?due|total\s+(?:amount\s+)?due|payment\s+due|statement\s+(?:amount|amt)|current\s+outstanding|outstanding\s+(?:bill|amount|balance)|convenience\s+fee|processing\s+fee|transaction\s+fee|service\s+charge|surcharge|fee(?:\s+of)?|cgst|sgst|gst|vat|tax|got|earned|you\s+saved|discount)\s*(?:is|of|[:=-])?\s*(?:(?:rs\.?|inr|₹)\s*)?([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?:\s*(lakhs?|lacs?|crores?))?(?:\s+(?:cashback|rewards?|discount|off|fee|charges?|gst|tax))?\b"""
+        """(?i)\b(available\s+cash\s+limit|upi\s+lite\s+bal(?:ance)?|reward\s+(?:points?\s+)?bal(?:ance)?|points?\s+bal(?:ance)?|fixed\s+deposit\s+bal(?:ance)?|fd\s+bal(?:ance)?|rd\s+bal(?:ance)?|recurring\s+deposit\s+bal(?:ance)?|loan\s+outstanding|available\s+bal(?:ance)?|avl\.?\s*bal(?:ance)?|closing\s+bal(?:ance)?|opening\s+bal(?:ance)?|ledger\s+bal(?:ance)?|remaining\s+bal(?:ance)?|rem\.?\s*bal(?:ance)?|current\s+bal(?:ance)?|clear\s+bal(?:ance)?|a/c\s+bal(?:ance)?|acc(?:ount)?\s+bal(?:ance)?|bal(?:ance)?|available\s+credit(?:\s+limit)?|avl\.?\s*credit(?:\s+limit)?|avail\.?\s*credit(?:\s+limit)?|remaining\s+credit|available\s+(?:limit|lmt)|avl\.?\s*(?:limit|lmt)|avail\.?\s*(?:limit|lmt)|total\s+(?:credit\s+)?(?:limit|lmt)|sanctioned\s+limit|credit\s+limit|card\s+limit|daily\s+limit|transaction\s+limit|transfer\s+limit|minimum\s+(?:amount\s+)?due|min\.?\s*(?:amt\.?\s*)?due|total\s+(?:amount\s+)?due|payment\s+due|statement\s+(?:amount|amt)|current\s+outstanding|outstanding\s+(?:bill|amount|balance)|convenience\s+fee|processing\s+fee|transaction\s+fee|service\s+charge|surcharge|fee(?:\s+of)?|cgst|sgst|gst|vat|tax|got|earned|you\s+saved|discount)\s*(?:is|of|[:=-])?\s*(?:(?:rs\.?|inr|₹)\s*)?([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?:\s*(lakhs?|lacs?|crores?))?(?:\s+(?:cashback|rewards?|discount|off|fee|charges?|gst|tax))?\b"""
     )
 
     // Context detection patterns for amount categorization
@@ -681,7 +681,7 @@ object StructuredTransactionExtractor {
         var hasCurrencyMarker: Boolean = false
     )
 
-    private fun parseExactAmount(rawNum: String, unit: String? = null): Double? {
+    private fun parseExactAmount(rawNum: String, unit: String? = null, allowZero: Boolean = false): Double? {
         val trimmed = rawNum.trim()
         if (!VALID_AMOUNT_NUMBER.matches(trimmed)) return null // Rejects malformed commas & 3+ decimal digits (EXT-008)
         val clean = trimmed.replace(",", "")
@@ -694,7 +694,7 @@ object StructuredTransactionExtractor {
             }
             bd = bd.multiply(mult)
         }
-        if (bd.signum() <= 0) return null
+        if (if (allowZero) bd.signum() < 0 else bd.signum() <= 0) return null
         // Reject overflow above Long.MAX_VALUE / 100 paise
         val maxRupees = java.math.BigDecimal("90000000000000")
         if (bd > maxRupees) return null
@@ -705,6 +705,11 @@ object StructuredTransactionExtractor {
         val l = label.lowercase()
         return when {
             l.contains("cash") && l.contains("limit") -> SecondaryAmountType.OTHER
+            // Phase 1.10.2 Batch 3 / AID-008: Exclude non-bank/non-card balances & liabilities.
+            l.contains("upi lite") || l.contains("reward") || l.contains("point") -> SecondaryAmountType.OTHER
+            l.contains("fixed deposit") || l.contains("recurring deposit") ||
+                Regex("""\b(?:fd|rd)\s+bal""").containsMatchIn(l) -> SecondaryAmountType.OTHER
+            l.contains("loan") && l.contains("outstanding") -> SecondaryAmountType.OTHER
             l.contains("bal") -> SecondaryAmountType.BALANCE
             (l.contains("avl") || l.contains("avail") || l.contains("remaining")) &&
                 (l.contains("limit") || l.contains("lmt") || l.contains("credit")) -> SecondaryAmountType.AVAILABLE_CREDIT
@@ -738,8 +743,13 @@ object StructuredTransactionExtractor {
             val label = match.groups[1]?.value ?: continue
             val numStr = match.groups[2]?.value ?: continue
             val unit = match.groups[3]?.value
-            val parsed = parseExactAmount(numStr, unit) ?: continue
             val secType = classifyInlineLabel(label)
+            val allowZeroBalance = secType == SecondaryAmountType.BALANCE ||
+                secType == SecondaryAmountType.AVAILABLE_CREDIT ||
+                secType == SecondaryAmountType.CARD_OUTSTANDING ||
+                secType == SecondaryAmountType.MINIMUM_DUE ||
+                secType == SecondaryAmountType.TOTAL_DUE
+            val parsed = parseExactAmount(numStr, unit, allowZero = allowZeroBalance) ?: continue
             secondarySpans.add(match.range)
             secondaryAmounts.add(SecondaryAmount(secType, parsed, match.value.trim(), match.value.trim()))
         }
