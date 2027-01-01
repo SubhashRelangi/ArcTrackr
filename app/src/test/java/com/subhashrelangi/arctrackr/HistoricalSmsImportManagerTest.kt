@@ -608,8 +608,16 @@ class HistoricalSmsImportManagerTest {
         assertEquals(4, importSuccess.totalProcessed)
         assertEquals(4, importSuccess.insertedCount)
         assertEquals(0, importSuccess.duplicatesSkippedCount)
-        assertEquals(2100.00, importSuccess.totalAmountImported, 0.001)
+        // FIN-009: totalAmountImported reflects confirmed (non-pending) net spending only.
+        // Fixture 3 (₹1,500 without currency symbol) is persisted as isPending=true for Review.
+        val confirmedExpected = listOf("sms_101", "sms_103", "sms_104")
+            .mapNotNull { dao.getExpenseByNotificationKey(it) }
+            .filter { !it.isPending }
+            .sumOf { it.amount }
+        assertEquals(confirmedExpected, importSuccess.totalAmountImported, 0.001)
+        assertEquals(600.00, importSuccess.totalAmountImported, 0.001)
         assertEquals(500.00, importSuccess.totalIncomeImported, 0.001)
+        assertTrue(dao.getExpenseByNotificationKey("sms_103")!!.isPending)
 
         // Verify all 4 are persisted in DB
         assertEquals(4, dao.getCount())
