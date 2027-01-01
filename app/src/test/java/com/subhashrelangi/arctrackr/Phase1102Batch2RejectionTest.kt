@@ -446,7 +446,7 @@ class Phase1102Batch2RejectionTest {
     @Test
     fun b2_26_conditionalBackfillSkipsDeletedAccount() = runBlocking {
         val txId = expenseDao.insert(Expense(amount = 300.0, merchant = "Cafe", type = "Debit", dateMillis = baseTime, accountId = null, accountSuffix = "4321", note = "Bank: HDFC Bank")).toInt()
-        val updatedRows = expenseDao.linkAccountIfUnassignedAndEligible(txId, "hdfc_bank_account_4321", "4321")
+        val updatedRows = expenseDao.linkAccountIfUnassignedAndEligible(txId, "hdfc_bank_account_4321", "4321", "4321")
         assertEquals(0, updatedRows)
         assertNull(expenseDao.getExpenseById(txId)!!.accountId)
     }
@@ -460,7 +460,7 @@ class Phase1102Batch2RejectionTest {
         val outcome = backfiller.backfillSingleExpense(expenseDao.getExpenseById(txId)!!)
         assertEquals(AccountReconciliationBackfiller.Outcome.UNMATCHED, outcome)
         assertNull(expenseDao.getExpenseById(txId)!!.accountId)
-        assertEquals(0, expenseDao.linkAccountIfUnassignedAndEligible(txId, acct.id, "4321"))
+        assertEquals(0, expenseDao.linkAccountIfUnassignedAndEligible(txId, acct.id, "4321", "4321"))
     }
 
     @Test

@@ -398,13 +398,13 @@ class Phase1102Batch2RejectionAndMigrationDeviceTest {
 
         // Case 2: SQLite EXISTS prevents linking deleted account
         val tx2 = database.expenseDao().insert(Expense(amount = 200.0, merchant = "Cafe", type = "Debit", dateMillis = baseTime, accountId = null, accountSuffix = "7777")).toInt()
-        assertEquals(0, database.expenseDao().linkAccountIfUnassignedAndEligible(tx2, "nonexistent_bank_account_7777", "7777"))
+        assertEquals(0, database.expenseDao().linkAccountIfUnassignedAndEligible(tx2, "nonexistent_bank_account_7777", "7777", "7777"))
         assertNull(database.expenseDao().getExpenseById(tx2)!!.accountId)
 
         // Case 3: SQLite NOT EXISTS prevents linking rejected account
         val tx3 = database.expenseDao().insert(Expense(amount = 300.0, merchant = "Mart", type = "Debit", dateMillis = baseTime, accountId = null, accountSuffix = "4321")).toInt()
         accountRepo.recordRejection(RejectedFinancialAccount.create("hdfc", InstrumentType.BANK_ACCOUNT, "4321"))
-        assertEquals(0, database.expenseDao().linkAccountIfUnassignedAndEligible(tx3, hdfc.id, "4321"))
+        assertEquals(0, database.expenseDao().linkAccountIfUnassignedAndEligible(tx3, hdfc.id, "4321", "4321"))
         assertNull(database.expenseDao().getExpenseById(tx3)!!.accountId)
 
         // Case 4: Suffix-only conditional update never clears manual assignment

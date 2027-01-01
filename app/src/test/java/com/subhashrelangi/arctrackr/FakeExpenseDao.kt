@@ -285,11 +285,13 @@ open class FakeExpenseDao : ExpenseDao {
     override suspend fun linkAccountIfUnassignedAndEligible(
         id: Int,
         accountId: String,
-        accountSuffix: String?
+        accountSuffix: String?,
+        expectedPreviousSuffix: String?
     ): Int = synchronized(lock) {
         val idx = expenses.indexOfFirst { it.id == id }
         if (idx < 0) return@synchronized 0
         if (expenses[idx].accountId != null) return@synchronized 0
+        if (expenses[idx].accountSuffix != expectedPreviousSuffix) return@synchronized 0
         val acctDao = linkedAccountDaoForConditionalChecks
         if (acctDao != null && acctDao.getById(accountId) == null) return@synchronized 0
         val rejDao = linkedRejectedDaoForConditionalChecks
