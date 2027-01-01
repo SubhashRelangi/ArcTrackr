@@ -78,7 +78,8 @@ class Phase1102Batch31ReliabilityTest {
                 expectedRawText: String, expectedInstrumentType: String,
                 expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
                 expectedInstitutionId: String?, expectedAccountSuffix: String,
-                expectedCanonicalInstitutionId: String?
+                expectedCanonicalInstitutionId: String?, expectedExpenseAccountSuffix: String?,
+                expectedTimestampPrecision: String?, expectedSource: String?
             ): Long {
                 val cur = expenseDao.getExpenseById(txId)!!
                 expenseDao.update(cur.copy(rawText = "HDFC A/c XX1234 debited Rs.500. Avl Bal Rs.2,000.00."))
@@ -87,7 +88,8 @@ class Phase1102Batch31ReliabilityTest {
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
                     reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
                     expectedType, expectedDateMillis, expectedNotificationKey,
-                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId,
+                    expectedExpenseAccountSuffix, expectedTimestampPrecision, expectedSource
                 )
             }
         }
@@ -113,7 +115,8 @@ class Phase1102Batch31ReliabilityTest {
                 expectedRawText: String, expectedInstrumentType: String,
                 expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
                 expectedInstitutionId: String?, expectedAccountSuffix: String,
-                expectedCanonicalInstitutionId: String?
+                expectedCanonicalInstitutionId: String?, expectedExpenseAccountSuffix: String?,
+                expectedTimestampPrecision: String?, expectedSource: String?
             ): Long {
                 expenseDao.delete(expenseDao.getExpenseById(txId)!!)
                 return balDao.insertObservationIfEligible(
@@ -121,7 +124,8 @@ class Phase1102Batch31ReliabilityTest {
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
                     reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
                     expectedType, expectedDateMillis, expectedNotificationKey,
-                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId,
+                    expectedExpenseAccountSuffix, expectedTimestampPrecision, expectedSource
                 )
             }
         }
@@ -146,7 +150,8 @@ class Phase1102Batch31ReliabilityTest {
                 expectedRawText: String, expectedInstrumentType: String,
                 expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
                 expectedInstitutionId: String?, expectedAccountSuffix: String,
-                expectedCanonicalInstitutionId: String?
+                expectedCanonicalInstitutionId: String?, expectedExpenseAccountSuffix: String?,
+                expectedTimestampPrecision: String?, expectedSource: String?
             ): Long {
                 rejectedDao.upsert(com.subhashrelangi.arctrackr.data.RejectedFinancialAccount.fromAccount(hdfc))
                 return balDao.insertObservationIfEligible(
@@ -154,7 +159,8 @@ class Phase1102Batch31ReliabilityTest {
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
                     reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
                     expectedType, expectedDateMillis, expectedNotificationKey,
-                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId,
+                    expectedExpenseAccountSuffix, expectedTimestampPrecision, expectedSource
                 )
             }
         }
@@ -179,7 +185,8 @@ class Phase1102Batch31ReliabilityTest {
                 expectedRawText: String, expectedInstrumentType: String,
                 expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
                 expectedInstitutionId: String?, expectedAccountSuffix: String,
-                expectedCanonicalInstitutionId: String?
+                expectedCanonicalInstitutionId: String?, expectedExpenseAccountSuffix: String?,
+                expectedTimestampPrecision: String?, expectedSource: String?
             ): Long {
                 val cur = expenseDao.getExpenseById(txId)!!
                 expenseDao.update(cur.copy(isPending = true))
@@ -188,7 +195,8 @@ class Phase1102Batch31ReliabilityTest {
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
                     reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
                     expectedType, expectedDateMillis, expectedNotificationKey,
-                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId,
+                    expectedExpenseAccountSuffix, expectedTimestampPrecision, expectedSource
                 )
             }
         }
@@ -233,7 +241,8 @@ class Phase1102Batch31ReliabilityTest {
                 expectedRawText: String, expectedInstrumentType: String,
                 expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
                 expectedInstitutionId: String?, expectedAccountSuffix: String,
-                expectedCanonicalInstitutionId: String?
+                expectedCanonicalInstitutionId: String?, expectedExpenseAccountSuffix: String?,
+                expectedTimestampPrecision: String?, expectedSource: String?
             ): Long {
                 if (transactionId == id2) throw RuntimeException("Transient failure on id2")
                 return balDao.insertObservationIfEligible(
@@ -241,7 +250,8 @@ class Phase1102Batch31ReliabilityTest {
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
                     reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
                     expectedType, expectedDateMillis, expectedNotificationKey,
-                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId,
+                    expectedExpenseAccountSuffix, expectedTimestampPrecision, expectedSource
                 )
             }
         }
@@ -512,7 +522,8 @@ class Phase1102Batch31ReliabilityTest {
                 expectedRawText: String, expectedInstrumentType: String,
                 expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
                 expectedInstitutionId: String?, expectedAccountSuffix: String,
-                expectedCanonicalInstitutionId: String?
+                expectedCanonicalInstitutionId: String?, expectedExpenseAccountSuffix: String?,
+                expectedTimestampPrecision: String?, expectedSource: String?
             ): Long {
                 accountDao.update(hdfc.copy(instrumentType = InstrumentType.CARD))
                 return balDao.insertObservationIfEligible(
@@ -520,7 +531,8 @@ class Phase1102Batch31ReliabilityTest {
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
                     reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
                     expectedType, expectedDateMillis, expectedNotificationKey,
-                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId,
+                    expectedExpenseAccountSuffix, expectedTimestampPrecision, expectedSource
                 )
             }
         }

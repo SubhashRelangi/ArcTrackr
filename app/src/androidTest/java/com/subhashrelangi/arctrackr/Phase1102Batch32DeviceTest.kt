@@ -257,14 +257,19 @@ class Phase1102Batch32DeviceTest {
         assertEquals(1, r1!!.newObservationsRecovered)
         assertNull("Unchanged repeat must skip via checkpoint", HistoricalBalanceRecoveryManager.runStartupRecoveryIfNeeded(context, db))
 
-        // Production edit via TransactionManager (NO manual markDirty() call!)
+        // Production edit via TransactionManager WITH database (B33-001 atomic + B33-004 targeted recovery)
         val newDate = decMillis + 86_400_000L
-        val tm = TransactionManager(db.expenseDao(), accountBalanceDao = db.accountBalanceDao())
+        val tm = TransactionManager(db.expenseDao(), accountBalanceDao = db.accountBalanceDao(), database = db)
         assertTrue(tm.updateTransaction(txId, dateMillis = newDate).isSuccess)
-
-        val r2 = HistoricalBalanceRecoveryManager.runStartupRecoveryIfNeeded(context, db)
-        assertNotNull("Production TransactionManager edit must auto-invalidate checkpoint", r2)
-        assertEquals(newDate, db.accountBalanceDao().getObservationsForAccount(acct.id).single().effectiveAtMillis)
+        assertEquals(
+            "Targeted recovery must immediately update observation effectiveAtMillis without global rescan",
+            newDate,
+            db.accountBalanceDao().getObservationsForAccount(acct.id).single().effectiveAtMillis
+        )
+        assertNull(
+            "Targeted recovery should avoid forcing a global startup rescan for a single edit",
+            HistoricalBalanceRecoveryManager.runStartupRecoveryIfNeeded(context, db)
+        )
 
         // Production account reject / restore / unreject / delete auto-invalidate checkpoint
         val repo = KnownFinancialAccountRepository(db.knownFinancialAccountDao(), db.rejectedFinancialAccountDao())
@@ -358,7 +363,7 @@ class Phase1102Batch32DeviceTest {
             BalanceReliabilityState.VERIFIED.name, "SMS_HISTORY", "s_orig", txId,
             decMillis, decMillis, "EXPLICIT_DATE_TIME", "NONE", null, null,
             raw, InstrumentType.BANK_ACCOUNT.name, "Debit", decMillis + 1L, "s_orig",
-            "hdfc bank", "1234", "hdfc"
+            "hdfc bank", "1234", "hdfc", "1234", "UNKNOWN_LEGACY", "SMS_HISTORY"
         ) <= 0L)
         // Stale type rejected
         assertTrue(db.accountBalanceDao().insertObservationIfEligible(
@@ -366,7 +371,7 @@ class Phase1102Batch32DeviceTest {
             BalanceReliabilityState.VERIFIED.name, "SMS_HISTORY", "s_orig", txId,
             decMillis, decMillis, "EXPLICIT_DATE_TIME", "NONE", null, null,
             raw, InstrumentType.BANK_ACCOUNT.name, "Credit", decMillis, "s_orig",
-            "hdfc bank", "1234", "hdfc"
+            "hdfc bank", "1234", "hdfc", "1234", "UNKNOWN_LEGACY", "SMS_HISTORY"
         ) <= 0L)
         // Stale notificationKey rejected
         assertTrue(db.accountBalanceDao().insertObservationIfEligible(
@@ -374,7 +379,7 @@ class Phase1102Batch32DeviceTest {
             BalanceReliabilityState.VERIFIED.name, "SMS_HISTORY", "s_orig", txId,
             decMillis, decMillis, "EXPLICIT_DATE_TIME", "NONE", null, null,
             raw, InstrumentType.BANK_ACCOUNT.name, "Debit", decMillis, "other_key",
-            "hdfc bank", "1234", "hdfc"
+            "hdfc bank", "1234", "hdfc", "1234", "UNKNOWN_LEGACY", "SMS_HISTORY"
         ) <= 0L)
         // Stale institutionId rejected
         assertTrue(db.accountBalanceDao().insertObservationIfEligible(
@@ -382,7 +387,7 @@ class Phase1102Batch32DeviceTest {
             BalanceReliabilityState.VERIFIED.name, "SMS_HISTORY", "s_orig", txId,
             decMillis, decMillis, "EXPLICIT_DATE_TIME", "NONE", null, null,
             raw, InstrumentType.BANK_ACCOUNT.name, "Debit", decMillis, "s_orig",
-            "sbi", "1234", "sbi"
+            "sbi", "1234", "sbi", "1234", "UNKNOWN_LEGACY", "SMS_HISTORY"
         ) <= 0L)
         // Stale accountSuffix rejected
         assertTrue(db.accountBalanceDao().insertObservationIfEligible(
@@ -390,7 +395,7 @@ class Phase1102Batch32DeviceTest {
             BalanceReliabilityState.VERIFIED.name, "SMS_HISTORY", "s_orig", txId,
             decMillis, decMillis, "EXPLICIT_DATE_TIME", "NONE", null, null,
             raw, InstrumentType.BANK_ACCOUNT.name, "Debit", decMillis, "s_orig",
-            "hdfc bank", "9999", "hdfc"
+            "hdfc bank", "9999", "hdfc", "1234", "UNKNOWN_LEGACY", "SMS_HISTORY"
         ) <= 0L)
         // Canonical rejection blocks legacy account ID!
         db.rejectedFinancialAccountDao().upsert(RejectedFinancialAccount.create("hdfc", InstrumentType.BANK_ACCOUNT, "1234"))
@@ -399,7 +404,7 @@ class Phase1102Batch32DeviceTest {
             BalanceReliabilityState.VERIFIED.name, "SMS_HISTORY", "s_orig", txId,
             decMillis, decMillis, "EXPLICIT_DATE_TIME", "NONE", null, null,
             raw, InstrumentType.BANK_ACCOUNT.name, "Debit", decMillis, "s_orig",
-            "hdfc bank", "1234", "hdfc"
+            "hdfc bank", "1234", "hdfc", "1234", "UNKNOWN_LEGACY", "SMS_HISTORY"
         ) <= 0L)
 
         // Remove rejection -> exact matching snapshot succeeds!
@@ -409,7 +414,7 @@ class Phase1102Batch32DeviceTest {
             BalanceReliabilityState.VERIFIED.name, "SMS_HISTORY", "s_orig", txId,
             decMillis, decMillis, "EXPLICIT_DATE_TIME", "NONE", null, null,
             raw, InstrumentType.BANK_ACCOUNT.name, "Debit", decMillis, "s_orig",
-            "hdfc bank", "1234", "hdfc"
+            "hdfc bank", "1234", "hdfc", "1234", "UNKNOWN_LEGACY", "SMS_HISTORY"
         ) > 0L)
         assertEquals(1, db.accountBalanceDao().getAllObservations().size)
         db.close()
@@ -458,13 +463,13 @@ class Phase1102Batch32DeviceTest {
             val repMs = (System.nanoTime() - tRep0) / 1_000_000L
             assertEquals(0, rep.newObservationsRecovered)
 
-            // Single corrected tx via TransactionManager + bounded startup drain
+            // Single corrected tx via TransactionManager WITH database (B33-004 targeted recovery)
             val firstTxId = db.expenseDao().getAllExpensesList().last().id
-            val tm = TransactionManager(db.expenseDao(), accountBalanceDao = db.accountBalanceDao())
+            val tm = TransactionManager(db.expenseDao(), accountBalanceDao = db.accountBalanceDao(), database = db)
             val tEdit0 = System.nanoTime()
             tm.updateTransaction(firstTxId, dateMillis = decMillis + 5_000_000L)
             while (HistoricalBalanceRecoveryManager.runStartupRecoveryIfNeeded(context, db, batchSize = 50, maxExpenses = 500)?.hasMore == true) {
-                // drain bounded passes
+                // drain bounded passes if fallback dirty occurred
             }
             val editMs = (System.nanoTime() - tEdit0) / 1_000_000L
 

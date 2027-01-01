@@ -211,7 +211,7 @@ class Phase1102Batch32CorrectnessTest {
             override suspend fun deleteNonManualObservationsForTxIfMatches(
                 transactionId: Int, accountId: String, sourceKey: String?,
                 expectedRawText: String, expectedType: String, expectedDateMillis: Long,
-                expectedNotificationKey: String?
+                expectedNotificationKey: String?, expectedExpenseAccountSuffix: String?
             ): Int = throw RuntimeException("Simulated delete failure")
         }
         val report = HistoricalBalanceRecoveryManager(expenseDao, failingDao, accountRepo).recoverAll()
@@ -279,7 +279,8 @@ class Phase1102Batch32CorrectnessTest {
                     expectedRawText: String, expectedInstrumentType: String,
                     expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
                     expectedInstitutionId: String?, expectedAccountSuffix: String,
-                    expectedCanonicalInstitutionId: String?
+                    expectedCanonicalInstitutionId: String?, expectedExpenseAccountSuffix: String?,
+                    expectedTimestampPrecision: String?, expectedSource: String?
                 ): Long {
                     // Apply mutation targeting the freshly created row id
                     when (label) {
@@ -294,7 +295,8 @@ class Phase1102Batch32CorrectnessTest {
                         transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
                         reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
                         expectedType, expectedDateMillis, expectedNotificationKey,
-                        expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
+                        expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId,
+                        expectedExpenseAccountSuffix, expectedTimestampPrecision, expectedSource
                     )
                 }
             }
@@ -337,7 +339,10 @@ class Phase1102Batch32CorrectnessTest {
             expectedInstrumentType = InstrumentType.BANK_ACCOUNT.name,
             expectedType = "Debit", expectedDateMillis = decMillis, expectedNotificationKey = "k_leg",
             expectedInstitutionId = "hdfc bank", expectedAccountSuffix = "1234",
-            expectedCanonicalInstitutionId = "hdfc"
+            expectedCanonicalInstitutionId = "hdfc",
+            expectedExpenseAccountSuffix = "1234",
+            expectedTimestampPrecision = "UNKNOWN_LEGACY",
+            expectedSource = "SMS_HISTORY"
         )
         assertTrue("Canonical rejection must block legacy account ID insert", rowId <= 0L)
         assertTrue(balDao.getAllObservations().isEmpty())
@@ -363,7 +368,8 @@ class Phase1102Batch32CorrectnessTest {
                 expectedRawText: String, expectedInstrumentType: String,
                 expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
                 expectedInstitutionId: String?, expectedAccountSuffix: String,
-                expectedCanonicalInstitutionId: String?
+                expectedCanonicalInstitutionId: String?, expectedExpenseAccountSuffix: String?,
+                expectedTimestampPrecision: String?, expectedSource: String?
             ): Long = throw CancellationException("cancelled")
         }
         HistoricalBalanceRecoveryManager(expenseDao, cancellingDao, accountRepo).recoverAll()
@@ -451,7 +457,8 @@ class Phase1102Batch32CorrectnessTest {
                 expectedRawText: String, expectedInstrumentType: String,
                 expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
                 expectedInstitutionId: String?, expectedAccountSuffix: String,
-                expectedCanonicalInstitutionId: String?
+                expectedCanonicalInstitutionId: String?, expectedExpenseAccountSuffix: String?,
+                expectedTimestampPrecision: String?, expectedSource: String?
             ): Long {
                 if (transactionId == txH) expenseDao.updateAccountId(txH, a2.id)
                 return balDao.insertObservationIfEligible(
@@ -459,7 +466,8 @@ class Phase1102Batch32CorrectnessTest {
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
                     reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
                     expectedType, expectedDateMillis, expectedNotificationKey,
-                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId,
+                    expectedExpenseAccountSuffix, expectedTimestampPrecision, expectedSource
                 )
             }
         }

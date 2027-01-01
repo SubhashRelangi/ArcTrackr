@@ -63,7 +63,8 @@ class Phase19Batch3ComprehensiveTest {
             expectedRawText: String, expectedInstrumentType: String,
             expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
             expectedInstitutionId: String?, expectedAccountSuffix: String,
-            expectedCanonicalInstitutionId: String?
+            expectedCanonicalInstitutionId: String?, expectedExpenseAccountSuffix: String?,
+            expectedTimestampPrecision: String?, expectedSource: String?
         ): Long = insertObservationIgnore(
             AccountBalanceObservation(
                 id, accountId, amountMinor, balanceType, reliability, source,
@@ -75,7 +76,8 @@ class Phase19Batch3ComprehensiveTest {
             transactionId: Int, accountId: String, expectedRawText: String, expectedInstrumentType: String,
             expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
             expectedInstitutionId: String?, expectedAccountSuffix: String,
-            expectedCanonicalInstitutionId: String?
+            expectedCanonicalInstitutionId: String?, expectedExpenseAccountSuffix: String?,
+            expectedTimestampPrecision: String?, expectedSource: String?
         ): Boolean = true
         override suspend fun countObservationForKey(accountId: String, sourceKey: String?, balanceType: String): Int =
             obs.count { it.accountId == accountId && it.sourceKey == sourceKey && it.balanceType == balanceType }
@@ -84,13 +86,15 @@ class Phase19Batch3ComprehensiveTest {
         ): Int = 0
         override suspend fun deleteNonManualObservationsForTxIfMatches(
             transactionId: Int, accountId: String, sourceKey: String?, expectedRawText: String,
-            expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?
+            expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
+            expectedExpenseAccountSuffix: String?
         ): Int = 0
         override suspend fun deleteNonManualObservationByKeyIfMatches(
             transactionId: Int, accountId: String, sourceKey: String?, balanceType: String,
             expectedRawText: String, expectedType: String, expectedDateMillis: Long,
-            expectedNotificationKey: String?
+            expectedNotificationKey: String?, expectedExpenseAccountSuffix: String?
         ): Int = 0
+        override suspend fun deleteOrphanedNonManualObservations(): Int = 0
         override suspend fun getObservationsForTransactions(transactionIds: List<Int>): List<AccountBalanceObservation> {
             val set = transactionIds.toSet()
             return obs.filter { it.transactionId != null && it.transactionId in set }

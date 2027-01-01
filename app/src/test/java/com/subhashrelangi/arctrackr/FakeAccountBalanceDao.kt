@@ -69,7 +69,10 @@ class FakeAccountBalanceDao : AccountBalanceDao {
         expectedNotificationKey: String?,
         expectedInstitutionId: String?,
         expectedAccountSuffix: String,
-        expectedCanonicalInstitutionId: String?
+        expectedCanonicalInstitutionId: String?,
+        expectedExpenseAccountSuffix: String?,
+        expectedTimestampPrecision: String?,
+        expectedSource: String?
     ): Long {
         val eligible = isObservationStillEligible(
             transactionId = transactionId,
@@ -81,7 +84,10 @@ class FakeAccountBalanceDao : AccountBalanceDao {
             expectedNotificationKey = expectedNotificationKey,
             expectedInstitutionId = expectedInstitutionId,
             expectedAccountSuffix = expectedAccountSuffix,
-            expectedCanonicalInstitutionId = expectedCanonicalInstitutionId
+            expectedCanonicalInstitutionId = expectedCanonicalInstitutionId,
+            expectedExpenseAccountSuffix = expectedExpenseAccountSuffix,
+            expectedTimestampPrecision = expectedTimestampPrecision,
+            expectedSource = expectedSource
         )
         if (!eligible) return 0L
 
@@ -115,7 +121,10 @@ class FakeAccountBalanceDao : AccountBalanceDao {
         expectedNotificationKey: String?,
         expectedInstitutionId: String?,
         expectedAccountSuffix: String,
-        expectedCanonicalInstitutionId: String?
+        expectedCanonicalInstitutionId: String?,
+        expectedExpenseAccountSuffix: String?,
+        expectedTimestampPrecision: String?,
+        expectedSource: String?
     ): Boolean {
         val expDao = linkedExpenseDaoForConditionalChecks
         if (expDao != null) {
@@ -124,7 +133,10 @@ class FakeAccountBalanceDao : AccountBalanceDao {
                 exp.type.equals("Unknown", ignoreCase = true) ||
                 exp.type != expectedType ||
                 exp.accountId != accountId ||
+                exp.accountSuffix != expectedExpenseAccountSuffix ||
                 exp.dateMillis != expectedDateMillis ||
+                exp.timestampPrecision != expectedTimestampPrecision ||
+                exp.source != expectedSource ||
                 exp.notificationKey != expectedNotificationKey ||
                 exp.rawText != expectedRawText
             ) {
@@ -197,12 +209,14 @@ class FakeAccountBalanceDao : AccountBalanceDao {
         expectedRawText: String,
         expectedType: String,
         expectedDateMillis: Long,
-        expectedNotificationKey: String?
+        expectedNotificationKey: String?,
+        expectedExpenseAccountSuffix: String?
     ): Int {
         val expDao = linkedExpenseDaoForConditionalChecks
         if (expDao != null) {
             val exp = expDao.getExpenseById(transactionId) ?: return 0
             if (exp.accountId != accountId ||
+                exp.accountSuffix != expectedExpenseAccountSuffix ||
                 exp.type != expectedType ||
                 exp.dateMillis != expectedDateMillis ||
                 exp.notificationKey != expectedNotificationKey ||
@@ -235,12 +249,14 @@ class FakeAccountBalanceDao : AccountBalanceDao {
         expectedRawText: String,
         expectedType: String,
         expectedDateMillis: Long,
-        expectedNotificationKey: String?
+        expectedNotificationKey: String?,
+        expectedExpenseAccountSuffix: String?
     ): Int {
         val expDao = linkedExpenseDaoForConditionalChecks
         if (expDao != null) {
             val exp = expDao.getExpenseById(transactionId) ?: return 0
             if (exp.accountId != accountId ||
+                exp.accountSuffix != expectedExpenseAccountSuffix ||
                 exp.type != expectedType ||
                 exp.dateMillis != expectedDateMillis ||
                 exp.notificationKey != expectedNotificationKey ||
@@ -248,6 +264,35 @@ class FakeAccountBalanceDao : AccountBalanceDao {
             ) return 0
         }
         return deleteNonManualObservationByKey(transactionId, accountId, sourceKey, balanceType)
+    }
+
+    override suspend fun deleteOrphanedNonManualObservations(): Int {
+        val expDao = linkedExpenseDaoForConditionalChecks ?: return 0
+        val rejDao = linkedRejectedDaoForConditionalChecks
+        val snapshot = synchronized(lock) { obs.toList() }
+        val toRemove = mutableSetOf<String>()
+        for (o in snapshot) {
+            val txId = o.transactionId ?: continue
+            if (BalanceObservationType.fromNameOrNull(o.balanceType)?.isManual == true) continue
+            val exp = expDao.getExpenseById(txId)
+            val expectedKey = if (exp != null) {
+                exp.notificationKey.takeIf { it.isNotBlank() } ?: "exp_${exp.id}"
+            } else null
+            val ineligible = exp == null ||
+                exp.isPending ||
+                exp.type.equals("Unknown", ignoreCase = true) ||
+                exp.accountId != o.accountId ||
+                exp.rawText.isNullOrBlank() ||
+                (o.sourceKey != null && o.sourceKey != expectedKey) ||
+                (rejDao?.isRejected(o.accountId) == true)
+            if (ineligible) toRemove.add(o.id)
+        }
+        return synchronized(lock) {
+            val n = obs.count { it.id in toRemove }
+            obs.removeAll { it.id in toRemove }
+            if (n > 0) emitObs()
+            n
+        }
     }
 
     override suspend fun getObservationsForTransactions(transactionIds: List<Int>): List<AccountBalanceObservation> = synchronized(lock) {
