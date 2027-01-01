@@ -117,7 +117,11 @@ object WalletProviderRegistry {
     }
 
     private val PROMO_WALLET_EXCLUSIONS = Regex(
-        """(?i)\b(?:get\s+(?:rs\.?|inr|₹)?\s*\d+|earn\s+|win\s+|won\s+|claim\s+|cashback\s+(?:in|to|offer)|offer\b|reward\b|scratch\s*card|referral|coupon|promo|voucher\s+code|link\s+your\s+bank|check\s+your\s+(?:[a-z]+\s+)?balance|not\s+used)\b"""
+        """(?i)\b(?:get\s+(?:rs\.?|inr|₹)?\s*\d+|earn\s+|win\s+|won\s+|claim\s+|cashback\s+(?:in|to|offer)|offer\b|reward\b|scratch\s*card|referral|coupon|promo|voucher\s+code|link\s+your\s+bank|check\s+your\b|add\s+money\b|not\s+used|balance\s+(?:is|rs\.?|inr|₹))\b"""
+    )
+
+    private val FAILED_WALLET_EXCLUSIONS = Regex(
+        """(?i)\b(?:failed|failure|declined|unsuccessful|rejected|cancelled|canceled|not\s+completed|could\s+not\s+be\s+processed|pending)\b"""
     )
 
     private val PAYMENTS_BANK_EXCLUSIONS = Regex(
@@ -132,13 +136,18 @@ object WalletProviderRegistry {
         """(?i)\b(?:credited|added|loaded|topped\s*up|top[-\s]*up|refunded|deposited|received)\b"""
     )
 
+    // Split into sentences/clauses without splitting currency prefixes ("Rs.500") or decimals ("100.50").
+    private val CLAUSE_SPLIT_REGEX = Regex("""(?<!\bRs)(?<!\bINR)(?<!\bno)(?<!\bref)(?<!\d)\.(?!\d)|[\n;!?]+""", RegexOption.IGNORE_CASE)
+
     /**
-     * Strictly matches a genuine stored-value digital wallet TRANSACTION (AID-003).
+     * Strictly matches a genuine stored-value digital wallet TRANSACTION (AID-003, Phase 1.10.1.1 Finding D).
      *
-     * Rejects:
+     * Requires the transaction action verb AND stored-value wallet phrase to appear inside the
+     * SAME clause/sentence (never stitched across unrelated sentences). Rejects:
      * - Payments banks (PAYTMB, AIRTELPB, IPPB, JIOPAY)
+     * - Failed, declined, cancelled, rejected, or pending wallet payments
      * - UPI app-only mentions (e.g. "paid via PhonePe" without "wallet"/"gift card"/"pay balance")
-     * - Promotional / cashback / reward / offer / referral mentions
+     * - Promotional / cashback / reward / offer / referral / "check your" / "add money" mentions
      * - Generic balance inquiries ("Your PhonePe balance is Rs.0.00")
      */
     fun findConfirmedWalletTransaction(
@@ -158,34 +167,37 @@ object WalletProviderRegistry {
         if (PAYMENTS_BANK_EXCLUSIONS.containsMatchIn(lowerText)) {
             return null
         }
-        if (PROMO_WALLET_EXCLUSIONS.containsMatchIn(lowerText)) {
-            return null
-        }
 
-        val hasTxAction = WALLET_DEBIT_VERBS.containsMatchIn(lowerText) ||
-            WALLET_CREDIT_VERBS.containsMatchIn(lowerText)
-        if (!hasTxAction) {
-            return null
-        }
+        val clauses = CLAUSE_SPLIT_REGEX.split(lowerText)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
 
-        // Require explicit stored-value wallet phrase in the transaction text.
-        // Never infer wallet solely from sender name or app package name.
-        for (provider in ALL_PROVIDERS) {
-            if (provider.keywords.any { kw -> lowerText.contains(kw) }) {
-                return provider
-            }
-        }
+        for (clause in clauses) {
+            if (FAILED_WALLET_EXCLUSIONS.containsMatchIn(clause)) continue
+            if (PROMO_WALLET_EXCLUSIONS.containsMatchIn(clause)) continue
 
-        // Secondary: recognized wallet sender + explicit wallet/gift-card noun + tx action
-        if (!sender.isNullOrBlank() && !sender.contains('.')) {
-            val cleanSender = sender.substringAfter("-").substringBefore("-").trim().uppercase()
+            val hasTxAction = WALLET_DEBIT_VERBS.containsMatchIn(clause) ||
+                WALLET_CREDIT_VERBS.containsMatchIn(clause)
+            if (!hasTxAction) continue
+
+            // 1. Explicit stored-value wallet phrase in the SAME clause as the transaction verb
             for (provider in ALL_PROVIDERS) {
-                if (provider.senderTokens.any { cleanSender == it || (it.length >= 4 && cleanSender.contains(it)) }) {
-                    val hasStoredValueNoun = lowerText.contains("wallet") ||
-                        lowerText.contains("gift card") ||
-                        lowerText.contains("pay balance")
-                    if (hasStoredValueNoun) {
-                        return provider
+                if (provider.keywords.any { kw -> clause.contains(kw) }) {
+                    return provider
+                }
+            }
+
+            // 2. Recognized wallet sender + explicit stored-value noun + tx action in the SAME clause
+            if (!sender.isNullOrBlank() && !sender.contains('.')) {
+                val cleanSender = sender.substringAfter("-").substringBefore("-").trim().uppercase()
+                for (provider in ALL_PROVIDERS) {
+                    if (provider.senderTokens.any { cleanSender == it || (it.length >= 4 && cleanSender.contains(it)) }) {
+                        val hasStoredValueNoun = clause.contains("wallet") ||
+                            clause.contains("gift card") ||
+                            clause.contains("pay balance")
+                        if (hasStoredValueNoun) {
+                            return provider
+                        }
                     }
                 }
             }
