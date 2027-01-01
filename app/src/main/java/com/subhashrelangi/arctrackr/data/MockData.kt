@@ -222,7 +222,8 @@ object MockData {
                 type = "Credit",
                 tag = "Refund",
                 note = "Returned item refund",
-                source = "MANUAL"
+                source = "MANUAL",
+                relationshipType = TransactionRelationshipType.REFUND
             )
         )
 
@@ -511,6 +512,7 @@ object MockData {
                 isPending = false,
                 note = "Item return refund credited",
                 source = "DEMO",
+                relationshipType = TransactionRelationshipType.REFUND,
                 accountSuffix = "9821"
             )
         )
@@ -518,21 +520,36 @@ object MockData {
         return list.sortedByDescending { it.dateMillis }
     }
 
+    private const val DEMO_ID_PREFIX = "demo_"
+
     /**
      * Seeds complete demo data into Room database (Accounts, Budgets, Expenses)
-     * so that ALL screens in the app have full functionality in Demo Mode.
+     * strictly using explicit ownership markers (`source = "DEMO"` and `demo_` ID prefix)
+     * so real user data is never overwritten or deleted.
      */
     suspend fun seedCompleteDemoData(database: AppDatabase) {
         val expenseDao = database.expenseDao()
         val accountDao = database.knownFinancialAccountDao()
         val budgetDao = database.budgetDao()
 
-        // 1. Seed financial accounts if none exist
-        if (accountDao.getAll().isEmpty()) {
+        val allExpenses = expenseDao.getAllExpensesList()
+        val hasRealUserExpenses = allExpenses.any { it.source != "DEMO" }
+        val existingAccounts = accountDao.getAll()
+        val hasRealAccounts = existingAccounts.any { !it.id.startsWith(DEMO_ID_PREFIX) }
+        val existingBudgets = budgetDao.getAll()
+        val hasRealBudgets = existingBudgets.any { !it.id.startsWith(DEMO_ID_PREFIX) }
+
+        // If genuine user data exists, never pollute or replace it with demo fixtures.
+        if (hasRealUserExpenses || hasRealAccounts || hasRealBudgets) {
+            return
+        }
+
+        // 1. Seed demo financial accounts with explicit demo_ ownership prefix
+        if (existingAccounts.isEmpty()) {
             accountDao.insertAll(
                 listOf(
                     KnownFinancialAccount(
-                        id = "hdfc_bank_account_4012",
+                        id = "${DEMO_ID_PREFIX}hdfc_bank_account_4012",
                         institutionId = "hdfc",
                         institutionName = "HDFC Bank",
                         accountSuffix = "4012",
@@ -541,7 +558,7 @@ object MockData {
                         source = AccountSource.USER_CONFIRMED
                     ),
                     KnownFinancialAccount(
-                        id = "sbi_card_9821",
+                        id = "${DEMO_ID_PREFIX}sbi_card_9821",
                         institutionId = "sbi",
                         institutionName = "SBI Card",
                         accountSuffix = "9821",
@@ -550,7 +567,7 @@ object MockData {
                         source = AccountSource.USER_CONFIRMED
                     ),
                     KnownFinancialAccount(
-                        id = "icici_bank_account_1089",
+                        id = "${DEMO_ID_PREFIX}icici_bank_account_1089",
                         institutionId = "icici",
                         institutionName = "ICICI Bank",
                         accountSuffix = "1089",
@@ -559,7 +576,7 @@ object MockData {
                         source = AccountSource.USER_CONFIRMED
                     ),
                     KnownFinancialAccount(
-                        id = "axis_card_3301",
+                        id = "${DEMO_ID_PREFIX}axis_card_3301",
                         institutionId = "axis",
                         institutionName = "Axis Bank Card",
                         accountSuffix = "3301",
@@ -571,12 +588,12 @@ object MockData {
             )
         }
 
-        // 2. Seed budget if none exist
+        // 2. Seed demo budget with explicit demo_ ownership prefix
         try {
-            if (budgetDao.getAll().isEmpty()) {
+            if (existingBudgets.isEmpty()) {
                 budgetDao.insert(
                     Budget(
-                        id = UUID.randomUUID().toString(),
+                        id = "${DEMO_ID_PREFIX}${UUID.randomUUID()}",
                         name = "Monthly Spending",
                         amountLimit = 80000.0,
                         periodType = "MONTHLY",
@@ -586,23 +603,20 @@ object MockData {
             }
         } catch (_: Exception) {}
 
-        // 3. Clear existing DEMO expenses and insert fresh full demo expenses
-        val allExpenses = expenseDao.getAllExpensesList()
-        if (allExpenses.isEmpty() || allExpenses.all { it.source == "DEMO" }) {
-            expenseDao.clearAll()
-            expenseDao.insertAll(getFullDemoExpenses())
-        }
+        // 3. Delete only DEMO expenses and insert fresh demo expenses
+        allExpenses.filter { it.source == "DEMO" }.forEach { expenseDao.delete(it) }
+        expenseDao.insertAll(getFullDemoExpenses())
     }
 
     /**
-     * Clears demo data from the Room database so real setup begins cleanly.
-     * Wipes all demo expenses, demo accounts, and demo budgets.
+     * Clears ONLY demo-owned records from Room (`source == "DEMO"` and `demo_` ID prefix).
+     * Never deletes or modifies genuine user transactions, accounts, budgets, categories,
+     * rules, aliases, or tombstones (FIN-043).
      */
     suspend fun clearDemoData(database: AppDatabase) {
         try {
             val expenseDao = database.expenseDao()
-            val allExpenses = expenseDao.getAllExpensesList()
-            val demoExpenses = allExpenses.filter { it.source == "DEMO" }
+            val demoExpenses = expenseDao.getAllExpensesList().filter { it.source == "DEMO" }
             for (item in demoExpenses) {
                 try {
                     expenseDao.delete(item)
@@ -611,12 +625,23 @@ object MockData {
         } catch (_: Exception) {}
 
         try {
-            database.knownFinancialAccountDao().deleteAll()
+            val accountDao = database.knownFinancialAccountDao()
+            val demoAccounts = accountDao.getAll().filter { it.id.startsWith(DEMO_ID_PREFIX) }
+            for (acct in demoAccounts) {
+                try {
+                    accountDao.delete(acct)
+                } catch (_: Exception) {}
+            }
         } catch (_: Exception) {}
 
         try {
-            database.budgetDao().clearAll()
-            database.budgetDao().clearAllAlertStates()
+            val budgetDao = database.budgetDao()
+            val demoBudgets = budgetDao.getAll().filter { it.id.startsWith(DEMO_ID_PREFIX) }
+            for (budget in demoBudgets) {
+                try {
+                    budgetDao.delete(budget)
+                } catch (_: Exception) {}
+            }
         } catch (_: Exception) {}
     }
 }
