@@ -12,6 +12,67 @@ interface AccountBalanceDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertObservationIgnore(observation: AccountBalanceObservation): Long
 
+    /**
+     * Atomic write-boundary conditional insert for historical balance recovery
+     * (Phase 1.10.2 Batch 3.1 / BR-002).
+     *
+     * Verifies inside SQLite at commit time (without holding a write lock during regex parsing):
+     * - Expense still exists, is not pending, is not Unknown direction, and still belongs to [accountId].
+     * - Expense rawText still equals [expectedRawText] (null-safe `IS`).
+     * - Destination account still exists with matching [expectedInstrumentType].
+     * - Destination account is NOT explicitly rejected.
+     * - Uniqueness constraint `(accountId, sourceKey, balanceType)` deduplicates safely.
+     */
+    @Query("""
+        INSERT OR IGNORE INTO account_balance_observations (
+            id, accountId, amountMinor, balanceType, reliability, source,
+            sourceKey, transactionId, effectiveAtMillis, observedAtMillis,
+            timestampPrecision, reconciliationState, discrepancyMinor, note
+        )
+        SELECT
+            :id, :accountId, :amountMinor, :balanceType, :reliability, :source,
+            :sourceKey, :transactionId, :effectiveAtMillis, :observedAtMillis,
+            :timestampPrecision, :reconciliationState, :discrepancyMinor, :note
+        WHERE EXISTS (
+            SELECT 1 FROM expenses e
+            WHERE e.id = :transactionId
+              AND e.isPending = 0
+              AND e.type != 'Unknown'
+              AND e.accountId = :accountId
+              AND e.rawText IS :expectedRawText
+        )
+          AND EXISTS (
+            SELECT 1 FROM known_financial_accounts a
+            WHERE a.id = :accountId
+              AND a.instrumentType = :expectedInstrumentType
+        )
+          AND NOT EXISTS (
+            SELECT 1 FROM rejected_financial_accounts r
+            WHERE r.id = :accountId
+        )
+    """)
+    suspend fun insertObservationIfEligible(
+        id: String,
+        accountId: String,
+        amountMinor: Long,
+        balanceType: String,
+        reliability: String,
+        source: String,
+        sourceKey: String?,
+        transactionId: Int,
+        effectiveAtMillis: Long,
+        observedAtMillis: Long,
+        timestampPrecision: String,
+        reconciliationState: String,
+        discrepancyMinor: Long?,
+        note: String?,
+        expectedRawText: String,
+        expectedInstrumentType: String
+    ): Long
+
+    @Query("SELECT * FROM account_balance_observations WHERE transactionId IN (:transactionIds)")
+    suspend fun getObservationsForTransactions(transactionIds: List<Int>): List<AccountBalanceObservation>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertObservation(observation: AccountBalanceObservation)
 

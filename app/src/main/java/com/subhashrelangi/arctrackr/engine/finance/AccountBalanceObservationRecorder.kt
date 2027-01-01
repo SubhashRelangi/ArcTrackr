@@ -19,16 +19,29 @@ import com.subhashrelangi.arctrackr.engine.pipeline.TransactionStatus
 import java.util.UUID
 
 /**
+ * Structured balance extraction output separating unambiguous observations from
+ * contradictory same-type balance conflicts (Phase 1.10.2 Batch 3.1 / BR-006).
+ */
+data class BalanceExtractionResult(
+    val observations: List<AccountBalanceObservation>,
+    val ambiguousTypes: Set<BalanceObservationType> = emptySet(),
+    val counterpartySkippedCount: Int = 0
+)
+
+/**
  * Extracts and persists verified balance / limit observations from parsed [StructuredTransactionCandidate]s
- * (Phase 1.9.4, FIN-044 / Phase 1.10.2 Batch 3, AID-008).
+ * (Phase 1.9.4, FIN-044 / Phase 1.10.2 Batch 3 & 3.1, AID-008, BR-002, BR-006).
  *
  * Guarantees:
  * - Strictly ignores FAILED / DECLINED / CANCELLED transactions so rejected payments never pollute balances.
  * - Distinguishes `AVAILABLE_BALANCE`, `LEDGER_BALANCE`, `CLOSING_BALANCE`, and `OPENING_BALANCE`.
+ * - Maps `previous`/`prev`/`prior`/`old` balance to `OPENING_BALANCE` so `Previous ... Current ...`
+ *   never causes false ambiguity.
+ * - Excludes counterparty/beneficiary balance clauses regardless of sentence order.
+ * - Detects contradictory values for the same balance type and withholds them instead of letting
+ *   a unique constraint pick arbitrarily.
  * - Preserves verified zero balances (`amountMinor = 0L`), distinct from unknown (`null`).
  * - Excludes non-bank/non-card balances (UPI Lite, reward points, loan outstanding, FD/RD balances).
- * - Verifies account existence, non-rejection, and non-conflicting institution/suffix evidence during recovery.
- * - Deduplicates observations by `(accountId, sourceKey, balanceType)`.
  */
 object AccountBalanceObservationRecorder {
 
@@ -38,6 +51,14 @@ object AccountBalanceObservationRecorder {
 
     private val CANCELLED_TX_REGEX = Regex(
         """(?i)\b(?:cancelled|canceled)\b"""
+    )
+
+    private val PREVIOUS_BALANCE_LABEL = Regex(
+        """(?i)\b(?:previous|prev\.?|prior|old|opening)\s+bal"""
+    )
+
+    private val COUNTERPARTY_BALANCE_CLAUSE = Regex(
+        """(?i)\b(?:beneficiary|payee|recipient|remitter|counterparty|sender)\b[^.;\n]*\bbal(?:ance)?\b"""
     )
 
     private fun resolveBalanceObservationType(
@@ -53,7 +74,8 @@ object AccountBalanceObservationRecorder {
                 isCreditCard -> BalanceObservationType.AVAILABLE_CREDIT
                 rawLabel.contains("ledger") -> BalanceObservationType.LEDGER_BALANCE
                 rawLabel.contains("closing") -> BalanceObservationType.CLOSING_BALANCE
-                rawLabel.contains("opening") -> BalanceObservationType.OPENING_BALANCE
+                PREVIOUS_BALANCE_LABEL.containsMatchIn(rawLabel) || rawLabel.contains("opening") ->
+                    BalanceObservationType.OPENING_BALANCE
                 else -> BalanceObservationType.AVAILABLE_BALANCE
             }
             SecondaryAmountType.AVAILABLE_CREDIT -> BalanceObservationType.AVAILABLE_CREDIT
@@ -64,6 +86,22 @@ object AccountBalanceObservationRecorder {
             SecondaryAmountType.TOTAL_DUE -> BalanceObservationType.TOTAL_DUE
             else -> null
         }
+    }
+
+    /**
+     * Checks whether a candidate secondary amount appears inside a counterparty/beneficiary
+     * balance clause (e.g., "Beneficiary HDFC balance Rs.9,000.").
+     */
+    private fun isCounterpartyBalanceClause(rawContent: String?, secondary: SecondaryAmount): Boolean {
+        if (rawContent.isNullOrBlank()) return false
+        if (COUNTERPARTY_BALANCE_CLAUSE.containsMatchIn(secondary.evidence)) return true
+        val idx = rawContent.indexOf(secondary.rawText)
+        if (idx < 0) return false
+        val clauseStart = rawContent.lastIndexOfAny(charArrayOf('.', ';', '\n', '!', '?'), startIndex = (idx - 1).coerceAtLeast(0)) + 1
+        val clauseEndRaw = rawContent.indexOfAny(charArrayOf('.', ';', '\n', '!', '?'), startIndex = idx)
+        val clauseEnd = if (clauseEndRaw < 0) rawContent.length else clauseEndRaw
+        val clause = rawContent.substring(clauseStart, clauseEnd)
+        return COUNTERPARTY_BALANCE_CLAUSE.containsMatchIn(clause)
     }
 
     /**
@@ -94,47 +132,96 @@ object AccountBalanceObservationRecorder {
         return false
     }
 
+    /**
+     * Extracts candidate observations WITH explicit ambiguity detection and counterparty filtering
+     * BEFORE any database unique constraint is consulted (BR-006).
+     */
+    fun extractObservationsWithAmbiguity(
+        candidate: StructuredTransactionCandidate,
+        accountId: String,
+        transactionId: Int?,
+        source: String,
+        isCreditCard: Boolean
+    ): BalanceExtractionResult {
+        if (candidate.status == TransactionStatus.FAILED ||
+            candidate.status == TransactionStatus.DECLINED ||
+            CANCELLED_TX_REGEX.containsMatchIn(candidate.rawContent.orEmpty())
+        ) {
+            return BalanceExtractionResult(emptyList())
+        }
+
+        val sourceKey = candidate.sourceNotificationKey.takeIf { it.isNotBlank() }
+        val groupedByType = linkedMapOf<BalanceObservationType, MutableList<Pair<Long, AccountBalanceObservation>>>()
+        var counterpartySkipped = 0
+
+        // Also scan rawContent for explicit "previous/prev/prior/old balance" amounts that the base
+        // extractor's INLINE_SECONDARY_AMOUNT_PATTERN may have matched as generic "balance".
+        val rawContent = candidate.rawContent.orEmpty()
+        for (secondary in candidate.secondaryAmounts) {
+            if (!secondary.amount.isFinite() || secondary.amount < 0.0) continue
+            if (isCounterpartyBalanceClause(rawContent, secondary)) {
+                counterpartySkipped++
+                continue
+            }
+            var obsType = resolveBalanceObservationType(secondary, isCreditCard) ?: continue
+            if (obsType == BalanceObservationType.AVAILABLE_BALANCE && !isCreditCard) {
+                val idx = rawContent.indexOf(secondary.rawText)
+                if (idx > 0) {
+                    val prefix = rawContent.substring(maxOf(0, idx - 24), idx).lowercase()
+                    if (Regex("""\b(?:previous|prev\.?|prior|old)\s+$""").containsMatchIn(prefix)) {
+                        obsType = BalanceObservationType.OPENING_BALANCE
+                    }
+                }
+            }
+            val amountMinor = try {
+                FinancialMoney.toRoundedPaise(secondary.amount)
+            } catch (_: ArithmeticException) {
+                continue
+            }
+            val obs = AccountBalanceObservation(
+                id = UUID.randomUUID().toString(),
+                accountId = accountId,
+                amountMinor = amountMinor,
+                balanceType = obsType.name,
+                reliability = BalanceReliabilityState.VERIFIED.name,
+                source = source,
+                sourceKey = sourceKey,
+                transactionId = transactionId,
+                effectiveAtMillis = candidate.transactionTimestamp,
+                observedAtMillis = candidate.postTime,
+                timestampPrecision = candidate.timestampPrecision.name
+            )
+            groupedByType.getOrPut(obsType) { mutableListOf() }.add(amountMinor to obs)
+        }
+
+        val finalObservations = mutableListOf<AccountBalanceObservation>()
+        val ambiguousTypes = linkedSetOf<BalanceObservationType>()
+        for ((obsType, entries) in groupedByType) {
+            val distinctAmounts = entries.map { it.first }.toSet()
+            if (distinctAmounts.size > 1) {
+                // Contradictory values for the exact same balance type -> withhold & report ambiguity!
+                ambiguousTypes.add(obsType)
+            } else {
+                // Equivalent duplicate values (e.g. Rs.5,000 and Rs.5,000.00) collapse cleanly.
+                finalObservations.add(entries.first().second)
+            }
+        }
+
+        return BalanceExtractionResult(
+            observations = finalObservations,
+            ambiguousTypes = ambiguousTypes,
+            counterpartySkippedCount = counterpartySkipped
+        )
+    }
+
     fun extractObservations(
         candidate: StructuredTransactionCandidate,
         accountId: String,
         transactionId: Int?,
         source: String,
         isCreditCard: Boolean
-    ): List<AccountBalanceObservation> {
-        if (candidate.status == TransactionStatus.FAILED ||
-            candidate.status == TransactionStatus.DECLINED ||
-            CANCELLED_TX_REGEX.containsMatchIn(candidate.rawContent.orEmpty())
-        ) {
-            return emptyList()
-        }
-        val sourceKey = candidate.sourceNotificationKey.takeIf { it.isNotBlank() }
-        val result = mutableListOf<AccountBalanceObservation>()
-        for (secondary in candidate.secondaryAmounts) {
-            if (!secondary.amount.isFinite() || secondary.amount < 0.0) continue
-            val obsType = resolveBalanceObservationType(secondary, isCreditCard) ?: continue
-            val amountMinor = try {
-                FinancialMoney.toRoundedPaise(secondary.amount)
-            } catch (_: ArithmeticException) {
-                continue
-            }
-            result.add(
-                AccountBalanceObservation(
-                    id = UUID.randomUUID().toString(),
-                    accountId = accountId,
-                    amountMinor = amountMinor,
-                    balanceType = obsType.name,
-                    reliability = BalanceReliabilityState.VERIFIED.name,
-                    source = source,
-                    sourceKey = sourceKey,
-                    transactionId = transactionId,
-                    effectiveAtMillis = candidate.transactionTimestamp,
-                    observedAtMillis = candidate.postTime,
-                    timestampPrecision = candidate.timestampPrecision.name
-                )
-            )
-        }
-        return result
-    }
+    ): List<AccountBalanceObservation> =
+        extractObservationsWithAmbiguity(candidate, accountId, transactionId, source, isCreditCard).observations
 
     suspend fun recordFromCandidate(
         dao: AccountBalanceDao,
@@ -144,9 +231,9 @@ object AccountBalanceObservationRecorder {
         source: String,
         isCreditCard: Boolean
     ): Int {
-        val observations = extractObservations(candidate, accountId, transactionId, source, isCreditCard)
+        val extraction = extractObservationsWithAmbiguity(candidate, accountId, transactionId, source, isCreditCard)
         var inserted = 0
-        for (obs in observations) {
+        for (obs in extraction.observations) {
             if (dao.insertObservationIgnore(obs) > 0L) inserted++
         }
         return inserted
@@ -154,15 +241,10 @@ object AccountBalanceObservationRecorder {
 
     /**
      * Recovers skipped balance/limit observations from an already-persisted [expense] once its
-     * [account] is registered or linked (Phase 1.9.7 / Phase 1.10.2 Batch 3).
+     * [account] is registered or linked (Phase 1.9.7 / Phase 1.10.2 Batch 3 & 3.1).
      *
-     * Guarantees:
-     * - Reuses existing `expense.rawText` via [StructuredTransactionExtractor] (no SMS rescan).
-     * - Strictly idempotent via `(accountId, sourceKey, balanceType)` unique index.
-     * - Skips pending, Unknown direction, failed/declined/cancelled, blank rawText, mismatched accountId,
-     *   deleted/rejected accounts (when [accountRepository] provided), and conflicting bank/suffix text.
-     * - Links `transactionId = expense.id` so the originating transaction is never double-applied.
-     * - Never stores raw text in `account_balance_observations`.
+     * Uses atomic conditional SQLite insert (`insertObservationIfEligible`) when recovering
+     * persisted expenses so concurrent reassignment/rejection/editing cannot attach stale observations.
      */
     suspend fun recoverFromExpense(
         dao: AccountBalanceDao,
@@ -205,14 +287,36 @@ object AccountBalanceObservationRecorder {
             transactionTimestamp = expense.dateMillis,
             timestampPrecision = com.subhashrelangi.arctrackr.engine.pipeline.TimestampPrecision.fromName(expense.timestampPrecision)
         )
-        return recordFromCandidate(
-            dao = dao,
+        val extraction = extractObservationsWithAmbiguity(
             candidate = aligned,
             accountId = account.id,
             transactionId = expense.id,
             source = expense.source.ifBlank { "SMS_HISTORY" },
             isCreditCard = account.instrumentType == InstrumentType.CARD
         )
+        var inserted = 0
+        for (obs in extraction.observations) {
+            val rowId = dao.insertObservationIfEligible(
+                id = obs.id,
+                accountId = obs.accountId,
+                amountMinor = obs.amountMinor,
+                balanceType = obs.balanceType,
+                reliability = obs.reliability,
+                source = obs.source,
+                sourceKey = obs.sourceKey,
+                transactionId = expense.id,
+                effectiveAtMillis = obs.effectiveAtMillis,
+                observedAtMillis = obs.observedAtMillis,
+                timestampPrecision = obs.timestampPrecision,
+                reconciliationState = obs.reconciliationState,
+                discrepancyMinor = obs.discrepancyMinor,
+                note = obs.note,
+                expectedRawText = raw,
+                expectedInstrumentType = account.instrumentType.name
+            )
+            if (rowId > 0L) inserted++
+        }
+        return inserted
     }
 
     suspend fun recoverFromExpenses(
