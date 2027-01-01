@@ -117,7 +117,7 @@ class AccountReconciliationBackfiller(
             !exp.isPending && exp.id !in existingTxIds && !exp.rawText.isNullOrBlank()
         }
         if (missing.isEmpty()) return 0
-        return AccountBalanceObservationRecorder.recoverFromExpenses(balDao, account, missing)
+        return AccountBalanceObservationRecorder.recoverFromExpenses(balDao, account, missing, accountRepository)
     }
 
     /**
@@ -207,7 +207,7 @@ class AccountReconciliationBackfiller(
                 accountBalanceDao?.let { balDao ->
                     if (!accountRepository.isRejected(matched.id) && accountRepository.getById(matched.id) != null) {
                         val linked = expense.copy(accountId = matched.id, accountSuffix = safeSuffix)
-                        AccountBalanceObservationRecorder.recoverFromExpense(balDao, matched, linked)
+                        AccountBalanceObservationRecorder.recoverFromExpense(balDao, matched, linked, accountRepository)
                     }
                 }
                 SecureLogger.d(TAG, "Reconciled expense id=${expense.id} to eligible account")

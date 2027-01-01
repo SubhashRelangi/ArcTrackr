@@ -1,6 +1,7 @@
 package com.subhashrelangi.arctrackr.engine.account
 
 import androidx.room.withTransaction
+import com.subhashrelangi.arctrackr.data.AccountBalanceDao
 import com.subhashrelangi.arctrackr.data.AccountSource
 import com.subhashrelangi.arctrackr.data.AppDatabase
 import com.subhashrelangi.arctrackr.data.Expense
@@ -8,6 +9,7 @@ import com.subhashrelangi.arctrackr.data.ExpenseDao
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccount
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository
 import com.subhashrelangi.arctrackr.data.RejectedFinancialAccount
+import com.subhashrelangi.arctrackr.engine.finance.AccountBalanceObservationRecorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
@@ -24,8 +26,11 @@ data class MergeValidationResult(
 class AccountReconciliationManager(
     private val expenseDao: ExpenseDao,
     private val knownAccountRepo: KnownFinancialAccountRepository,
-    private val database: AppDatabase? = null
+    private val database: AppDatabase? = null,
+    private val accountBalanceDao: AccountBalanceDao? = null
 ) {
+
+    private fun balanceDao(): AccountBalanceDao? = accountBalanceDao ?: database?.accountBalanceDao()
 
     private suspend fun <T> runTransaction(block: suspend () -> T): T {
         val db = database
@@ -156,7 +161,20 @@ class AccountReconciliationManager(
             )
         } catch (_: Exception) {}
 
-        Result.success(expense.copy(accountId = account.id))
+        val assigned = expense.copy(accountId = account.id)
+        // AID-008: Recover eligible missing balance observations after manual assignment.
+        balanceDao()?.let { balDao ->
+            try {
+                AccountBalanceObservationRecorder.recoverFromExpense(
+                    dao = balDao,
+                    account = account,
+                    expense = assigned,
+                    accountRepository = knownAccountRepo
+                )
+            } catch (_: Exception) {}
+        }
+
+        Result.success(assigned)
     }
 
     suspend fun reassignAccount(expenseId: Int, newAccountId: String): Result<Expense> = runTransaction {
@@ -180,7 +198,22 @@ class AccountReconciliationManager(
             )
         } catch (_: Exception) {}
 
-        Result.success(expense.copy(accountId = newAccount.id))
+        val reassigned = expense.copy(accountId = newAccount.id)
+        // AID-008: Remove stale non-manual observations tied to previous account, then recover onto
+        // newAccount ONLY if underlying evidence independently matches newAccount.
+        balanceDao()?.let { balDao ->
+            try {
+                balDao.deleteNonManualObservationsForTransaction(expenseId)
+                AccountBalanceObservationRecorder.recoverFromExpense(
+                    dao = balDao,
+                    account = newAccount,
+                    expense = reassigned,
+                    accountRepository = knownAccountRepo
+                )
+            } catch (_: Exception) {}
+        }
+
+        Result.success(reassigned)
     }
 
     suspend fun unlinkAccount(expenseId: Int): Result<Expense> = runTransaction {
@@ -190,6 +223,13 @@ class AccountReconciliationManager(
         val rowsUpdated = expenseDao.updateAccountId(expenseId, null)
         if (rowsUpdated <= 0) {
             return@runTransaction Result.failure(IllegalStateException("Failed to unlink expense accountId in database"))
+        }
+
+        // AID-008: Remove non-manual observations derived from the unlinked transaction; preserve manuals.
+        balanceDao()?.let { balDao ->
+            try {
+                balDao.deleteNonManualObservationsForTransaction(expenseId)
+            } catch (_: Exception) {}
         }
 
         Result.success(expense.copy(accountId = null))
@@ -214,6 +254,20 @@ class AccountReconciliationManager(
             )
         } catch (_: Exception) {}
 
+        balanceDao()?.let { balDao ->
+            try {
+                for (id in expenseIds) {
+                    val exp = expenseDao.getExpenseById(id) ?: continue
+                    AccountBalanceObservationRecorder.recoverFromExpense(
+                        dao = balDao,
+                        account = targetAccount,
+                        expense = exp.copy(accountId = targetAccount.id),
+                        accountRepository = knownAccountRepo
+                    )
+                }
+            } catch (_: Exception) {}
+        }
+
         Result.success(count)
     }
 
@@ -234,12 +288,32 @@ class AccountReconciliationManager(
             )
         } catch (_: Exception) {}
 
+        balanceDao()?.let { balDao ->
+            try {
+                balDao.deleteNonManualObservationsForTransactions(expenseIds)
+                for (id in expenseIds) {
+                    val exp = expenseDao.getExpenseById(id) ?: continue
+                    AccountBalanceObservationRecorder.recoverFromExpense(
+                        dao = balDao,
+                        account = newAccount,
+                        expense = exp.copy(accountId = newAccount.id),
+                        accountRepository = knownAccountRepo
+                    )
+                }
+            } catch (_: Exception) {}
+        }
+
         Result.success(count)
     }
 
     suspend fun bulkUnlink(expenseIds: List<Int>): Result<Int> = runTransaction {
         if (expenseIds.isEmpty()) return@runTransaction Result.success(0)
         val count = expenseDao.bulkUpdateAccountId(expenseIds, null)
+        balanceDao()?.let { balDao ->
+            try {
+                balDao.deleteNonManualObservationsForTransactions(expenseIds)
+            } catch (_: Exception) {}
+        }
         Result.success(count)
     }
 
@@ -386,7 +460,12 @@ class AccountReconciliationManager(
             confidence = IdentityConfidence.HIGH,
             source = AccountSource.USER_CONFIRMED
         )
-        Result.success(upsertRepo(restored))
+        val saved = try {
+            upsertRepo(restored)
+        } catch (e: com.subhashrelangi.arctrackr.data.AccountIdentityConflictException) {
+            return@runTransaction Result.failure(e)
+        }
+        Result.success(saved)
     }
 
     /**

@@ -1548,12 +1548,13 @@ fun FinancialAccountsScreen(
                                         withContext(Dispatchers.Main) {
                                             selectedAccountId = newAccount.id
                                         }
+                                        val backfillerRepo = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(
+                                            database.knownFinancialAccountDao(),
+                                            database.rejectedFinancialAccountDao()
+                                        )
                                         val backfiller = com.subhashrelangi.arctrackr.engine.account.AccountReconciliationBackfiller(
                                             expenseDao = database.expenseDao(),
-                                            accountRepository = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(
-                                                database.knownFinancialAccountDao(),
-                                                database.rejectedFinancialAccountDao()
-                                            ),
+                                            accountRepository = backfillerRepo,
                                             accountBalanceDao = database.accountBalanceDao()
                                         )
                                         val backfillRes = backfiller.backfill()
@@ -1561,7 +1562,8 @@ fun FinancialAccountsScreen(
                                         val recoveredObs = com.subhashrelangi.arctrackr.engine.finance.AccountBalanceObservationRecorder.recoverFromExpenses(
                                             dao = database.accountBalanceDao(),
                                             account = newAccount,
-                                            expenses = linkedExps
+                                            expenses = linkedExps,
+                                            accountRepository = backfillerRepo
                                         )
                                         val backfilled = backfillRes.reconciledCount
                                         val displayLabel = newAccount.institutionName ?: "Account"
