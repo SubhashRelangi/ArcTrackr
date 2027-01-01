@@ -32,7 +32,12 @@ object DailyDigestEvaluator {
         val topCategories: List<CategorySpend>,
         val isZeroSpend: Boolean,
         val isDailyLimitCrossed: Boolean,
-        val dailyLimitAmount: Double?
+        val dailyLimitAmount: Double?,
+        // Exact integer-paise fields added in Phase 1.9.10
+        val grossSpentPaise: Long = 0L,
+        val refundsPaise: Long = 0L,
+        val netSpentPaise: Long = 0L,
+        val incomePaise: Long = 0L
     )
 
     data class NotificationPayload(
@@ -85,16 +90,21 @@ object DailyDigestEvaluator {
 
         val categoriesMap = (categories + BuiltInCategories.ALL).associateBy { it.id }
 
-        // Filter settled debit transactions strictly occurring today
-        val todayDebits = expenses.map { it.forSpendingReport() }.filter { exp ->
-            exp.dateMillis in startOfDay..endOfDay &&
-                exp.type.equals("Debit", ignoreCase = true) &&
+        val bounds = com.subhashrelangi.arctrackr.engine.finance.DateBounds(
+            startMillis = startOfDay,
+            endMillisExclusive = if (endOfDay == Long.MAX_VALUE) Long.MAX_VALUE else endOfDay + 1L
+        )
+        val inDay = expenses.filter { bounds.contains(it.dateMillis) }
+        val finSummary = com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.summarize(inDay)
+
+        val todayDebits = inDay.map { it.forSpendingReport() }.filter { exp ->
+            exp.type.equals("Debit", ignoreCase = true) &&
                 !exp.isPending &&
                 !TransactionRelationshipType.isInternal(exp.relationshipType)
         }
 
-        val totalSpent = todayDebits.totalAmount()
-        val isZeroSpend = todayDebits.isEmpty() || totalSpent == 0.0
+        val totalSpent = finSummary.netSpending
+        val isZeroSpend = finSummary.confirmedDebitCount == 0 && finSummary.refundCount == 0
 
         val categoryGroups = todayDebits.groupBy { exp ->
             val resolvedId = exp.categoryId?.takeIf { it.isNotBlank() }
@@ -107,15 +117,22 @@ object DailyDigestEvaluator {
             CategorySpend(name, list.totalAmount())
         }.sortedByDescending { it.amount }.take(3)
 
-        val isDailyLimitCrossed = dailyLimitAmount != null && dailyLimitAmount > 0.0 && totalSpent > dailyLimitAmount
+        val limitPaise = dailyLimitAmount?.takeIf { it > 0.0 }?.let {
+            com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.toRoundedPaise(it)
+        }
+        val isDailyLimitCrossed = limitPaise != null && finSummary.netSpendingPaise > limitPaise
 
         return DailySummaryData(
             totalSpent = totalSpent,
-            transactionCount = todayDebits.size,
+            transactionCount = finSummary.confirmedDebitCount,
             topCategories = topCategories,
             isZeroSpend = isZeroSpend,
             isDailyLimitCrossed = isDailyLimitCrossed,
-            dailyLimitAmount = dailyLimitAmount
+            dailyLimitAmount = dailyLimitAmount,
+            grossSpentPaise = finSummary.grossExpensesPaise,
+            refundsPaise = finSummary.refundsPaise,
+            netSpentPaise = finSummary.netSpendingPaise,
+            incomePaise = finSummary.grossIncomePaise
         )
     }
 

@@ -57,8 +57,15 @@ class DailyNotificationReceiver : BroadcastReceiver() {
                     dailyLimitAmount = prefs.dailySpendLimit
                 )
 
-                val payload = DailyDigestEvaluator.buildDailyDigestPayload(summary)
-                NotificationDeliveryHelper.deliverNotification(context, payload)
+                val todayKey = com.subhashrelangi.arctrackr.engine.finance.FinancialPeriodEngine.yearMonthKey(System.currentTimeMillis()) +
+                    "-" + java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH)
+                val alertPrefs = context.getSharedPreferences(BudgetAlertTrigger.PREFS_ALERTS_NAME, Context.MODE_PRIVATE)
+                if (alertPrefs.getString("last_daily_digest_date", null) != todayKey) {
+                    val payload = DailyDigestEvaluator.buildDailyDigestPayload(summary)
+                    if (NotificationDeliveryHelper.deliverNotification(context, payload)) {
+                        alertPrefs.edit().putString("last_daily_digest_date", todayKey).apply()
+                    }
+                }
 
                 // Dispatch Pending Review Digest if unreviewed transactions exist
                 if (prefs.isReviewReminderEnabled) {
@@ -114,13 +121,25 @@ class DailyNotificationReceiver : BroadcastReceiver() {
                 val expenses = db.expenseDao().getAllExpensesList()
                 val categories = db.transactionCategoryDao().getAll()
 
-                val summary = WeeklySummaryEvaluator.evaluateWeeklySummary(
-                    expenses = expenses,
-                    categories = categories
+                val now = System.currentTimeMillis()
+                val weekBounds = com.subhashrelangi.arctrackr.engine.finance.FinancialPeriodEngine.boundsFor(
+                    com.subhashrelangi.arctrackr.engine.finance.FinancialPeriod.CURRENT_WEEK,
+                    now,
+                    java.util.TimeZone.getDefault()
                 )
-
-                val payload = WeeklySummaryEvaluator.buildWeeklySummaryPayload(summary)
-                NotificationDeliveryHelper.deliverNotification(context, payload)
+                val weekKey = "week_${weekBounds.startMillis}"
+                val alertPrefs = context.getSharedPreferences(BudgetAlertTrigger.PREFS_ALERTS_NAME, Context.MODE_PRIVATE)
+                if (alertPrefs.getString("last_weekly_summary_week", null) != weekKey) {
+                    val summary = WeeklySummaryEvaluator.evaluateWeeklySummary(
+                        expenses = expenses,
+                        categories = categories,
+                        referenceTimeMillis = now
+                    )
+                    val payload = WeeklySummaryEvaluator.buildWeeklySummaryPayload(summary)
+                    if (NotificationDeliveryHelper.deliverNotification(context, payload)) {
+                        alertPrefs.edit().putString("last_weekly_summary_week", weekKey).apply()
+                    }
+                }
             } catch (_: Exception) {
             } finally {
                 pendingResult.finish()

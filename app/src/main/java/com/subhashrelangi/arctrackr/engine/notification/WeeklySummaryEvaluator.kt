@@ -21,7 +21,12 @@ object WeeklySummaryEvaluator {
     data class WeeklySummaryData(
         val totalSpent: Double,
         val transactionCount: Int,
-        val topCategories: List<DailyDigestEvaluator.CategorySpend>
+        val topCategories: List<DailyDigestEvaluator.CategorySpend>,
+        // Exact integer-paise fields added in Phase 1.9.10
+        val grossSpentPaise: Long = 0L,
+        val refundsPaise: Long = 0L,
+        val netSpentPaise: Long = 0L,
+        val incomePaise: Long = 0L
     )
 
     private fun getCurrencyFormatter(): NumberFormat {
@@ -58,14 +63,20 @@ object WeeklySummaryEvaluator {
         val (startMillis, endMillis) = calculateWeekBounds(referenceTimeMillis)
         val categoriesMap = (categories + BuiltInCategories.ALL).associateBy { it.id }
 
-        val weekDebits = expenses.map { it.forSpendingReport() }.filter { exp ->
-            exp.dateMillis in startMillis..endMillis &&
-                exp.type.equals("Debit", ignoreCase = true) &&
+        val bounds = com.subhashrelangi.arctrackr.engine.finance.DateBounds(
+            startMillis = startMillis,
+            endMillisExclusive = if (endMillis == Long.MAX_VALUE) Long.MAX_VALUE else endMillis + 1L
+        )
+        val inWeek = expenses.filter { bounds.contains(it.dateMillis) }
+        val finSummary = com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.summarize(inWeek)
+
+        val weekDebits = inWeek.map { it.forSpendingReport() }.filter { exp ->
+            exp.type.equals("Debit", ignoreCase = true) &&
                 !exp.isPending &&
                 !TransactionRelationshipType.isInternal(exp.relationshipType)
         }
 
-        val totalSpent = weekDebits.totalAmount()
+        val totalSpent = finSummary.netSpending
         val categoryGroups = weekDebits.groupBy { exp ->
             val resolvedId = exp.categoryId?.takeIf { it.isNotBlank() }
                 ?: BuiltInCategories.findLegacyMapping(exp.tag)?.id
@@ -79,8 +90,12 @@ object WeeklySummaryEvaluator {
 
         return WeeklySummaryData(
             totalSpent = totalSpent,
-            transactionCount = weekDebits.size,
-            topCategories = topCategories
+            transactionCount = finSummary.confirmedDebitCount,
+            topCategories = topCategories,
+            grossSpentPaise = finSummary.grossExpensesPaise,
+            refundsPaise = finSummary.refundsPaise,
+            netSpentPaise = finSummary.netSpendingPaise,
+            incomePaise = finSummary.grossIncomePaise
         )
     }
 
