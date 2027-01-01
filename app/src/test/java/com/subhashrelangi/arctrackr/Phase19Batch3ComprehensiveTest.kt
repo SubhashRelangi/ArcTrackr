@@ -115,6 +115,8 @@ class Phase19Batch3ComprehensiveTest {
         override fun getAllObservationsFlow(): Flow<List<AccountBalanceObservation>> = obsFlow
         override suspend fun getAllObservations(): List<AccountBalanceObservation> = obs.toList()
         override suspend fun getObservationsForAccount(accountId: String): List<AccountBalanceObservation> = obs.filter { it.accountId == accountId }
+        override suspend fun reassignManualObservations(fromAccountId: String, toAccountId: String): Int = 0
+        override suspend fun countManualObservationsForAccount(accountId: String): Int = 0
         override suspend fun deleteObservationById(id: String): Int = if (obs.removeAll { it.id == id }) 1 else 0
         override suspend fun deleteNonManualObservationsForTransaction(transactionId: Int): Int {
             val n = obs.count { it.transactionId == transactionId && BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual != true }

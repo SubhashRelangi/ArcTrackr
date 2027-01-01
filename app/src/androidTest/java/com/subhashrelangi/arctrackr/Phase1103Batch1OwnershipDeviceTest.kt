@@ -276,13 +276,38 @@ class Phase1103Batch1OwnershipDeviceTest {
             val confMs = (System.nanoTime() - tConf0) / 1_000_000L
             assertTrue(conflicts.isNotEmpty())
 
-            // Single & bulk reassignment benchmark (20 rows)
-            val subset = allExp.take(20).map { it.id }
-            val tBulk0 = System.nanoTime()
-            assertTrue(service.bulkReassignTransactions(subset, a2.id).isSuccess)
-            val bulkMs = (System.nanoTime() - tBulk0) / 1_000_000L
+            // Previews + single & bulk reassignment benchmark (20 genuinely eligible rows from a1 -> a2)
+            val tRejPrev0 = System.nanoTime()
+            assertTrue(service.previewRejectionImpact(a1.id).isSuccess)
+            val rejPrevMs = (System.nanoTime() - tRejPrev0) / 1_000_000L
 
-            Log.i("BATCH103_BENCH", "size=$size summaryMs=$sumMs conflictMs=$confMs bulk20ReassignMs=$bulkMs")
+            val tCorrPrev0 = System.nanoTime()
+            assertTrue(service.previewIdentityCorrection(a1.id, "sbi", "SBI", InstrumentType.BANK_ACCOUNT, "9999").isSuccess)
+            val corrPrevMs = (System.nanoTime() - tCorrPrev0) / 1_000_000L
+
+            val a1Ids = allExp.filter { it.accountId == a1.id }.map { it.id }
+            val subset20 = a1Ids.take(20)
+            val subset100 = a1Ids.drop(20).take(minOf(100, a1Ids.size - 20))
+
+            val tBulkPrev0 = System.nanoTime()
+            val prev20 = service.previewBulkReassignment(subset20, a2.id).getOrThrow()
+            val bulkPrevMs = (System.nanoTime() - tBulkPrev0) / 1_000_000L
+
+            val tBulk20 = System.nanoTime()
+            assertTrue(service.bulkReassignTransactions(subset20, a2.id, expectedPreview = prev20).isSuccess)
+            val bulk20Ms = (System.nanoTime() - tBulk20) / 1_000_000L
+
+            val bulk100Ms = if (subset100.isNotEmpty()) {
+                val prev100 = service.previewBulkReassignment(subset100, a2.id).getOrThrow()
+                val t0 = System.nanoTime()
+                assertTrue(service.bulkReassignTransactions(subset100, a2.id, expectedPreview = prev100).isSuccess)
+                (System.nanoTime() - t0) / 1_000_000L
+            } else 0L
+
+            Log.i(
+                "BATCH103_BENCH",
+                "size=$size summaryMs=$sumMs conflictMs=$confMs rejPrevMs=$rejPrevMs corrPrevMs=$corrPrevMs bulkPrevMs=$bulkPrevMs bulk20ReassignMs=$bulk20Ms bulk100ReassignMs=$bulk100Ms"
+            )
             db.close()
         }
     }

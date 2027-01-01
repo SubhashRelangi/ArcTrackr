@@ -336,6 +336,28 @@ class FakeAccountBalanceDao : AccountBalanceDao {
         )
     }
 
+    override suspend fun reassignManualObservations(fromAccountId: String, toAccountId: String): Int = synchronized(lock) {
+        var moved = 0
+        for (i in obs.indices) {
+            val cur = obs[i]
+            if (cur.accountId == fromAccountId &&
+                BalanceObservationType.fromNameOrNull(cur.balanceType)?.isManual == true
+            ) {
+                obs[i] = cur.copy(accountId = toAccountId)
+                moved++
+            }
+        }
+        if (moved > 0) emitObs()
+        moved
+    }
+
+    override suspend fun countManualObservationsForAccount(accountId: String): Int = synchronized(lock) {
+        obs.count {
+            it.accountId == accountId &&
+                BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual == true
+        }
+    }
+
     override suspend fun deleteObservationById(id: String): Int = synchronized(lock) {
         val removed = if (obs.removeAll { it.id == id }) 1 else 0
         if (removed > 0) emitObs()
