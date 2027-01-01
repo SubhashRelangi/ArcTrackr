@@ -415,11 +415,12 @@ fun InsightsPage(
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp),
                             totalOutflow = velocityData.totalOutflow,
-                            budgetCap = if (isDemoMode) 75000.0 else maxOf(velocityData.predictedMonthEnd, 50000.0),
-                            previousMonthName = "Sept",
-                            percentageVsPrevious = 12,
+                            budgetCap = if (isDemoMode) 75000.0 else 0.0,
+                            previousMonthName = if (isDemoMode) "Sept" else "",
+                            percentageVsPrevious = if (isDemoMode) 12 else null,
                             weeklyOutflows = weeklyOutflows,
-                            isDemoMode = isDemoMode
+                            isDemoMode = isDemoMode,
+                            trendBadgeText = if (isDemoMode) null else velocityData.dailyRunRateChangeText
                         )
                     }
 
@@ -432,8 +433,9 @@ fun InsightsPage(
                             netSavings = velocityData.netAmount,
                             savingsRatePercent = velocityData.savingsRate,
                             dailyBurn = velocityData.dailyRunRate,
-                            dailyLimit = 2500.0,
-                            isDemoMode = isDemoMode
+                            dailyLimit = if (isDemoMode) 2500.0 else null,
+                            isDemoMode = isDemoMode,
+                            savingsRateAvailable = velocityData.totalInflow > 0.0
                         )
                     }
 

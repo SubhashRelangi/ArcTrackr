@@ -2304,10 +2304,9 @@ fun ReviewPage(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("• Swiggy Delivery -> Food & Dining (Confidence 98%)", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = ArcColors.TextSecondary)
-                        Text("• Amazon India -> Shopping & Tech (Card Regex v2)", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = ArcColors.TextSecondary)
-                        Text("• Uber Premier -> Commute & Transport (Airport Ride)", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = ArcColors.TextSecondary)
-                        Text("• Blue Tokai -> Food & Dining (Vault Rule #12 Applied)", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = ArcColors.Primary)
+                        Text("• All rule evaluations execute strictly on-device.", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = ArcColors.TextSecondary)
+                        Text("• User-defined merchant rules take precedence over defaults.", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = ArcColors.TextSecondary)
+                        Text("• Pending queue items: ${expenses.count { it.isPending }}", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = ArcColors.Primary)
                     }
                 }
 

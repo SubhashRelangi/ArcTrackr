@@ -959,9 +959,8 @@ private fun RegexRuleCard(
                             modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        val matchesCount = if (rule.matches > 0) rule.matches else 1249
                         Text(
-                            text = "99.8% hit rate ($matchesCount matches)",
+                            text = "${rule.matches} match${if (rule.matches == 1) "" else "es"} recorded • On-device",
                             fontSize = 11.sp,
                             color = slateSub
                         )

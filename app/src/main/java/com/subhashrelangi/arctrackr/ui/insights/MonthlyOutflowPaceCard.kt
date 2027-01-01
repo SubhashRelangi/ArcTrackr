@@ -28,12 +28,13 @@ import com.subhashrelangi.arctrackr.ui.theme.ArcColors
 
 @Composable
 fun MonthlyOutflowPaceCard(
-    totalOutflow: Double = 36750.0,
-    budgetCap: Double = 75000.0,
-    previousMonthName: String = "Sept",
-    percentageVsPrevious: Int = 12,
+    totalOutflow: Double = 0.0,
+    budgetCap: Double = 0.0,
+    previousMonthName: String = "",
+    percentageVsPrevious: Int? = null,
     weeklyOutflows: List<Double> = emptyList(),
     isDemoMode: Boolean = false,
+    trendBadgeText: String? = null,
     modifier: Modifier = Modifier
 ) {
     val cal = Calendar.getInstance()
@@ -41,12 +42,13 @@ fun MonthlyOutflowPaceCard(
     val totalDaysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
     val daysRemaining = maxOf(0, totalDaysInMonth - dayOfMonth)
 
-    // Calculate utilization & buffer
+    // Calculate utilization & buffer (never fabricate a ₹50,000 cap in production mode)
     val displayOutflow = if (isDemoMode) (if (totalOutflow > 0.0) totalOutflow else 36750.0) else totalOutflow
-    val displayCap = if (isDemoMode) (if (budgetCap > 0.0) budgetCap else 75000.0) else (if (budgetCap > 0.0) budgetCap else maxOf(displayOutflow, 50000.0))
-    val utilizationFraction = if (displayCap > 0.0) (displayOutflow / displayCap).coerceIn(0.0, 1.0).toFloat() else 0f
+    val displayCap = if (isDemoMode) (if (budgetCap > 0.0) budgetCap else 75000.0) else budgetCap
+    val hasCap = displayCap > 0.0
+    val utilizationFraction = if (hasCap) (displayOutflow / displayCap).coerceIn(0.0, 1.0).toFloat() else 0f
     val utilizationPercent = (utilizationFraction * 100).roundToInt()
-    val bufferLeft = maxOf(0.0, displayCap - displayOutflow)
+    val bufferLeft = if (hasCap) maxOf(0.0, displayCap - displayOutflow) else 0.0
 
     val formattedOutflow = "₹" + NumberFormat.getNumberInstance(Locale("en", "IN")).format(displayOutflow.roundToInt())
     val formattedCap = "₹" + NumberFormat.getNumberInstance(Locale("en", "IN")).format(displayCap.roundToInt())
@@ -88,27 +90,24 @@ fun MonthlyOutflowPaceCard(
                             fontWeight = FontWeight.Bold,
                             color = InsightsTheme.LightTextPrimary
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        // Green Trend Badge
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(InsightsTheme.EmeraldGreenBadge)
-                                .border(BorderStroke(1.dp, InsightsTheme.EmeraldGreenBadgeBorder), RoundedCornerShape(999.dp))
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.ArrowDownward,
-                                    contentDescription = "Decrease",
-                                    tint = InsightsTheme.EmeraldGreen,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
+                        val badgeLabel = when {
+                            !trendBadgeText.isNullOrBlank() -> trendBadgeText
+                            percentageVsPrevious != null && previousMonthName.isNotBlank() -> "$percentageVsPrevious% vs $previousMonthName"
+                            else -> null
+                        }
+                        if (badgeLabel != null) {
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(InsightsTheme.EmeraldGreenBadge)
+                                    .border(BorderStroke(1.dp, InsightsTheme.EmeraldGreenBadgeBorder), RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
-                                    text = "$percentageVsPrevious% vs $previousMonthName",
-                                    fontSize = 11.5.sp,
+                                    text = badgeLabel,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = InsightsTheme.EmeraldGreen
                                 )
@@ -144,17 +143,19 @@ fun MonthlyOutflowPaceCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Cap: $formattedCap ($utilizationPercent% utilized)",
+                    text = if (hasCap) "Cap: $formattedCap ($utilizationPercent% utilized)" else "No budget cap configured",
                     fontSize = 12.sp,
                     color = InsightsTheme.LightTextPrimary,
                     fontWeight = FontWeight.Medium
                 )
-                Text(
-                    text = "$formattedBuffer buffer left",
-                    fontSize = 12.sp,
-                    color = InsightsTheme.EmeraldGreen,
-                    fontWeight = FontWeight.SemiBold
-                )
+                if (hasCap) {
+                    Text(
+                        text = "$formattedBuffer buffer left",
+                        fontSize = 12.sp,
+                        color = InsightsTheme.EmeraldGreen,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -210,11 +211,13 @@ fun MonthlyOutflowPaceCard(
                     fontWeight = FontWeight.SemiBold,
                     color = InsightsTheme.LightTextPrimary
                 )
-                Text(
-                    text = "Target: $weeklyTarget / wk",
-                    fontSize = 12.sp,
-                    color = InsightsTheme.LightTextSecondary
-                )
+                if (hasCap) {
+                    Text(
+                        text = "Target: $weeklyTarget / wk",
+                        fontSize = 12.sp,
+                        color = InsightsTheme.LightTextSecondary
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))

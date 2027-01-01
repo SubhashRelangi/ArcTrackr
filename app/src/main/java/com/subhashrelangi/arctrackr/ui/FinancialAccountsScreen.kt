@@ -1364,15 +1364,26 @@ fun FinancialAccountsScreen(
                                         reconciliationManager.registerAccount(newAccount)
                                         val backfiller = com.subhashrelangi.arctrackr.engine.account.AccountReconciliationBackfiller(
                                             expenseDao = database.expenseDao(),
-                                            accountRepository = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(database.knownFinancialAccountDao())
+                                            accountRepository = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(database.knownFinancialAccountDao()),
+                                            accountBalanceDao = database.accountBalanceDao()
                                         )
                                         val backfillRes = backfiller.backfill()
+                                        val linkedExps = database.expenseDao().getExpensesByAccountId(newAccount.id)
+                                        val recoveredObs = com.subhashrelangi.arctrackr.engine.finance.AccountBalanceObservationRecorder.recoverFromExpenses(
+                                            dao = database.accountBalanceDao(),
+                                            account = newAccount,
+                                            expenses = linkedExps
+                                        )
                                         val backfilled = backfillRes.reconciledCount
                                         val displayLabel = newAccount.institutionName ?: "Account"
                                         withContext(Dispatchers.Main) {
                                             val msg = if (newAccount.accountSuffix.isNotBlank()) "$displayLabel ••••${newAccount.accountSuffix}" else displayLabel
+                                            val detail = buildList {
+                                                if (backfilled > 0) add("$backfilled txn(s)")
+                                                if (recoveredObs > 0) add("$recoveredObs balance snapshot(s)")
+                                            }.joinToString(", ")
                                             snackbarHostState.showSnackbar(
-                                                if (backfilled > 0) "Linked $msg ($backfilled transactions connected)"
+                                                if (detail.isNotEmpty()) "Linked $msg ($detail recovered)"
                                                 else "Linked $msg"
                                             )
                                         }
@@ -1441,7 +1452,7 @@ private fun EmptyInspectorPromptCard() {
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Please select an account or card below to inspect its regex parser fingerprint, health, and actions.",
+                    text = "Select an account or card below to inspect its balance, provenance, and actions.",
                     fontSize = 12.sp,
                     color = slateSub,
                     lineHeight = 16.5.sp
@@ -2248,19 +2259,19 @@ private fun getSourceDisplayTokens(source: AccountSource): Pair<String, ImageVec
 private fun getConfidenceDisplayTokens(confidence: IdentityConfidence, isDark: Boolean = false): Tuple4<String, Color, Color, Color> {
     return when (confidence) {
         IdentityConfidence.HIGH -> if (isDark) {
-            Tuple4("Verified", Color(0xFF0B1F17), Color(0xFF164433), Color(0xFF34D399))
+            Tuple4("Acct Verified", Color(0xFF0B1F17), Color(0xFF164433), Color(0xFF34D399))
         } else {
-            Tuple4("Verified", Color(0xFFECFDF5), Color(0xFFA7F3D0), Color(0xFF047857))
+            Tuple4("Acct Verified", Color(0xFFECFDF5), Color(0xFFA7F3D0), Color(0xFF047857))
         }
         IdentityConfidence.MEDIUM -> if (isDark) {
-            Tuple4("Medium", Color(0xFF1C170D), Color(0xFF3D2E14), Color(0xFFFBBF24))
+            Tuple4("ID Medium", Color(0xFF1C170D), Color(0xFF3D2E14), Color(0xFFFBBF24))
         } else {
-            Tuple4("Medium", Color(0xFFFEF3C7), Color(0xFFFDE68A), Color(0xFFB45309))
+            Tuple4("ID Medium", Color(0xFFFEF3C7), Color(0xFFFDE68A), Color(0xFFB45309))
         }
         else -> if (isDark) {
-            Tuple4("Unverified", Color(0xFF18181D), Color(0xFF27272A), Color(0xFF94A3B8))
+            Tuple4("Acct Unverified", Color(0xFF18181D), Color(0xFF27272A), Color(0xFF94A3B8))
         } else {
-            Tuple4("Unverified", Color(0xFFF1F5F9), Color(0xFFE2E8F0), Color(0xFF64748B))
+            Tuple4("Acct Unverified", Color(0xFFF1F5F9), Color(0xFFE2E8F0), Color(0xFF64748B))
         }
     }
 }

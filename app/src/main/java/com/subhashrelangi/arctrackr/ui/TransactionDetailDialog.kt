@@ -1706,7 +1706,7 @@ private fun TransactionSourceEvidenceSection(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "SHA-256 Ledger Verified",
+                            text = "Stored Locally • On-Device Record",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = ArcColors.Primary

@@ -26,11 +26,12 @@ import kotlin.math.roundToInt
 
 @Composable
 fun NetSavingsDailyBurnRow(
-    netSavings: Double = 48250.0,
-    savingsRatePercent: Double = 56.7,
-    dailyBurn: Double = 1531.0,
-    dailyLimit: Double = 2500.0,
+    netSavings: Double = 0.0,
+    savingsRatePercent: Double = 0.0,
+    dailyBurn: Double = 0.0,
+    dailyLimit: Double? = null,
     isDemoMode: Boolean = false,
+    savingsRateAvailable: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val displaySavings = if (isDemoMode) (if (netSavings != 0.0) netSavings else 48250.0) else netSavings
@@ -40,7 +41,9 @@ fun NetSavingsDailyBurnRow(
     val formattedSavings = (if (displaySavings >= 0) "+₹" else "-₹") +
             NumberFormat.getNumberInstance(Locale("en", "IN")).format(Math.abs(displaySavings.roundToInt()))
     val formattedDailyBurn = "₹" + NumberFormat.getNumberInstance(Locale("en", "IN")).format(displayDailyBurn.roundToInt())
-    val formattedDailyLimit = "₹" + NumberFormat.getNumberInstance(Locale("en", "IN")).format(dailyLimit.roundToInt())
+    val formattedDailyLimit = if (dailyLimit != null && dailyLimit > 0.0) {
+        "₹" + NumberFormat.getNumberInstance(Locale("en", "IN")).format(dailyLimit.roundToInt())
+    } else null
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -106,7 +109,7 @@ fun NetSavingsDailyBurnRow(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            text = String.format(Locale.US, "%.1f%%", displaySavingsRate),
+                            text = if (isDemoMode || savingsRateAvailable) String.format(Locale.US, "%.1f%%", displaySavingsRate) else "N/A",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = InsightsTheme.EmeraldGreen
@@ -114,7 +117,7 @@ fun NetSavingsDailyBurnRow(
                     }
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = "saved",
+                        text = if (isDemoMode || savingsRateAvailable) "saved" else "no income",
                         fontSize = 11.5.sp,
                         color = InsightsTheme.LightTextSecondary
                     )
@@ -184,7 +187,7 @@ fun NetSavingsDailyBurnRow(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "Pace < $formattedDailyLimit limit",
+                    text = if (formattedDailyLimit != null) "Pace < $formattedDailyLimit limit" else "Actual daily average",
                     fontSize = 11.5.sp,
                     color = InsightsTheme.LightTextSecondary
                 )
