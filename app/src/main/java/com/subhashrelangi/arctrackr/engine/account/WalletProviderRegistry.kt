@@ -136,19 +136,37 @@ object WalletProviderRegistry {
         """(?i)\b(?:credited|added|loaded|topped\s*up|top[-\s]*up|refunded|deposited|received)\b"""
     )
 
-    // Split into sentences/clauses without splitting currency prefixes ("Rs.500") or decimals ("100.50").
-    private val CLAUSE_SPLIT_REGEX = Regex("""(?<!\bRs)(?<!\bINR)(?<!\bno)(?<!\bref)(?<!\d)\.(?!\d)|[\n;!?]+""", RegexOption.IGNORE_CASE)
+    // Split into sentences/clauses preserving currency abbreviations ("Rs.500", "INR.700", "Re.100"),
+    // decimal amounts ("250.50"), Indian comma formatting ("1,250.75"), and numeric labels ("no.123", "ref.456"),
+    // while correctly splitting digit-ending sentences ("Rs.500. PhonePe Wallet") and independent comma clauses.
+    private val CLAUSE_SPLIT_REGEX = Regex(
+        """(?<!\bRs)(?<!\bRe)(?<!\bINR)(?<!\bno)(?<!\bref)(?<!\bamt)(?<!\bSr)(?<!\bDr)(?<!\bMr)\.(?!\d)|[\n;!?]+|,(?!\d)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Matches non-transactional balance-display snippets (e.g. "phonepe wallet balance: rs.100",
+    // "paytm wallet balance 90", "wallet available") when they are NOT part of a debit/credit action.
+    private val STATIC_BALANCE_DISPLAY_REGEX = Regex(
+        """(?i)\b(?:wallet|gift\s*card|pay\s*balance|balance)\s*(?:balance\s*)?(?:is\b|[:=\-])|\bwallet\s+available\b|\bavailable\s+balance\b|\bavl\.?\s*bal(?:ance)?\b"""
+    )
+
+    private val VERB_GOVERNED_WALLET_REGEX = Regex(
+        """(?i)(?:\b(?:debited|deducted|paid|spent|used|redeemed|sent|transferred|charged)\s+(?:from|via|using|through|in|on)\s+(?:your\s+)?[^.;,!?]{0,25}\b(?:wallet|gift\s*card|pay\s*balance)\b|\b(?:credited|added|loaded|topped\s*up|top[-\s]*up|refunded|deposited|received)\s+(?:to|into|in)\s+(?:your\s+)?[^.;,!?]{0,25}\b(?:wallet|gift\s*card|pay\s*balance)\b|\b(?:wallet|gift\s*card|pay\s*balance)\b\s+(?:has\s+been\s+|was\s+|is\s+)?(?:debited|deducted|credited|loaded|topped\s*up|refunded|charged|used)\b)"""
+    )
 
     /**
-     * Strictly matches a genuine stored-value digital wallet TRANSACTION (AID-003, Phase 1.10.1.1 Finding D).
+     * Strictly matches a genuine stored-value digital wallet TRANSACTION (AID-003, Phase 1.10.1.1 Finding D,
+     * Phase 1.10.2 Batch 1 sentence/clause boundary hardening).
      *
-     * Requires the transaction action verb AND stored-value wallet phrase to appear inside the
-     * SAME clause/sentence (never stitched across unrelated sentences). Rejects:
+     * Requires the transaction action verb AND stored-value wallet phrase to be semantically
+     * associated inside the SAME clause/sentence (never stitched across unrelated sentences,
+     * including sentences ending in numeric amounts like "Paid Rs.500. PhonePe Wallet balance: Rs.100.").
+     * Rejects:
      * - Payments banks (PAYTMB, AIRTELPB, IPPB, JIOPAY)
      * - Failed, declined, cancelled, rejected, or pending wallet payments
      * - UPI app-only mentions (e.g. "paid via PhonePe" without "wallet"/"gift card"/"pay balance")
      * - Promotional / cashback / reward / offer / referral / "check your" / "add money" mentions
-     * - Generic balance inquiries ("Your PhonePe balance is Rs.0.00")
+     * - Generic balance inquiries ("Your PhonePe balance is Rs.0.00", "Paytm Wallet balance: 90")
      */
     fun findConfirmedWalletTransaction(
         text: String,
@@ -179,6 +197,14 @@ object WalletProviderRegistry {
             val hasTxAction = WALLET_DEBIT_VERBS.containsMatchIn(clause) ||
                 WALLET_CREDIT_VERBS.containsMatchIn(clause)
             if (!hasTxAction) continue
+
+            // Guard against static balance displays sharing a clause with an unrelated payment verb
+            // unless the wallet phrase is explicitly governed by the transaction verb itself.
+            if (STATIC_BALANCE_DISPLAY_REGEX.containsMatchIn(clause) &&
+                !VERB_GOVERNED_WALLET_REGEX.containsMatchIn(clause)
+            ) {
+                continue
+            }
 
             // 1. Explicit stored-value wallet phrase in the SAME clause as the transaction verb
             for (provider in ALL_PROVIDERS) {
