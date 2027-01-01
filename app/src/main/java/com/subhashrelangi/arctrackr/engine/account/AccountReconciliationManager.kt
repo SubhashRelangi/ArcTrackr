@@ -10,6 +10,9 @@ import com.subhashrelangi.arctrackr.data.KnownFinancialAccount
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository
 import com.subhashrelangi.arctrackr.data.RejectedFinancialAccount
 import com.subhashrelangi.arctrackr.engine.finance.AccountBalanceObservationRecorder
+import com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint
+import com.subhashrelangi.arctrackr.security.SecureLogger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
@@ -159,10 +162,15 @@ class AccountReconciliationManager(
                     updatedAt = System.currentTimeMillis()
                 )
             )
-        } catch (_: Exception) {}
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            SecureLogger.w(TAG, "Account confirmation upgrade skipped: ${e.javaClass.simpleName}")
+        }
 
         val assigned = expense.copy(accountId = account.id)
-        // AID-008: Recover eligible missing balance observations after manual assignment.
+        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+        // AID-008 / BR-004: Recover eligible missing balance observations; log sanitized warning and keep retryable on transient failure.
         balanceDao()?.let { balDao ->
             try {
                 AccountBalanceObservationRecorder.recoverFromExpense(
@@ -171,7 +179,12 @@ class AccountReconciliationManager(
                     expense = assigned,
                     accountRepository = knownAccountRepo
                 )
-            } catch (_: Exception) {}
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                SecureLogger.w(TAG, "Post-assign balance recovery deferred: ${e.javaClass.simpleName}")
+                StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+            }
         }
 
         Result.success(assigned)
@@ -182,6 +195,18 @@ class AccountReconciliationManager(
             ?: return@runTransaction Result.failure(IllegalArgumentException("Expense with id $expenseId not found"))
         val newAccount = knownAccountRepo.getById(newAccountId)
             ?: return@runTransaction Result.failure(IllegalArgumentException("Account with id $newAccountId not found"))
+
+        // BR-004: Mandatory observation invalidation MUST succeed or the reassignment rolls back!
+        balanceDao()?.let { balDao ->
+            try {
+                balDao.deleteNonManualObservationsForTransaction(expenseId)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                SecureLogger.w(TAG, "Reassign aborted: failed to invalidate prior observations (${e.javaClass.simpleName})")
+                return@runTransaction Result.failure(e)
+            }
+        }
 
         val rowsUpdated = expenseDao.updateAccountId(expenseId, newAccount.id)
         if (rowsUpdated <= 0) {
@@ -196,21 +221,29 @@ class AccountReconciliationManager(
                     updatedAt = System.currentTimeMillis()
                 )
             )
-        } catch (_: Exception) {}
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            SecureLogger.w(TAG, "Account confirmation upgrade skipped: ${e.javaClass.simpleName}")
+        }
 
         val reassigned = expense.copy(accountId = newAccount.id)
-        // AID-008: Remove stale non-manual observations tied to previous account, then recover onto
-        // newAccount ONLY if underlying evidence independently matches newAccount.
+        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+        // Optional recovery onto newAccount ONLY if underlying evidence independently matches newAccount.
         balanceDao()?.let { balDao ->
             try {
-                balDao.deleteNonManualObservationsForTransaction(expenseId)
                 AccountBalanceObservationRecorder.recoverFromExpense(
                     dao = balDao,
                     account = newAccount,
                     expense = reassigned,
                     accountRepository = knownAccountRepo
                 )
-            } catch (_: Exception) {}
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                SecureLogger.w(TAG, "Post-reassign balance recovery deferred: ${e.javaClass.simpleName}")
+                StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+            }
         }
 
         Result.success(reassigned)
@@ -220,18 +253,24 @@ class AccountReconciliationManager(
         val expense = expenseDao.getExpenseById(expenseId)
             ?: return@runTransaction Result.failure(IllegalArgumentException("Expense with id $expenseId not found"))
 
+        // BR-004: Mandatory observation invalidation MUST succeed or unlink rolls back!
+        balanceDao()?.let { balDao ->
+            try {
+                balDao.deleteNonManualObservationsForTransaction(expenseId)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                SecureLogger.w(TAG, "Unlink aborted: failed to invalidate prior observations (${e.javaClass.simpleName})")
+                return@runTransaction Result.failure(e)
+            }
+        }
+
         val rowsUpdated = expenseDao.updateAccountId(expenseId, null)
         if (rowsUpdated <= 0) {
             return@runTransaction Result.failure(IllegalStateException("Failed to unlink expense accountId in database"))
         }
 
-        // AID-008: Remove non-manual observations derived from the unlinked transaction; preserve manuals.
-        balanceDao()?.let { balDao ->
-            try {
-                balDao.deleteNonManualObservationsForTransaction(expenseId)
-            } catch (_: Exception) {}
-        }
-
+        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
         Result.success(expense.copy(accountId = null))
     }
 
@@ -252,8 +291,13 @@ class AccountReconciliationManager(
                     updatedAt = System.currentTimeMillis()
                 )
             )
-        } catch (_: Exception) {}
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            SecureLogger.w(TAG, "Bulk assign account upgrade skipped: ${e.javaClass.simpleName}")
+        }
 
+        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
         balanceDao()?.let { balDao ->
             try {
                 for (id in expenseIds) {
@@ -265,7 +309,12 @@ class AccountReconciliationManager(
                         accountRepository = knownAccountRepo
                     )
                 }
-            } catch (_: Exception) {}
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                SecureLogger.w(TAG, "Post-bulk-assign balance recovery deferred: ${e.javaClass.simpleName}")
+                StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+            }
         }
 
         Result.success(count)
@@ -275,6 +324,18 @@ class AccountReconciliationManager(
         if (expenseIds.isEmpty()) return@runTransaction Result.success(0)
         val newAccount = knownAccountRepo.getById(newAccountId)
             ?: return@runTransaction Result.failure(IllegalArgumentException("Target account with id $newAccountId not found"))
+
+        // BR-004: Mandatory observation invalidation MUST succeed or bulk reassignment rolls back!
+        balanceDao()?.let { balDao ->
+            try {
+                balDao.deleteNonManualObservationsForTransactions(expenseIds)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                SecureLogger.w(TAG, "Bulk reassign aborted: failed to invalidate prior observations (${e.javaClass.simpleName})")
+                return@runTransaction Result.failure(e)
+            }
+        }
 
         val count = expenseDao.bulkUpdateAccountId(expenseIds, newAccountId)
 
@@ -286,11 +347,15 @@ class AccountReconciliationManager(
                     updatedAt = System.currentTimeMillis()
                 )
             )
-        } catch (_: Exception) {}
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            SecureLogger.w(TAG, "Bulk reassign account upgrade skipped: ${e.javaClass.simpleName}")
+        }
 
+        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
         balanceDao()?.let { balDao ->
             try {
-                balDao.deleteNonManualObservationsForTransactions(expenseIds)
                 for (id in expenseIds) {
                     val exp = expenseDao.getExpenseById(id) ?: continue
                     AccountBalanceObservationRecorder.recoverFromExpense(
@@ -300,7 +365,12 @@ class AccountReconciliationManager(
                         accountRepository = knownAccountRepo
                     )
                 }
-            } catch (_: Exception) {}
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                SecureLogger.w(TAG, "Post-bulk-reassign balance recovery deferred: ${e.javaClass.simpleName}")
+                StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+            }
         }
 
         Result.success(count)
@@ -308,12 +378,19 @@ class AccountReconciliationManager(
 
     suspend fun bulkUnlink(expenseIds: List<Int>): Result<Int> = runTransaction {
         if (expenseIds.isEmpty()) return@runTransaction Result.success(0)
-        val count = expenseDao.bulkUpdateAccountId(expenseIds, null)
+        // BR-004: Mandatory observation invalidation MUST succeed or bulk unlink rolls back!
         balanceDao()?.let { balDao ->
             try {
                 balDao.deleteNonManualObservationsForTransactions(expenseIds)
-            } catch (_: Exception) {}
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                SecureLogger.w(TAG, "Bulk unlink aborted: failed to invalidate prior observations (${e.javaClass.simpleName})")
+                return@runTransaction Result.failure(e)
+            }
         }
+        val count = expenseDao.bulkUpdateAccountId(expenseIds, null)
+        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
         Result.success(count)
     }
 
@@ -570,12 +647,18 @@ class AccountReconciliationManager(
                     updatedAt = System.currentTimeMillis()
                 )
             )
-        } catch (_: Exception) {}
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            SecureLogger.w(TAG, "Merge target upgrade skipped: ${e.javaClass.simpleName}")
+        }
 
+        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
         Result.success(reassignedCount)
     }
 
     companion object {
+        private const val TAG = "AccountReconciliationManager"
         fun formatMaskedSuffix(suffix: String): String = "••••$suffix"
 
         fun formatAccountType(instrumentType: InstrumentType, suffix: String): String {
