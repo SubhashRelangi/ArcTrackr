@@ -183,26 +183,25 @@ class AccountReconciliationManager(
         }
         if (txResult.isSuccess) {
             val assigned = txResult.getOrThrow()
-            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
-            // AID-008 / BR-004: Recover eligible missing balance observations after commit;
-            // log sanitized warning and keep retryable on transient failure.
+            // B33-004: Targeted post-commit recovery for this single expense; only dirty globally on failure/unavailable DAO.
             val targetAccount = committedAccount
-            if (targetAccount != null) {
-                balanceDao()?.let { balDao ->
-                    try {
-                        AccountBalanceObservationRecorder.recoverFromExpense(
-                            dao = balDao,
-                            account = targetAccount,
-                            expense = assigned,
-                            accountRepository = knownAccountRepo
-                        )
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (e: Exception) {
-                        SecureLogger.w(TAG, "Post-assign balance recovery deferred: ${e.javaClass.simpleName}")
-                        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
-                    }
+            val balDao = balanceDao()
+            if (targetAccount != null && balDao != null) {
+                try {
+                    AccountBalanceObservationRecorder.recoverFromExpense(
+                        dao = balDao,
+                        account = targetAccount,
+                        expense = assigned,
+                        accountRepository = knownAccountRepo
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    SecureLogger.w(TAG, "Post-assign balance recovery deferred: ${e.javaClass.simpleName}")
+                    StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
                 }
+            } else {
+                StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
             }
         }
         return txResult
@@ -245,25 +244,26 @@ class AccountReconciliationManager(
         }
         if (txResult.isSuccess) {
             val reassigned = txResult.getOrThrow()
-            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
-            // Optional recovery onto newAccount ONLY if underlying evidence independently matches newAccount.
+            // B33-004: Prior non-manual observations already deleted atomically inside tx.
+            // Targeted recovery onto newAccount ONLY if underlying evidence independently matches newAccount.
             val targetAccount = committedAccount
-            if (targetAccount != null) {
-                balanceDao()?.let { balDao ->
-                    try {
-                        AccountBalanceObservationRecorder.recoverFromExpense(
-                            dao = balDao,
-                            account = targetAccount,
-                            expense = reassigned,
-                            accountRepository = knownAccountRepo
-                        )
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (e: Exception) {
-                        SecureLogger.w(TAG, "Post-reassign balance recovery deferred: ${e.javaClass.simpleName}")
-                        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
-                    }
+            val balDao = balanceDao()
+            if (targetAccount != null && balDao != null) {
+                try {
+                    AccountBalanceObservationRecorder.recoverFromExpense(
+                        dao = balDao,
+                        account = targetAccount,
+                        expense = reassigned,
+                        accountRepository = knownAccountRepo
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    SecureLogger.w(TAG, "Post-reassign balance recovery deferred: ${e.javaClass.simpleName}")
+                    StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
                 }
+            } else {
+                StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
             }
         }
         return txResult
@@ -293,7 +293,7 @@ class AccountReconciliationManager(
 
             expense.copy(accountId = null)
         }
-        if (txResult.isSuccess) {
+        if (txResult.isSuccess && balanceDao() == null) {
             StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
         }
         return txResult

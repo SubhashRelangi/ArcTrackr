@@ -283,7 +283,21 @@ class HistoricalBalanceRecoveryManager(
         val safeMax = maxExpenses.coerceAtLeast(1)
 
         try {
-            while (examined < safeMax) {
+            // B33-005: When starting from cursor 0, clean up any orphaned/ineligible non-manual
+            // observations whose source expense became null-rawText, pending, Unknown, unlinked,
+            // reassigned, key-changed, deleted, or whose account became rejected.
+            if (startAfterId == 0) {
+                try {
+                    accountBalanceDao.deleteOrphanedNonManualObservations()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    dbFailure++
+                    hitFailureCursorLock = true
+                    SecureLogger.w(TAG, "Orphaned observation cleanup failed: ${e.javaClass.simpleName}")
+                }
+            }
+            while (!hitFailureCursorLock && examined < safeMax) {
                 coroutineContext.ensureActive()
                 val remaining = safeMax - examined
                 val limit = minOf(safeBatch, remaining)
@@ -498,7 +512,8 @@ class HistoricalBalanceRecoveryManager(
                         expectedRawText = raw,
                         expectedType = expense.type,
                         expectedDateMillis = expense.dateMillis,
-                        expectedNotificationKey = expense.notificationKey
+                        expectedNotificationKey = expense.notificationKey,
+                        expectedExpenseAccountSuffix = expense.accountSuffix
                     )
                 } catch (ce: CancellationException) {
                     throw ce
@@ -539,7 +554,8 @@ class HistoricalBalanceRecoveryManager(
                         expectedRawText = raw,
                         expectedType = expense.type,
                         expectedDateMillis = expense.dateMillis,
-                        expectedNotificationKey = expense.notificationKey
+                        expectedNotificationKey = expense.notificationKey,
+                        expectedExpenseAccountSuffix = expense.accountSuffix
                     )
                 } catch (ce: CancellationException) {
                     throw ce
@@ -560,7 +576,8 @@ class HistoricalBalanceRecoveryManager(
                         expectedRawText = raw,
                         expectedType = expense.type,
                         expectedDateMillis = expense.dateMillis,
-                        expectedNotificationKey = expense.notificationKey
+                        expectedNotificationKey = expense.notificationKey,
+                        expectedExpenseAccountSuffix = expense.accountSuffix
                     )
                 } catch (ce: CancellationException) {
                     throw ce
@@ -604,7 +621,8 @@ class HistoricalBalanceRecoveryManager(
                         expectedRawText = raw,
                         expectedType = expense.type,
                         expectedDateMillis = expense.dateMillis,
-                        expectedNotificationKey = expense.notificationKey
+                        expectedNotificationKey = expense.notificationKey,
+                        expectedExpenseAccountSuffix = expense.accountSuffix
                     )
                 } catch (ce: CancellationException) {
                     throw ce
@@ -671,13 +689,18 @@ class HistoricalBalanceRecoveryManager(
                         expectedNotificationKey = expense.notificationKey,
                         expectedInstitutionId = account.institutionId,
                         expectedAccountSuffix = account.accountSuffix,
-                        expectedCanonicalInstitutionId = canonicalInst
+                        expectedCanonicalInstitutionId = canonicalInst,
+                        expectedExpenseAccountSuffix = expense.accountSuffix,
+                        expectedTimestampPrecision = expense.timestampPrecision,
+                        expectedSource = expense.source
                     )
                     if (rowId > 0L) {
                         inserted++
                     } else {
                         stale++
                     }
+                } catch (_: com.subhashrelangi.arctrackr.data.ObservationReplaceAbortedException) {
+                    stale++
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Exception) {
@@ -709,7 +732,10 @@ class HistoricalBalanceRecoveryManager(
                     expectedNotificationKey = expense.notificationKey,
                     expectedInstitutionId = account.institutionId,
                     expectedAccountSuffix = account.accountSuffix,
-                    expectedCanonicalInstitutionId = canonicalInst
+                    expectedCanonicalInstitutionId = canonicalInst,
+                    expectedExpenseAccountSuffix = expense.accountSuffix,
+                    expectedTimestampPrecision = expense.timestampPrecision,
+                    expectedSource = expense.source
                 )
                 if (rowId > 0L) {
                     inserted++
