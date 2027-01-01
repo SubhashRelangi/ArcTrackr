@@ -223,13 +223,9 @@ class Phase1102Batch11SafetyDeviceTest {
             }
         }
         val recon = AccountReconciliationManager(database.expenseDao(), KnownFinancialAccountRepository(failDeleteDao), database)
-        var failed = false
-        try {
-            recon.deleteAccount(acct.id)
-        } catch (_: IllegalStateException) {
-            failed = true
-        }
-        assertTrue(failed)
+        val result = recon.deleteAccount(acct.id)
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
         assertNotNull("Account must remain after rolled-back delete", realDao.getById(acct.id))
         assertEquals("Expense accountId must roll back after failed delete", acct.id, database.expenseDao().getExpenseById(txId)!!.accountId)
     }

@@ -615,13 +615,9 @@ class Phase1102Batch2RejectionTest {
         }
         val failingRepo = KnownFinancialAccountRepository(accountDao, failRejDao)
         val failingRecon = AccountReconciliationManager(expenseDao, failingRepo)
-        var failed = false
-        try {
-            failingRecon.rejectAccount(acct.id)
-        } catch (_: IllegalStateException) {
-            failed = true
-        }
-        assertTrue(failed)
+        val result = failingRecon.rejectAccount(acct.id)
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
         assertNotNull("Active account MUST remain intact when rejection persistence fails", accountDao.getById(acct.id))
         assertEquals(0, rejectedDao.getCount())
     }

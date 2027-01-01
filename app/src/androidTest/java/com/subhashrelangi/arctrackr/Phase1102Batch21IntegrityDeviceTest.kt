@@ -627,13 +627,9 @@ class Phase1102Batch21IntegrityDeviceTest {
         val failingRepo = KnownFinancialAccountRepository(failingAccountDao, db1.rejectedFinancialAccountDao())
         val failingRecon = AccountReconciliationManager(db1.expenseDao(), failingRepo, db1)
 
-        var threw = false
-        try {
-            failingRecon.restoreRejectedAccount(rej.id)
-        } catch (_: RuntimeException) {
-            threw = true
-        }
-        assertTrue("Expected injected failure to propagate", threw)
+        val result = failingRecon.restoreRejectedAccount(rej.id)
+        assertTrue("Expected injected failure to return Result.failure after rollback", result.isFailure)
+        assertTrue(result.exceptionOrNull() is RuntimeException)
         db1.close()
 
         val db2 = openDiskDb(dbName)

@@ -203,28 +203,32 @@ class Phase1102Batch31ReliabilityDeviceTest {
             "o1", hdfc.id, 500_000L, BalanceObservationType.AVAILABLE_BALANCE.name,
             BalanceReliabilityState.VERIFIED.name, "SMS_HISTORY", "cond1", txId,
             decMillis, decMillis, "EXPLICIT_DATE_TIME", "NONE", null, null,
-            "DIFFERENT TEXT", InstrumentType.BANK_ACCOUNT.name
+            "DIFFERENT TEXT", InstrumentType.BANK_ACCOUNT.name,
+            "Debit", decMillis, "cond1", hdfc.institutionId, hdfc.accountSuffix, hdfc.institutionId
         ) <= 0L)
         // 2. Wrong accountId (sbi instead of hdfc) -> no row inserted
         assertTrue(db.accountBalanceDao().insertObservationIfEligible(
             "o2", sbi.id, 500_000L, BalanceObservationType.AVAILABLE_BALANCE.name,
             BalanceReliabilityState.VERIFIED.name, "SMS_HISTORY", "cond1", txId,
             decMillis, decMillis, "EXPLICIT_DATE_TIME", "NONE", null, null,
-            "HDFC A/c XX1234 debited Rs.200. Avl Bal Rs.5,000.00.", InstrumentType.BANK_ACCOUNT.name
+            "HDFC A/c XX1234 debited Rs.200. Avl Bal Rs.5,000.00.", InstrumentType.BANK_ACCOUNT.name,
+            "Debit", decMillis, "cond1", sbi.institutionId, sbi.accountSuffix, sbi.institutionId
         ) <= 0L)
         // 3. Wrong instrumentType -> no row inserted
         assertTrue(db.accountBalanceDao().insertObservationIfEligible(
             "o3", hdfc.id, 500_000L, BalanceObservationType.AVAILABLE_BALANCE.name,
             BalanceReliabilityState.VERIFIED.name, "SMS_HISTORY", "cond1", txId,
             decMillis, decMillis, "EXPLICIT_DATE_TIME", "NONE", null, null,
-            "HDFC A/c XX1234 debited Rs.200. Avl Bal Rs.5,000.00.", InstrumentType.CARD.name
+            "HDFC A/c XX1234 debited Rs.200. Avl Bal Rs.5,000.00.", InstrumentType.CARD.name,
+            "Debit", decMillis, "cond1", hdfc.institutionId, hdfc.accountSuffix, hdfc.institutionId
         ) <= 0L)
         // 4. Matching state -> 1 row inserted
         assertTrue(db.accountBalanceDao().insertObservationIfEligible(
             "o4", hdfc.id, 500_000L, BalanceObservationType.AVAILABLE_BALANCE.name,
             BalanceReliabilityState.VERIFIED.name, "SMS_HISTORY", "cond1", txId,
             decMillis, decMillis, "EXPLICIT_DATE_TIME", "NONE", null, null,
-            "HDFC A/c XX1234 debited Rs.200. Avl Bal Rs.5,000.00.", InstrumentType.BANK_ACCOUNT.name
+            "HDFC A/c XX1234 debited Rs.200. Avl Bal Rs.5,000.00.", InstrumentType.BANK_ACCOUNT.name,
+            "Debit", decMillis, "cond1", hdfc.institutionId, hdfc.accountSuffix, hdfc.institutionId
         ) > 0L)
         // 5. Rejected account -> no row inserted
         db.rejectedFinancialAccountDao().upsert(com.subhashrelangi.arctrackr.data.RejectedFinancialAccount.fromAccount(sbi))
@@ -235,7 +239,8 @@ class Phase1102Batch31ReliabilityDeviceTest {
             "o5", sbi.id, 200_000L, BalanceObservationType.AVAILABLE_BALANCE.name,
             BalanceReliabilityState.VERIFIED.name, "SMS_HISTORY", "cond2", tx2,
             decMillis, decMillis, "EXPLICIT_DATE_TIME", "NONE", null, null,
-            "SBI A/c XX5678 debited Rs.200. Avl Bal Rs.2,000.00.", InstrumentType.BANK_ACCOUNT.name
+            "SBI A/c XX5678 debited Rs.200. Avl Bal Rs.2,000.00.", InstrumentType.BANK_ACCOUNT.name,
+            "Debit", decMillis, "cond2", sbi.institutionId, sbi.accountSuffix, sbi.institutionId
         ) <= 0L)
         assertEquals(1, db.accountBalanceDao().getAllObservations().size)
         db.close()
@@ -394,13 +399,18 @@ class Phase1102Batch31ReliabilityDeviceTest {
                 reliability: String, source: String, sourceKey: String?, transactionId: Int,
                 effectiveAtMillis: Long, observedAtMillis: Long, timestampPrecision: String,
                 reconciliationState: String, discrepancyMinor: Long?, note: String?,
-                expectedRawText: String, expectedInstrumentType: String
+                expectedRawText: String, expectedInstrumentType: String,
+                expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
+                expectedInstitutionId: String?, expectedAccountSuffix: String,
+                expectedCanonicalInstitutionId: String?
             ): Long {
                 if (transactionId == id2) throw RuntimeException("Transient disk error")
                 return db.accountBalanceDao().insertObservationIfEligible(
                     id, accountId, amountMinor, balanceType, reliability, source, sourceKey,
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
-                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType
+                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
+                    expectedType, expectedDateMillis, expectedNotificationKey,
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
                 )
             }
         }

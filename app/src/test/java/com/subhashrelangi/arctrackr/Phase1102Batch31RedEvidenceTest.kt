@@ -71,13 +71,18 @@ class Phase1102Batch31RedEvidenceTest {
                 reliability: String, source: String, sourceKey: String?, transactionId: Int,
                 effectiveAtMillis: Long, observedAtMillis: Long, timestampPrecision: String,
                 reconciliationState: String, discrepancyMinor: Long?, note: String?,
-                expectedRawText: String, expectedInstrumentType: String
+                expectedRawText: String, expectedInstrumentType: String,
+                expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
+                expectedInstitutionId: String?, expectedAccountSuffix: String,
+                expectedCanonicalInstitutionId: String?
             ): Long {
                 expenseDao.updateAccountId(txId, acctB.id)
                 return balDao.insertObservationIfEligible(
                     id, accountId, amountMinor, balanceType, reliability, source, sourceKey,
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
-                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType
+                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
+                    expectedType, expectedDateMillis, expectedNotificationKey,
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
                 )
             }
         }

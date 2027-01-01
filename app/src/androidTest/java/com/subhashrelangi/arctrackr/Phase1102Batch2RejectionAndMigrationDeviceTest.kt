@@ -355,9 +355,9 @@ class Phase1102Batch2RejectionAndMigrationDeviceTest {
             KnownFinancialAccountRepository(failDelete, database.rejectedFinancialAccountDao()),
             database
         )
-        var threw = false
-        try { failingRecon.rejectAccount(acct.id) } catch (_: IllegalStateException) { threw = true }
-        assertTrue(threw)
+        val result = failingRecon.rejectAccount(acct.id)
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
         assertNotNull("Rolled back active account must persist", realAcctDao.getById(acct.id))
         assertEquals("Rolled back rejection table must stay empty", 0, database.rejectedFinancialAccountDao().getCount())
         assertEquals("Rolled back expense link must persist", acct.id, database.expenseDao().getExpenseById(txId)!!.accountId)
@@ -375,9 +375,9 @@ class Phase1102Batch2RejectionAndMigrationDeviceTest {
             KnownFinancialAccountRepository(failInsert, database.rejectedFinancialAccountDao()),
             database
         )
-        var threw = false
-        try { failingRecon.restoreRejectedAccount("hdfc_bank_account_4321") } catch (_: IllegalStateException) { threw = true }
-        assertTrue(threw)
+        val result = failingRecon.restoreRejectedAccount("hdfc_bank_account_4321")
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
         assertTrue("Rejection must roll back intact on failed restore", database.rejectedFinancialAccountDao().isRejected("hdfc_bank_account_4321"))
         assertNull(realAcctDao.getById("hdfc_bank_account_4321"))
     }

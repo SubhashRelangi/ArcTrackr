@@ -63,24 +63,27 @@ class FakeAccountBalanceDao : AccountBalanceDao {
         discrepancyMinor: Long?,
         note: String?,
         expectedRawText: String,
-        expectedInstrumentType: String
+        expectedInstrumentType: String,
+        expectedType: String,
+        expectedDateMillis: Long,
+        expectedNotificationKey: String?,
+        expectedInstitutionId: String?,
+        expectedAccountSuffix: String,
+        expectedCanonicalInstitutionId: String?
     ): Long {
-        val expDao = linkedExpenseDaoForConditionalChecks
-        if (expDao != null) {
-            val exp = expDao.getExpenseById(transactionId) ?: return 0L
-            if (exp.isPending || exp.type.equals("Unknown", ignoreCase = true) ||
-                exp.accountId != accountId || exp.rawText != expectedRawText
-            ) {
-                return 0L
-            }
-        }
-        val acctDao = linkedAccountDaoForConditionalChecks
-        if (acctDao != null) {
-            val acct = acctDao.getById(accountId) ?: return 0L
-            if (acct.instrumentType.name != expectedInstrumentType) return 0L
-        }
-        val rejDao = linkedRejectedDaoForConditionalChecks
-        if (rejDao != null && rejDao.isRejected(accountId)) return 0L
+        val eligible = isObservationStillEligible(
+            transactionId = transactionId,
+            accountId = accountId,
+            expectedRawText = expectedRawText,
+            expectedInstrumentType = expectedInstrumentType,
+            expectedType = expectedType,
+            expectedDateMillis = expectedDateMillis,
+            expectedNotificationKey = expectedNotificationKey,
+            expectedInstitutionId = expectedInstitutionId,
+            expectedAccountSuffix = expectedAccountSuffix,
+            expectedCanonicalInstitutionId = expectedCanonicalInstitutionId
+        )
+        if (!eligible) return 0L
 
         return insertObservationIgnore(
             AccountBalanceObservation(
@@ -100,6 +103,151 @@ class FakeAccountBalanceDao : AccountBalanceDao {
                 note = note
             )
         )
+    }
+
+    override suspend fun isObservationStillEligible(
+        transactionId: Int,
+        accountId: String,
+        expectedRawText: String,
+        expectedInstrumentType: String,
+        expectedType: String,
+        expectedDateMillis: Long,
+        expectedNotificationKey: String?,
+        expectedInstitutionId: String?,
+        expectedAccountSuffix: String,
+        expectedCanonicalInstitutionId: String?
+    ): Boolean {
+        val expDao = linkedExpenseDaoForConditionalChecks
+        if (expDao != null) {
+            val exp = expDao.getExpenseById(transactionId) ?: return false
+            if (exp.isPending ||
+                exp.type.equals("Unknown", ignoreCase = true) ||
+                exp.type != expectedType ||
+                exp.accountId != accountId ||
+                exp.dateMillis != expectedDateMillis ||
+                exp.notificationKey != expectedNotificationKey ||
+                exp.rawText != expectedRawText
+            ) {
+                return false
+            }
+        }
+        val acctDao = linkedAccountDaoForConditionalChecks
+        if (acctDao != null) {
+            val acct = acctDao.getById(accountId) ?: return false
+            if (acct.instrumentType.name != expectedInstrumentType ||
+                acct.institutionId != expectedInstitutionId ||
+                acct.accountSuffix != expectedAccountSuffix
+            ) {
+                return false
+            }
+        }
+        val rejDao = linkedRejectedDaoForConditionalChecks
+        if (rejDao != null) {
+            if (rejDao.isRejected(accountId)) return false
+            if (!expectedCanonicalInstitutionId.isNullOrBlank()) {
+                val canonicalRejected = rejDao.getAll().any { r ->
+                    r.instrumentType.name == expectedInstrumentType &&
+                        r.accountSuffix == expectedAccountSuffix &&
+                        !r.institutionId.isNullOrBlank() &&
+                        r.institutionId.equals(expectedCanonicalInstitutionId, ignoreCase = true)
+                }
+                if (canonicalRejected) return false
+            }
+        }
+        return true
+    }
+
+    override suspend fun countObservationForKey(
+        accountId: String,
+        sourceKey: String?,
+        balanceType: String
+    ): Int = synchronized(lock) {
+        obs.count {
+            it.accountId == accountId && it.sourceKey == sourceKey && it.balanceType == balanceType
+        }
+    }
+
+    override suspend fun deleteNonManualObservationByKey(
+        transactionId: Int,
+        accountId: String,
+        sourceKey: String?,
+        balanceType: String
+    ): Int = synchronized(lock) {
+        if (BalanceObservationType.fromNameOrNull(balanceType)?.isManual == true) return@synchronized 0
+        val n = obs.count {
+            it.transactionId == transactionId &&
+                it.accountId == accountId &&
+                it.sourceKey == sourceKey &&
+                it.balanceType == balanceType
+        }
+        obs.removeAll {
+            it.transactionId == transactionId &&
+                it.accountId == accountId &&
+                it.sourceKey == sourceKey &&
+                it.balanceType == balanceType
+        }
+        if (n > 0) emitObs()
+        n
+    }
+
+    override suspend fun deleteNonManualObservationsForTxIfMatches(
+        transactionId: Int,
+        accountId: String,
+        sourceKey: String?,
+        expectedRawText: String,
+        expectedType: String,
+        expectedDateMillis: Long,
+        expectedNotificationKey: String?
+    ): Int {
+        val expDao = linkedExpenseDaoForConditionalChecks
+        if (expDao != null) {
+            val exp = expDao.getExpenseById(transactionId) ?: return 0
+            if (exp.accountId != accountId ||
+                exp.type != expectedType ||
+                exp.dateMillis != expectedDateMillis ||
+                exp.notificationKey != expectedNotificationKey ||
+                exp.rawText != expectedRawText
+            ) return 0
+        }
+        return synchronized(lock) {
+            val n = obs.count {
+                it.transactionId == transactionId &&
+                    it.accountId == accountId &&
+                    it.sourceKey == sourceKey &&
+                    BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual != true
+            }
+            obs.removeAll {
+                it.transactionId == transactionId &&
+                    it.accountId == accountId &&
+                    it.sourceKey == sourceKey &&
+                    BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual != true
+            }
+            if (n > 0) emitObs()
+            n
+        }
+    }
+
+    override suspend fun deleteNonManualObservationByKeyIfMatches(
+        transactionId: Int,
+        accountId: String,
+        sourceKey: String?,
+        balanceType: String,
+        expectedRawText: String,
+        expectedType: String,
+        expectedDateMillis: Long,
+        expectedNotificationKey: String?
+    ): Int {
+        val expDao = linkedExpenseDaoForConditionalChecks
+        if (expDao != null) {
+            val exp = expDao.getExpenseById(transactionId) ?: return 0
+            if (exp.accountId != accountId ||
+                exp.type != expectedType ||
+                exp.dateMillis != expectedDateMillis ||
+                exp.notificationKey != expectedNotificationKey ||
+                exp.rawText != expectedRawText
+            ) return 0
+        }
+        return deleteNonManualObservationByKey(transactionId, accountId, sourceKey, balanceType)
     }
 
     override suspend fun getObservationsForTransactions(transactionIds: List<Int>): List<AccountBalanceObservation> = synchronized(lock) {

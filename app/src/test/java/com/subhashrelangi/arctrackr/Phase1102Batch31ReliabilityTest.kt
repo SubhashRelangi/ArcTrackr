@@ -75,14 +75,19 @@ class Phase1102Batch31ReliabilityTest {
                 reliability: String, source: String, sourceKey: String?, transactionId: Int,
                 effectiveAtMillis: Long, observedAtMillis: Long, timestampPrecision: String,
                 reconciliationState: String, discrepancyMinor: Long?, note: String?,
-                expectedRawText: String, expectedInstrumentType: String
+                expectedRawText: String, expectedInstrumentType: String,
+                expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
+                expectedInstitutionId: String?, expectedAccountSuffix: String,
+                expectedCanonicalInstitutionId: String?
             ): Long {
                 val cur = expenseDao.getExpenseById(txId)!!
                 expenseDao.update(cur.copy(rawText = "HDFC A/c XX1234 debited Rs.500. Avl Bal Rs.2,000.00."))
                 return balDao.insertObservationIfEligible(
                     id, accountId, amountMinor, balanceType, reliability, source, sourceKey,
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
-                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType
+                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
+                    expectedType, expectedDateMillis, expectedNotificationKey,
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
                 )
             }
         }
@@ -105,13 +110,18 @@ class Phase1102Batch31ReliabilityTest {
                 reliability: String, source: String, sourceKey: String?, transactionId: Int,
                 effectiveAtMillis: Long, observedAtMillis: Long, timestampPrecision: String,
                 reconciliationState: String, discrepancyMinor: Long?, note: String?,
-                expectedRawText: String, expectedInstrumentType: String
+                expectedRawText: String, expectedInstrumentType: String,
+                expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
+                expectedInstitutionId: String?, expectedAccountSuffix: String,
+                expectedCanonicalInstitutionId: String?
             ): Long {
                 expenseDao.delete(expenseDao.getExpenseById(txId)!!)
                 return balDao.insertObservationIfEligible(
                     id, accountId, amountMinor, balanceType, reliability, source, sourceKey,
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
-                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType
+                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
+                    expectedType, expectedDateMillis, expectedNotificationKey,
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
                 )
             }
         }
@@ -133,13 +143,18 @@ class Phase1102Batch31ReliabilityTest {
                 reliability: String, source: String, sourceKey: String?, transactionId: Int,
                 effectiveAtMillis: Long, observedAtMillis: Long, timestampPrecision: String,
                 reconciliationState: String, discrepancyMinor: Long?, note: String?,
-                expectedRawText: String, expectedInstrumentType: String
+                expectedRawText: String, expectedInstrumentType: String,
+                expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
+                expectedInstitutionId: String?, expectedAccountSuffix: String,
+                expectedCanonicalInstitutionId: String?
             ): Long {
                 rejectedDao.upsert(com.subhashrelangi.arctrackr.data.RejectedFinancialAccount.fromAccount(hdfc))
                 return balDao.insertObservationIfEligible(
                     id, accountId, amountMinor, balanceType, reliability, source, sourceKey,
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
-                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType
+                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
+                    expectedType, expectedDateMillis, expectedNotificationKey,
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
                 )
             }
         }
@@ -161,14 +176,19 @@ class Phase1102Batch31ReliabilityTest {
                 reliability: String, source: String, sourceKey: String?, transactionId: Int,
                 effectiveAtMillis: Long, observedAtMillis: Long, timestampPrecision: String,
                 reconciliationState: String, discrepancyMinor: Long?, note: String?,
-                expectedRawText: String, expectedInstrumentType: String
+                expectedRawText: String, expectedInstrumentType: String,
+                expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
+                expectedInstitutionId: String?, expectedAccountSuffix: String,
+                expectedCanonicalInstitutionId: String?
             ): Long {
                 val cur = expenseDao.getExpenseById(txId)!!
                 expenseDao.update(cur.copy(isPending = true))
                 return balDao.insertObservationIfEligible(
                     id, accountId, amountMinor, balanceType, reliability, source, sourceKey,
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
-                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType
+                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
+                    expectedType, expectedDateMillis, expectedNotificationKey,
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
                 )
             }
         }
@@ -210,13 +230,18 @@ class Phase1102Batch31ReliabilityTest {
                 reliability: String, source: String, sourceKey: String?, transactionId: Int,
                 effectiveAtMillis: Long, observedAtMillis: Long, timestampPrecision: String,
                 reconciliationState: String, discrepancyMinor: Long?, note: String?,
-                expectedRawText: String, expectedInstrumentType: String
+                expectedRawText: String, expectedInstrumentType: String,
+                expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
+                expectedInstitutionId: String?, expectedAccountSuffix: String,
+                expectedCanonicalInstitutionId: String?
             ): Long {
                 if (transactionId == id2) throw RuntimeException("Transient failure on id2")
                 return balDao.insertObservationIfEligible(
                     id, accountId, amountMinor, balanceType, reliability, source, sourceKey,
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
-                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType
+                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
+                    expectedType, expectedDateMillis, expectedNotificationKey,
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
                 )
             }
         }
@@ -484,13 +509,18 @@ class Phase1102Batch31ReliabilityTest {
                 reliability: String, source: String, sourceKey: String?, transactionId: Int,
                 effectiveAtMillis: Long, observedAtMillis: Long, timestampPrecision: String,
                 reconciliationState: String, discrepancyMinor: Long?, note: String?,
-                expectedRawText: String, expectedInstrumentType: String
+                expectedRawText: String, expectedInstrumentType: String,
+                expectedType: String, expectedDateMillis: Long, expectedNotificationKey: String?,
+                expectedInstitutionId: String?, expectedAccountSuffix: String,
+                expectedCanonicalInstitutionId: String?
             ): Long {
                 accountDao.update(hdfc.copy(instrumentType = InstrumentType.CARD))
                 return balDao.insertObservationIfEligible(
                     id, accountId, amountMinor, balanceType, reliability, source, sourceKey,
                     transactionId, effectiveAtMillis, observedAtMillis, timestampPrecision,
-                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType
+                    reconciliationState, discrepancyMinor, note, expectedRawText, expectedInstrumentType,
+                    expectedType, expectedDateMillis, expectedNotificationKey,
+                    expectedInstitutionId, expectedAccountSuffix, expectedCanonicalInstitutionId
                 )
             }
         }
