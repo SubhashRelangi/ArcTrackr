@@ -483,6 +483,21 @@ open class FakeExpenseDao : ExpenseDao {
         expenses.size
     }
 
+    override suspend fun getBalanceRecoveryBatch(afterId: Int, limit: Int): List<Expense> = synchronized(lock) {
+        expenses
+            .filter { it.id > afterId && it.accountId != null && !it.isPending && !it.rawText.isNullOrBlank() }
+            .sortedBy { it.id }
+            .take(limit)
+    }
+
+    override suspend fun getMaxExpenseId(): Int? = synchronized(lock) {
+        expenses.maxOfOrNull { it.id }
+    }
+
+    override suspend fun getRecoverableExpenseCount(): Int = synchronized(lock) {
+        expenses.count { it.accountId != null && !it.isPending && !it.rawText.isNullOrBlank() }
+    }
+
     override suspend fun clearAll(): Int = synchronized(lock) {
         val count = expenses.size
         evidence.clear()

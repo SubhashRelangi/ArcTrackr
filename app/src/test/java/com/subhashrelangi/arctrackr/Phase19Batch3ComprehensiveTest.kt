@@ -72,6 +72,17 @@ class Phase19Batch3ComprehensiveTest {
         override suspend fun getAllObservations(): List<AccountBalanceObservation> = obs.toList()
         override suspend fun getObservationsForAccount(accountId: String): List<AccountBalanceObservation> = obs.filter { it.accountId == accountId }
         override suspend fun deleteObservationById(id: String): Int = if (obs.removeAll { it.id == id }) 1 else 0
+        override suspend fun deleteNonManualObservationsForTransaction(transactionId: Int): Int {
+            val n = obs.count { it.transactionId == transactionId && BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual != true }
+            obs.removeAll { it.transactionId == transactionId && BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual != true }
+            return n
+        }
+        override suspend fun deleteNonManualObservationsForTransactions(transactionIds: List<Int>): Int {
+            val ids = transactionIds.toSet()
+            val n = obs.count { it.transactionId in ids && BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual != true }
+            obs.removeAll { it.transactionId in ids && BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual != true }
+            return n
+        }
         override suspend fun deleteObservationsForAccount(accountId: String): Int {
             val n = obs.count { it.accountId == accountId }
             obs.removeAll { it.accountId == accountId }

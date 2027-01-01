@@ -1,0 +1,162 @@
+package com.subhashrelangi.arctrackr
+
+import com.subhashrelangi.arctrackr.data.AccountBalanceDao
+import com.subhashrelangi.arctrackr.data.AccountBalanceObservation
+import com.subhashrelangi.arctrackr.data.AccountMetadata
+import com.subhashrelangi.arctrackr.data.BalanceObservationType
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/**
+ * Reusable in-memory fake [AccountBalanceDao] for JVM unit tests (Phase 1.10.2 Batch 3).
+ */
+class FakeAccountBalanceDao : AccountBalanceDao {
+    private val lock = Any()
+    private val obs = mutableListOf<AccountBalanceObservation>()
+    private val meta = mutableMapOf<String, AccountMetadata>()
+    private val obsFlow = MutableStateFlow<List<AccountBalanceObservation>>(emptyList())
+    private val metaFlow = MutableStateFlow<List<AccountMetadata>>(emptyList())
+
+    var failOnInsert: Boolean = false
+
+    private fun emitObs() {
+        obsFlow.value = obs.sortedWith(
+            compareByDescending<AccountBalanceObservation> { it.effectiveAtMillis }
+                .thenByDescending { it.observedAtMillis }
+        )
+    }
+
+    private fun emitMeta() {
+        metaFlow.value = meta.values.toList()
+    }
+
+    override suspend fun insertObservationIgnore(observation: AccountBalanceObservation): Long = synchronized(lock) {
+        if (failOnInsert) throw RuntimeException("Simulated balance observation insert failure")
+        val dup = obs.any {
+            it.accountId == observation.accountId &&
+                observation.sourceKey != null &&
+                it.sourceKey == observation.sourceKey &&
+                it.balanceType == observation.balanceType
+        }
+        if (dup) return@synchronized -1L
+        obs.add(observation)
+        emitObs()
+        1L
+    }
+
+    override suspend fun upsertObservation(observation: AccountBalanceObservation) = synchronized(lock) {
+        if (failOnInsert) throw RuntimeException("Simulated balance observation upsert failure")
+        obs.removeAll { it.id == observation.id }
+        obs.add(observation)
+        emitObs()
+    }
+
+    override suspend fun upsertObservations(observations: List<AccountBalanceObservation>) = synchronized(lock) {
+        observations.forEach { obs.removeAll { e -> e.id == it.id }; obs.add(it) }
+        emitObs()
+    }
+
+    override suspend fun updateObservation(observation: AccountBalanceObservation): Int = synchronized(lock) {
+        val idx = obs.indexOfFirst { it.id == observation.id }
+        if (idx < 0) return@synchronized 0
+        obs[idx] = observation
+        emitObs()
+        1
+    }
+
+    override fun getAllObservationsFlow(): Flow<List<AccountBalanceObservation>> = obsFlow
+
+    override suspend fun getAllObservations(): List<AccountBalanceObservation> = synchronized(lock) {
+        obs.sortedWith(
+            compareByDescending<AccountBalanceObservation> { it.effectiveAtMillis }
+                .thenByDescending { it.observedAtMillis }
+        )
+    }
+
+    override suspend fun getObservationsForAccount(accountId: String): List<AccountBalanceObservation> = synchronized(lock) {
+        obs.filter { it.accountId == accountId }.sortedWith(
+            compareByDescending<AccountBalanceObservation> { it.effectiveAtMillis }
+                .thenByDescending { it.observedAtMillis }
+        )
+    }
+
+    override suspend fun deleteObservationById(id: String): Int = synchronized(lock) {
+        val removed = if (obs.removeAll { it.id == id }) 1 else 0
+        if (removed > 0) emitObs()
+        removed
+    }
+
+    override suspend fun deleteNonManualObservationsForTransaction(transactionId: Int): Int =
+        deleteNonManualLocal(transactionId)
+
+    override suspend fun deleteNonManualObservationsForTransactions(transactionIds: List<Int>): Int = synchronized(lock) {
+        val targets = transactionIds.toSet()
+        val n = obs.count {
+            it.transactionId != null && it.transactionId in targets &&
+                BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual != true
+        }
+        obs.removeAll {
+            it.transactionId != null && it.transactionId in targets &&
+                BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual != true
+        }
+        if (n > 0) emitObs()
+        n
+    }
+
+    override suspend fun deleteObservationsForAccount(accountId: String): Int = synchronized(lock) {
+        val n = obs.count { it.accountId == accountId }
+        obs.removeAll { it.accountId == accountId }
+        if (n > 0) emitObs()
+        n
+    }
+
+    override suspend fun clearAllObservations() = synchronized(lock) {
+        obs.clear()
+        emitObs()
+    }
+
+    override suspend fun upsertMetadata(metadata: AccountMetadata) = synchronized(lock) {
+        meta[metadata.accountId] = metadata
+        emitMeta()
+    }
+
+    override suspend fun upsertAllMetadata(metadata: List<AccountMetadata>) = synchronized(lock) {
+        metadata.forEach { meta[it.accountId] = it }
+        emitMeta()
+    }
+
+    override fun getAllMetadataFlow(): Flow<List<AccountMetadata>> = metaFlow
+
+    override suspend fun getAllMetadata(): List<AccountMetadata> = synchronized(lock) {
+        meta.values.toList()
+    }
+
+    override suspend fun getMetadata(accountId: String): AccountMetadata? = synchronized(lock) {
+        meta[accountId]
+    }
+
+    override suspend fun deleteMetadata(accountId: String): Int = synchronized(lock) {
+        val removed = if (meta.remove(accountId) != null) 1 else 0
+        if (removed > 0) emitMeta()
+        removed
+    }
+
+    override suspend fun clearAllMetadata() = synchronized(lock) {
+        meta.clear()
+        emitMeta()
+    }
+
+    // Helper for Batch 3 deleteNonManual tests (will become override after DAO method is added)
+    fun deleteNonManualLocal(transactionId: Int): Int = synchronized(lock) {
+        val n = obs.count {
+            it.transactionId == transactionId &&
+                BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual != true
+        }
+        obs.removeAll {
+            it.transactionId == transactionId &&
+                BalanceObservationType.fromNameOrNull(it.balanceType)?.isManual != true
+        }
+        if (n > 0) emitObs()
+        n
+    }
+}
