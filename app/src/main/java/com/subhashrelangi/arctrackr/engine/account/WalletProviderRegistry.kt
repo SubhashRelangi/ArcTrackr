@@ -116,25 +116,75 @@ object WalletProviderRegistry {
         return ALL_PROVIDERS.firstOrNull { it.id == clean }
     }
 
+    private val PROMO_WALLET_EXCLUSIONS = Regex(
+        """(?i)\b(?:get\s+(?:rs\.?|inr|₹)?\s*\d+|earn\s+|win\s+|won\s+|claim\s+|cashback\s+(?:in|to|offer)|offer\b|reward\b|scratch\s*card|referral|coupon|promo|voucher\s+code|link\s+your\s+bank|check\s+your\s+(?:[a-z]+\s+)?balance|not\s+used)\b"""
+    )
+
+    private val PAYMENTS_BANK_EXCLUSIONS = Regex(
+        """(?i)\b(?:paytm\s*payments?\s*bank|airtel\s*payments?\s*bank|india\s*post\s*payments?\s*bank|jio\s*payments?\s*bank)\b"""
+    )
+
+    private val WALLET_DEBIT_VERBS = Regex(
+        """(?i)\b(?:debited|deducted|paid|spent|used|redeemed|sent|transferred|charged|payment\s+of)\b"""
+    )
+
+    private val WALLET_CREDIT_VERBS = Regex(
+        """(?i)\b(?:credited|added|loaded|topped\s*up|top[-\s]*up|refunded|deposited|received)\b"""
+    )
+
     /**
-     * Matches text or sender tokens against known wallet providers.
+     * Strictly matches a genuine stored-value digital wallet TRANSACTION (AID-003).
+     *
+     * Rejects:
+     * - Payments banks (PAYTMB, AIRTELPB, IPPB, JIOPAY)
+     * - UPI app-only mentions (e.g. "paid via PhonePe" without "wallet"/"gift card"/"pay balance")
+     * - Promotional / cashback / reward / offer / referral mentions
+     * - Generic balance inquiries ("Your PhonePe balance is Rs.0.00")
      */
-    fun findProviderFromText(text: String, sender: String? = null): WalletProvider? {
+    fun findConfirmedWalletTransaction(
+        text: String,
+        sender: String? = null
+    ): WalletProvider? {
+        if (text.isBlank()) return null
+
+        val upperSender = sender?.uppercase() ?: ""
+        if (upperSender.contains("PAYTMB") || upperSender.contains("AIRTELPB") ||
+            upperSender.contains("IPPB") || upperSender.contains("JIOPAY")
+        ) {
+            return null
+        }
+
         val lowerText = text.lowercase()
-        // 1. Check body keywords
+        if (PAYMENTS_BANK_EXCLUSIONS.containsMatchIn(lowerText)) {
+            return null
+        }
+        if (PROMO_WALLET_EXCLUSIONS.containsMatchIn(lowerText)) {
+            return null
+        }
+
+        val hasTxAction = WALLET_DEBIT_VERBS.containsMatchIn(lowerText) ||
+            WALLET_CREDIT_VERBS.containsMatchIn(lowerText)
+        if (!hasTxAction) {
+            return null
+        }
+
+        // Require explicit stored-value wallet phrase in the transaction text.
+        // Never infer wallet solely from sender name or app package name.
         for (provider in ALL_PROVIDERS) {
-            if (provider.keywords.any { lowerText.contains(it) }) {
+            if (provider.keywords.any { kw -> lowerText.contains(kw) }) {
                 return provider
             }
         }
 
-        // 2. Check sender tokens if sender is present
-        if (!sender.isNullOrBlank()) {
-            val cleanSender = sender.substringAfter("-").trim().uppercase()
+        // Secondary: recognized wallet sender + explicit wallet/gift-card noun + tx action
+        if (!sender.isNullOrBlank() && !sender.contains('.')) {
+            val cleanSender = sender.substringAfter("-").substringBefore("-").trim().uppercase()
             for (provider in ALL_PROVIDERS) {
-                if (provider.senderTokens.any { cleanSender.contains(it) }) {
-                    // Only match sender if text also contains "wallet" or "balance" or "gift"
-                    if (lowerText.contains("wallet") || lowerText.contains("balance") || lowerText.contains("gift card")) {
+                if (provider.senderTokens.any { cleanSender == it || (it.length >= 4 && cleanSender.contains(it)) }) {
+                    val hasStoredValueNoun = lowerText.contains("wallet") ||
+                        lowerText.contains("gift card") ||
+                        lowerText.contains("pay balance")
+                    if (hasStoredValueNoun) {
                         return provider
                     }
                 }
@@ -143,6 +193,13 @@ object WalletProviderRegistry {
 
         return null
     }
+
+    /**
+     * Matches text or sender tokens against known wallet providers ONLY when explicit
+     * stored-value wallet transaction evidence exists (delegates to [findConfirmedWalletTransaction]).
+     */
+    fun findProviderFromText(text: String, sender: String? = null): WalletProvider? =
+        findConfirmedWalletTransaction(text, sender)
 
     /**
      * Creates a new [KnownFinancialAccount] for a digital wallet.
