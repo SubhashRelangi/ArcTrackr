@@ -110,7 +110,8 @@ class DigitalWalletAndCashBackendTest {
         assertEquals("PhonePe Wallet", identity.institutionName)
         assertNull(identity.accountSuffix)
         assertNull(identity.cardSuffix)
-        assertEquals(IdentityConfidence.HIGH, identity.confidence)
+        // AID-003: SMS-inferred wallet identity must remain MEDIUM confidence until user-confirmed
+        assertEquals(IdentityConfidence.MEDIUM, identity.confidence)
         assertTrue(identity.isComplete)
         assertEquals("PhonePe Wallet", identity.getDisplayName())
 
