@@ -84,8 +84,8 @@ class TransactionManager(
             }
 
             val newAmount = if (amount != null) {
-                if (amount < 0.0) {
-                    return Result.failure(IllegalArgumentException("Amount cannot be negative"))
+                if (!amount.isFinite() || amount <= 0.0) {
+                    return Result.failure(IllegalArgumentException("Amount must be a finite positive number"))
                 }
                 amount
             } else {
@@ -101,8 +101,10 @@ class TransactionManager(
             val newType = if (type != null) {
                 when {
                     type.equals("Credit", ignoreCase = true) || type.equals("Income", ignoreCase = true) -> "Credit"
+                    type.equals("Debit", ignoreCase = true) || type.equals("Expense", ignoreCase = true) -> "Debit"
                     type.equals("Transfer", ignoreCase = true) -> "Transfer"
-                    else -> "Debit"
+                    type.equals("Unknown", ignoreCase = true) -> "Unknown"
+                    else -> return Result.failure(IllegalArgumentException("Unsupported transaction type: '$type'"))
                 }
             } else {
                 existing.type
@@ -160,6 +162,23 @@ class TransactionManager(
                 existing.timestampPrecision
             }
 
+            val accountChanged = accountId != null && newAccountId != existing.accountId
+            val typeChangedAwayFromCredit = !newType.equals("Credit", ignoreCase = true)
+            val staleReturnRel = TransactionRelationshipType.isReturn(existing.relationshipType) && typeChangedAwayFromCredit
+            val staleTransferRel = TransactionRelationshipType.isInternal(existing.relationshipType) && accountChanged
+            val finalRelationshipType = when {
+                staleReturnRel -> null
+                newType.equals("Transfer", ignoreCase = true) && existing.relationshipType == null ->
+                    TransactionRelationshipType.SELF_TRANSFER
+                staleTransferRel && existing.relationshipType == TransactionRelationshipType.SELF_TRANSFER ->
+                    TransactionRelationshipType.SELF_TRANSFER
+                else -> existing.relationshipType
+            }
+            val finalRelationshipId = when {
+                staleReturnRel || staleTransferRel -> null
+                else -> existing.relationshipId
+            }
+
             val updated = existing.copy(
                 merchant = newMerchant,
                 amount = newAmount,
@@ -171,6 +190,8 @@ class TransactionManager(
                 note = newNote,
                 accountId = newAccountId,
                 accountSuffix = newAccountSuffix,
+                relationshipType = finalRelationshipType,
+                relationshipId = finalRelationshipId,
                 timestampSource = newTimestampSource,
                 timestampPrecision = newTimestampPrecision
             )
@@ -221,6 +242,60 @@ class TransactionManager(
             } else {
                 Result.failure(IllegalStateException("Failed to delete expense $expenseId"))
             }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Dismisses (Declines) a pending Review transaction safely:
+     * deletes it atomically with source tombstones so repeated imports cannot resurrect it.
+     * Never approves the transaction (FIN-001, Policy E).
+     */
+    suspend fun dismissTransaction(expenseId: Int): Result<Boolean> {
+        return try {
+            val existing = expenseDao.getExpenseById(expenseId) ?: return Result.success(false)
+            val rows = if (TransactionRelationshipType.isInternal(existing.relationshipType) && !existing.relationshipId.isNullOrBlank()) {
+                expenseDao.deleteTransferLeg(expenseId, deleteBoth = false)
+            } else {
+                expenseDao.deleteSelfTransferAware(expenseId)
+            }
+            Result.success(rows > 0)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Records an account-review ignore marker while strictly preserving `isPending = true`.
+     * Never silently approves a pending transaction (FIN-002, Policy E).
+     */
+    suspend fun ignoreAccountReview(expenseId: Int): Result<Expense> {
+        return try {
+            val existing = expenseDao.getExpenseById(expenseId)
+                ?: return Result.failure(IllegalArgumentException("Expense with id $expenseId not found"))
+            val marker = "[Account review ignored]"
+            val updatedNote = if (existing.note?.contains(marker) == true) {
+                existing.note
+            } else {
+                listOfNotNull(existing.note?.takeIf { it.isNotBlank() }, marker).joinToString(" ")
+            }
+            val updated = existing.copy(note = updatedNote, isPending = true)
+            val rows = expenseDao.update(updated)
+            if (rows <= 0) Result.failure(IllegalStateException("Failed to update expense $expenseId"))
+            else Result.success(updated)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Deletes a linked transfer leg per approved Policy D.
+     */
+    suspend fun deleteTransferTransaction(expenseId: Int, deleteBoth: Boolean): Result<Int> {
+        return try {
+            val deleted = expenseDao.deleteTransferLeg(expenseId, deleteBoth)
+            Result.success(deleted)
         } catch (e: Exception) {
             Result.failure(e)
         }

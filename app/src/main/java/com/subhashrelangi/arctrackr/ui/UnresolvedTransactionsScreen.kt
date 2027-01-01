@@ -537,11 +537,19 @@ fun UnresolvedTransactionsScreen(
                             onIgnoreClick = {
                                 scope.launch(Dispatchers.IO) {
                                     try {
-                                        db.expenseDao().delete(expense)
+                                        val deleted = db.expenseDao().deleteSelfTransferAware(expense.id)
                                         withContext(Dispatchers.Main) {
-                                            snackbarHostState.showSnackbar("Transaction ignored and removed.")
+                                            if (deleted > 0) {
+                                                snackbarHostState.showSnackbar("Transaction dismissed and tombstoned.")
+                                            } else {
+                                                snackbarHostState.showSnackbar("Transaction was already removed.")
+                                            }
                                         }
-                                    } catch (_: Exception) {}
+                                    } catch (e: Exception) {
+                                        withContext(Dispatchers.Main) {
+                                            snackbarHostState.showSnackbar("Failed to remove transaction: ${e.message ?: "unknown error"}")
+                                        }
+                                    }
                                 }
                             }
                         )

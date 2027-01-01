@@ -368,6 +368,10 @@ fun EditTransactionPage(
                                     } else {
                                         noteText.trim()
                                     }
+                                    if (!currentAmount.isFinite() || currentAmount <= 0.0) {
+                                        Toast.makeText(context, "Amount must be greater than zero", Toast.LENGTH_SHORT).show()
+                                        return@Button
+                                    }
                                     val resolvedType = when {
                                         isTransfer -> "Transfer"
                                         isCredit -> "Credit"
@@ -382,12 +386,16 @@ fun EditTransactionPage(
                                         mappedCat?.name ?: categoryDisplayName.ifBlank { if (isCredit) "Income" else "Other" }
                                     }
                                     val finalSuffix = selectedAccount?.accountSuffix ?: expense.accountSuffix
+                                    val clearReturn = com.subhashrelangi.arctrackr.data.TransactionRelationshipType.isReturn(expense.relationshipType) &&
+                                        !resolvedType.equals("Credit", ignoreCase = true)
 
                                     val updatedExpense = expense.copy(
                                         merchant = trimmed,
-                                        amount = currentAmount.coerceAtLeast(0.0),
+                                        amount = currentAmount,
                                         dateMillis = currentDateMillis,
                                         type = resolvedType,
+                                        relationshipType = if (clearReturn) null else expense.relationshipType,
+                                        relationshipId = if (clearReturn) null else expense.relationshipId,
                                         categoryId = finalCategoryId,
                                         tag = finalCategoryName,
                                         categorySource = com.subhashrelangi.arctrackr.engine.category.CategorySource.USER_ASSIGNED,

@@ -123,6 +123,7 @@ fun AddExpenseDialog(
     }
     val effectiveType = when (selectedMode) {
         "Income" -> "Credit"
+        "Transfer" -> "Transfer"
         else -> "Debit"
     }
 
@@ -165,7 +166,7 @@ fun AddExpenseDialog(
         val initialSelected = if (initialTag.isNotBlank()) {
             initialTag.split(",", "•", " ").map { it.trim().removePrefix("#") }.filter { it.isNotBlank() }.toSet()
         } else {
-            setOf("Work") // Default matching mockup
+            emptySet() // Never apply a default tag that masks canonical categoryId (FIN-022)
         }
         mutableStateOf(initialSelected)
     }

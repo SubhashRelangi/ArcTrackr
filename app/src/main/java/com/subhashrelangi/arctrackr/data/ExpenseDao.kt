@@ -64,8 +64,12 @@ interface ExpenseDao {
         expense: Expense, evidence: TransactionEvidence, counterpartId: String? = null
     ): Expense {
         val saved = if (counterpartId != null && expense.relationshipType != null) {
-            insertSelfTransferPair(expense, counterpartId, requireNotNull(expense.relationshipType),
-                expense.relationshipId ?: "SELF_TRANSFER")
+            insertSelfTransferPair(
+                expense,
+                counterpartId,
+                requireNotNull(expense.relationshipType),
+                expense.relationshipId ?: java.util.UUID.randomUUID().toString()
+            )
         } else {
             expense.copy(id = insert(expense).toInt())
         }
@@ -184,6 +188,13 @@ interface ExpenseDao {
             ?: counterpartRecordId.toIntOrNull()?.let { getExpenseById(it) }
             ?: throw IllegalStateException("Self-transfer counterpart record not found: $counterpartRecordId")
 
+        if (existing.relationshipType != null && existing.relationshipId != null &&
+            existing.relationshipType != relationshipType) {
+            throw IllegalStateException(
+                "Counterpart $counterpartRecordId already belongs to relationship ${existing.relationshipType}"
+            )
+        }
+
         val newId = insert(newExpense)
         val saved = newExpense.copy(id = newId.toInt())
 
@@ -277,6 +288,86 @@ interface ExpenseDao {
             throw IllegalStateException("Failed to delete expense id=$expenseId")
         }
         return deletedRows
+    }
+
+    /**
+     * Approved Policy D linked-transfer deletion inside a single atomic Room transaction.
+     * - [deleteBoth] = true: tombstones and deletes both linked legs.
+     * - [deleteBoth] = false: tombstones and deletes only [expenseId], and moves the surviving
+     *   internal leg to pending Review (`isPending = true`, `relationshipId = null`) so an orphan
+     *   transfer is never silently converted into ordinary income or consumer spending.
+     */
+    @Transaction
+    suspend fun deleteTransferLeg(expenseId: Int, deleteBoth: Boolean): Int {
+        val existing = getExpenseById(expenseId) ?: return 0
+        val relType = existing.relationshipType
+        val relId = existing.relationshipId
+
+        suspend fun recordTombstones(target: Expense) {
+            val isSmsSource = target.source == "SMS_HISTORY" || target.notificationKey.startsWith("sms_")
+            val isNotifSource = target.source == "NOTIFICATION"
+            if ((isSmsSource || isNotifSource) && target.notificationKey.isNotBlank()) {
+                insertTombstone(
+                    DeletedTransactionTombstone(
+                        sourceKey = target.notificationKey,
+                        sourceType = if (isSmsSource) "SMS_HISTORY" else "NOTIFICATION",
+                        deletedAtMillis = System.currentTimeMillis()
+                    )
+                )
+            }
+            for (event in evidenceFor(listOf(target.id))) {
+                if ((event.sourceType == "SMS_HISTORY" || event.sourceType == "NOTIFICATION") &&
+                    event.sourceKey.isNotBlank() &&
+                    event.sourceKey != target.notificationKey
+                ) {
+                    insertTombstone(
+                        DeletedTransactionTombstone(event.sourceKey, event.sourceType, System.currentTimeMillis())
+                    )
+                }
+            }
+        }
+
+        var deletedCount = 0
+        if (TransactionRelationshipType.isInternal(relType) && !relId.isNullOrBlank()) {
+            val counterparts = getExpensesByRelationshipId(relId).filter { it.id != expenseId }
+            val partner = if (counterparts.size <= 1) {
+                counterparts.firstOrNull()
+            } else {
+                val existingMinor = existing.amountMinor
+                counterparts.find {
+                    if (it.type.equals(existing.type, ignoreCase = true)) return@find false
+                    val candMinor = it.amountMinor
+                    if (existingMinor != null && candMinor != null) existingMinor == candMinor
+                    else java.math.BigDecimal.valueOf(it.amount).compareTo(java.math.BigDecimal.valueOf(existing.amount)) == 0
+                } ?: counterparts.firstOrNull()
+            }
+            if (partner != null && partner.relationshipType == relType) {
+                if (deleteBoth) {
+                    recordTombstones(partner)
+                    deletedCount += delete(partner)
+                } else {
+                    val unresolvedNote = listOfNotNull(
+                        partner.note?.takeIf { it.isNotBlank() },
+                        "[Counterpart deleted — needs review]"
+                    ).joinToString(" ")
+                    val movedToReview = partner.copy(
+                        relationshipId = null,
+                        isPending = true,
+                        note = unresolvedNote
+                    )
+                    if (update(movedToReview) <= 0) {
+                        throw IllegalStateException("Failed to move surviving transfer leg id=${partner.id} to Review")
+                    }
+                }
+            }
+        }
+
+        recordTombstones(existing)
+        val mainDeleted = delete(existing)
+        if (mainDeleted <= 0) {
+            throw IllegalStateException("Failed to delete expense id=$expenseId")
+        }
+        return deletedCount + mainDeleted
     }
 
     @Query("UPDATE expenses SET accountId = :accountId WHERE id = :id")

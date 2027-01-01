@@ -143,6 +143,12 @@ fun ReviewPage(
 
     val database = remember { AppDatabase.getDatabase(context) }
     val expenseDao = remember { database.expenseDao() }
+    val transactionManager = remember {
+        com.subhashrelangi.arctrackr.engine.persistence.TransactionManager(
+            expenseDao,
+            database.transactionCategoryDao()
+        )
+    }
     val knownAccountDao = remember { database.knownFinancialAccountDao() }
     val categoryDao = remember { database.transactionCategoryDao() }
     val aliasDao = remember { database.merchantAliasDao() }
@@ -404,7 +410,7 @@ fun ReviewPage(
                             hintIcon = if (isTransit) Icons.Outlined.LocalOffer else if (isShopping) Icons.Outlined.HelpOutline else null,
                             quickActions = if (isShopping) listOf("Office", "Gadgets") else emptyList(),
                             acceptLabel = if (isTransit) "Accept" else null,
-                            defaultTag = exp.tag ?: "#verified",
+                            defaultTag = exp.tag.orEmpty(),
                             unknownDirection = exp.type == "Unknown"
                         )
                     }
@@ -440,11 +446,14 @@ fun ReviewPage(
         }
     }
 
-    // Track total sessions items so progress bar calculates accurately
-    val initialTotalCount = remember(isDemoMode, isSetupCompleted, dbPendingExpenses.size, unlinkedAccountItems.size) {
+    // Track total sessions items so progress bar calculates accurately (deduplicated by ID — FIN-026)
+    val initialTotalCount = remember(isDemoMode, isSetupCompleted, dbPendingExpenses, unlinkedAccountItems) {
         if (isDemoMode) 8 // 3 unlinked + 3 pending + 2 resolved = 8 total
         else if (!isSetupCompleted) 0
-        else maxOf(dbPendingExpenses.size + unlinkedAccountItems.size, 1)
+        else {
+            val uniqueIds = (dbPendingExpenses.map { it.id } + unlinkedAccountItems.map { it.id }).toSet()
+            maxOf(uniqueIds.size, 1)
+        }
     }
 
     fun pushItemToCategoryQueue(item: UnlinkedAccountItem, account: KnownFinancialAccount) {
@@ -460,7 +469,7 @@ fun ReviewPage(
             patternTitle = "Account Linked: ${account.institutionName ?: "Bank"}",
             patternDescription = "Local bank account reconciled (••${account.accountSuffix}). Select category to complete review.",
             suggestedCategories = listOf("Food & Dining", "Shopping", "Travel & Transport", "Bills & Utilities"),
-            defaultTag = "#verified"
+            defaultTag = ""
         )
         queueItems = queueItems + catItem
     }
@@ -495,33 +504,46 @@ fun ReviewPage(
         localHandledUnlinkedIds = localHandledUnlinkedIds + item.id
         if (isDemoMode) {
             demoUnlinkedState.removeAll { it.id == item.id }
+            resolvedItems = listOf(
+                ResolvedReviewItem(
+                    id = item.id,
+                    merchant = item.merchant,
+                    amount = item.amount,
+                    subtitle = "Account review ignored • Remains pending",
+                    icon = Icons.Outlined.VisibilityOff
+                )
+            ) + resolvedItems
+            val remainingCount = filteredUnlinkedItems.count { it.id != item.id && it.id !in localHandledUnlinkedIds }
+            if (remainingCount == 0 && currentTab == ReviewFilterTab.NEEDS_ACCOUNT) {
+                currentTab = ReviewFilterTab.NEEDS_CATEGORY
+            }
+            Toast.makeText(context, "Account prompt ignored", Toast.LENGTH_SHORT).show()
         } else {
             scope.launch(Dispatchers.IO) {
-                try {
-                    val exp = item.expense ?: expenseDao.getExpenseById(item.id)
-                    if (exp != null) {
-                        val updatedExp = exp.copy(isPending = false, note = (exp.note ?: "") + " [Ignored unlinked account]")
-                        expenseDao.update(updatedExp)
-                        BudgetAlertTrigger.onTransactionCommitted(context, updatedExp)
+                val result = transactionManager.ignoreAccountReview(item.id)
+                withContext(Dispatchers.Main) {
+                    if (result.isSuccess) {
+                        resolvedItems = listOf(
+                            ResolvedReviewItem(
+                                id = item.id,
+                                merchant = item.merchant,
+                                amount = item.amount,
+                                subtitle = "Account review ignored • Remains pending",
+                                icon = Icons.Outlined.VisibilityOff
+                            )
+                        ) + resolvedItems
+                        val remainingCount = filteredUnlinkedItems.count { it.id != item.id && it.id !in localHandledUnlinkedIds }
+                        if (remainingCount == 0 && currentTab == ReviewFilterTab.NEEDS_ACCOUNT) {
+                            currentTab = ReviewFilterTab.NEEDS_CATEGORY
+                        }
+                        Toast.makeText(context, "Account prompt ignored; transaction remains pending", Toast.LENGTH_SHORT).show()
+                    } else {
+                        localHandledUnlinkedIds = localHandledUnlinkedIds - item.id
+                        Toast.makeText(context, "Failed to save ignore state: ${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
                     }
-                } catch (_: Exception) {}
+                }
             }
         }
-        resolvedItems = listOf(
-            ResolvedReviewItem(
-                id = item.id,
-                merchant = item.merchant,
-                amount = item.amount,
-                subtitle = "Ignored unlinked account",
-                icon = Icons.Outlined.VisibilityOff
-            )
-        ) + resolvedItems
-
-        val remainingCount = filteredUnlinkedItems.count { it.id != item.id && it.id !in localHandledUnlinkedIds }
-        if (remainingCount == 0 && currentTab == ReviewFilterTab.NEEDS_ACCOUNT) {
-            currentTab = ReviewFilterTab.NEEDS_CATEGORY
-        }
-        Toast.makeText(context, "Transaction ignored", Toast.LENGTH_SHORT).show()
     }
 
     fun bulkAssignAccounts(account: KnownFinancialAccount) {
@@ -1555,10 +1577,19 @@ fun ReviewPage(
                                                     try {
                                                         val dbExp = dbPendingExpenses.find { it.id == activeItem.id }
                                                         if (dbExp != null) {
+                                                            val canonicalId = selectedCatVisual?.id
+                                                                ?: com.subhashrelangi.arctrackr.data.BuiltInCategories.findLegacyMapping(resolvedCat)?.id
+                                                                ?: resolvedCat
+                                                            val defaultTagStr = activeItem.defaultTag.orEmpty()
+                                                            val preservedTag = if (attachTagEnabled && defaultTagStr.isNotBlank() && !defaultTagStr.equals("#verified", true)) {
+                                                                defaultTagStr
+                                                            } else {
+                                                                dbExp.tag
+                                                            }
                                                             val updatedExp = dbExp.copy(
-                                                                categoryId = selectedCatVisual?.id ?: resolvedCat,
+                                                                categoryId = canonicalId,
                                                                 categorySource = CategorySource.USER_ASSIGNED,
-                                                                tag = if (attachTagEnabled) activeItem.defaultTag else dbExp.tag,
+                                                                tag = preservedTag,
                                                                 isPending = false
                                                             )
                                                             expenseDao.update(updatedExp)
@@ -1594,33 +1625,39 @@ fun ReviewPage(
                                         )
                                     }
 
-                                    // Decline / Dismiss Button
+                                    // Decline / Dismiss Button (FIN-001: delete + tombstone, never approve!)
                                     Button(
                                         onClick = {
+                                            val itemToDismiss = activeItem
+                                            val previousQueue = queueItems
+                                            val previousResolved = resolvedItems
                                             val newlyResolved = ResolvedReviewItem(
-                                                id = activeItem.id,
-                                                merchant = activeItem.merchant,
-                                                amount = activeItem.amount,
-                                                subtitle = "Declined • Dismissed",
-                                                icon = activeItem.icon
+                                                id = itemToDismiss.id,
+                                                merchant = itemToDismiss.merchant,
+                                                amount = itemToDismiss.amount,
+                                                subtitle = "Dismissed • Deleted",
+                                                isVaulted = false,
+                                                icon = itemToDismiss.icon
                                             )
                                             resolvedItems = listOf(newlyResolved) + resolvedItems
-                                            queueItems = queueItems.filter { it.id != activeItem.id }
+                                            queueItems = queueItems.filter { it.id != itemToDismiss.id }
 
                                             scope.launch {
-                                                withContext(Dispatchers.IO) {
-                                                    try {
-                                                        val dbExp = dbPendingExpenses.find { it.id == activeItem.id }
-                                                        if (dbExp != null) {
-                                                            val updatedExp = dbExp.copy(isPending = false)
-                                                            expenseDao.update(updatedExp)
-                                                            BudgetAlertTrigger.onTransactionCommitted(context, updatedExp)
-                                                        }
-                                                    } catch (_: Exception) {}
+                                                val result = withContext(Dispatchers.IO) {
+                                                    transactionManager.dismissTransaction(itemToDismiss.id)
+                                                }
+                                                if (result.isSuccess) {
+                                                    Toast.makeText(context, "Dismissed ${itemToDismiss.merchant}", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    queueItems = previousQueue
+                                                    resolvedItems = previousResolved
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Failed to dismiss transaction: ${result.exceptionOrNull()?.message}",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
                                                 }
                                             }
-
-                                            Toast.makeText(context, "Declined ${activeItem.merchant}", Toast.LENGTH_SHORT).show()
                                         },
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = if (ArcColors.isDark) Color(0xFF3F1515) else Color(0xFFFEE2E2),
