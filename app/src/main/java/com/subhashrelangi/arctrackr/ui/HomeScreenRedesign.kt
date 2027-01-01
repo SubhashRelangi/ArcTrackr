@@ -226,8 +226,17 @@ fun HomeScreenRedesign(
         portfolioBalance.accountBalances.associateBy { it.accountId }
     }
 
-    // Build realistic physical wallet cards model list
-    val walletCards: List<WalletCardModel> = remember(expenses, knownAccounts, isDemoMode) {
+    // Build realistic physical wallet cards model list (U-06: complete remember keys; direct accountId linkage!)
+    val walletCards: List<WalletCardModel> = remember(
+        expenses,
+        knownAccounts,
+        balanceObservations,
+        metadataByAccount,
+        rejectedSuffixes,
+        accountBalanceById,
+        currentMonthBounds,
+        isDemoMode
+    ) {
         if (isDemoMode) {
             listOf(
                 WalletCardModel(
@@ -307,17 +316,18 @@ fun HomeScreenRedesign(
                 .mapValues { it.value.single().id }
 
             knownAccounts.mapIndexed { index, acct ->
+                // Authoritative direct persisted accountId linkage (no shared-suffix fallback!)
                 val movement = com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.accountMovement(
                     expenses = expenses,
                     accountId = acct.id,
                     bounds = currentMonthBounds,
-                    uniqueSuffixToAccountId = uniqueSuffixAccountIds
+                    uniqueSuffixToAccountId = emptyMap()
                 )
                 val acctSummary = com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.summarize(
                     expenses = expenses,
                     bounds = currentMonthBounds,
                     accountScope = acct.id,
-                    uniqueSuffixToAccountId = uniqueSuffixAccountIds
+                    uniqueSuffixToAccountId = emptyMap()
                 )
                 val inc = acctSummary.grossIncome
                 val exp = acctSummary.netSpending
@@ -326,12 +336,20 @@ fun HomeScreenRedesign(
                 val net = movement.netMovementPaise
                 val cardBalancePaise = if (hasReliableBal) hybridBal!!.balancePaise!! else net
                 val cardBalanceFormatted = if (hasReliableBal) {
-                    val relLabel = com.subhashrelangi.arctrackr.engine.finance.HybridAccountBalanceEngine.formatReliabilityLabel(hybridBal!!.reliability)
+                    val relLabel = com.subhashrelangi.arctrackr.ui.accounts.AccountOwnershipDisplay.balanceReliabilityLabel(
+                        reliability = hybridBal!!.reliability,
+                        isBalanceKnown = true,
+                        isStale = hybridBal.isStale(),
+                        anchorObservationType = hybridBal.anchorObservation?.balanceType
+                    )
                     "${com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(cardBalancePaise)} ($relLabel)"
                 } else {
-                    "Unknown"
+                    com.subhashrelangi.arctrackr.ui.accounts.AccountOwnershipDisplay.BALANCE_UNAVAILABLE
                 }
-                val bName = acct.institutionName ?: acct.institutionId?.uppercase() ?: "Account"
+                val bName = metadataByAccount[acct.id]?.displayName?.takeIf { it.isNotBlank() }
+                    ?: acct.institutionName?.takeIf { it.isNotBlank() }
+                    ?: acct.institutionId?.uppercase()
+                    ?: "Account"
                 val label = when (acct.instrumentType) {
                     InstrumentType.CARD -> "CARD"
                     InstrumentType.BANK_ACCOUNT -> "BANK"
@@ -378,6 +396,13 @@ fun HomeScreenRedesign(
     var selectedCardId by remember { mutableStateOf<String?>(null) }
     var isWalletExpanded by remember { mutableStateOf(false) }
 
+    // Safely reset selection if the previously selected account was removed or rejected
+    LaunchedEffect(walletCards, selectedCardId) {
+        if (selectedCardId != null && walletCards.none { it.id == selectedCardId }) {
+            selectedCardId = null
+        }
+    }
+
     val activeCard = walletCards.find { it.id == selectedCardId }
 
     // Final balance figures: Specific Card vs Total Liquid Balance
@@ -389,8 +414,19 @@ fun HomeScreenRedesign(
     val heroTitle: String
 
     if (activeCard != null) {
-        // Figures updated specifically for the selected card (truthful movement label — Policy A)
-        heroTitle = "${activeCard.cardName.uppercase()} NET MOVEMENT"
+        // U-07: Truthful hero label matching actual balance semantics (never "NET MOVEMENT" for reliable balance!)
+        val hybridBal = accountBalanceById[activeCard.id]
+        val hasReliableBal = hybridBal != null && hybridBal.isKnown
+        heroTitle = if (isDemoMode) {
+            "${activeCard.cardName.uppercase()} DEMO BALANCE"
+        } else {
+            com.subhashrelangi.arctrackr.ui.accounts.AccountOwnershipDisplay.homeCardHeroTitle(
+                cardName = activeCard.cardName,
+                hasReliableBalance = hasReliableBal,
+                reliability = hybridBal?.reliability ?: com.subhashrelangi.arctrackr.data.BalanceReliabilityState.UNKNOWN,
+                isCreditCard = hybridBal?.isCreditCard ?: (activeCard.cardTypeLabel == "CARD")
+            )
+        }
         displayBalance = activeCard.balanceFormatted
         displayIncome = activeCard.incomeFormatted
         displaySpent = activeCard.expenseFormatted
@@ -438,8 +474,16 @@ fun HomeScreenRedesign(
         displayReviewSubtitle = ""
     }
 
-    // Determine recent activity items (filtered by selected card when active)
-    val recentItems: List<HomeTransactionDisplay> = remember(expenses, knownAccounts, isDemoMode, hasTransactions, selectedCardId) {
+    // Determine recent activity items (filtered by selected card when active — complete keys & direct accountId linkage)
+    val recentItems: List<HomeTransactionDisplay> = remember(
+        expenses,
+        knownAccounts,
+        metadataByAccount,
+        rejectedSuffixes,
+        isDemoMode,
+        hasTransactions,
+        selectedCardId
+    ) {
         if (isDemoMode) {
             val allDemo = listOf(
                 HomeTransactionDisplay(
@@ -491,14 +535,7 @@ fun HomeScreenRedesign(
             val accountsById = knownAccounts.associateBy { it.id }
 
             val filteredExpenses = if (activeCard != null) {
-                expenses.filter {
-                    if (!it.accountId.isNullOrBlank()) {
-                        it.accountId == activeCard.id
-                    } else {
-                        val suffix = it.accountSuffix?.trim()
-                        !suffix.isNullOrBlank() && uniqueSuffixAccountIds[suffix] == activeCard.id
-                    }
-                }
+                expenses.filter { it.accountId == activeCard.id }
             } else {
                 expenses
             }
