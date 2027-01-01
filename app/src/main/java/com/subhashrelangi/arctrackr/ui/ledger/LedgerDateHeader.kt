@@ -24,14 +24,11 @@ fun LedgerDateHeader(
     dayNet: Double = 0.0,
     modifier: Modifier = Modifier
 ) {
-    val currencyFormatter = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
     val isPositive = dayNet >= 0
-    val formattedAmount = currencyFormatter.format(kotlin.math.abs(dayNet))
-        .replace("Rs.", "₹")
-        .replace("INR", "₹")
-        .trim()
-        .substringBefore(".")
-    val sign = if (isPositive) "+" else "-"
+    val displayText = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatAmount(
+        amount = dayNet,
+        showPlusSign = true
+    )
 
     Row(
         modifier = modifier
@@ -49,9 +46,9 @@ fun LedgerDateHeader(
             letterSpacing = (-0.2).sp
         )
 
-        // Right: Day Net (e.g., "-₹1,820" or "+₹46,310")
+        // Right: Day Net (preserves paise whenever non-zero — FIN-031)
         Text(
-            text = "$sign$formattedAmount",
+            text = displayText,
             color = if (isPositive) LedgerColors.Credit else LedgerColors.TextPrimary,
             fontSize = 13.5.sp,
             fontWeight = FontWeight.Bold

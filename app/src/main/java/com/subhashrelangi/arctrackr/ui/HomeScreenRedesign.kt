@@ -191,10 +191,20 @@ fun HomeScreenRedesign(
 
     val hasTransactions = expenses.isNotEmpty()
 
-    // Calculate aggregated amounts across all accounts
-    val reporting = remember(expenses) { expenses.externalActivity() }
-    val totalIncome = reporting.filter { it.type.equals("Credit", ignoreCase = true) && !it.isPending }.totalAmount()
-    val totalSpent = reporting.filter { !it.type.equals("Credit", ignoreCase = true) && !it.isPending }.totalAmount()
+    // Calculate current-month metrics via authoritative FinancialSummaryEngine (FIN-005, FIN-006, FIN-008)
+    val currentMonthBounds = remember(currentMonthText) {
+        com.subhashrelangi.arctrackr.engine.finance.FinancialPeriodEngine.boundsFor(
+            com.subhashrelangi.arctrackr.engine.finance.FinancialPeriod.CURRENT_MONTH
+        )
+    }
+    val heroSummary = remember(expenses, currentMonthBounds) {
+        com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.summarize(
+            expenses = expenses,
+            bounds = currentMonthBounds
+        )
+    }
+    val totalIncome = heroSummary.grossIncome
+    val totalSpent = heroSummary.netSpending
 
     // Build realistic physical wallet cards model list
     val walletCards: List<WalletCardModel> = remember(expenses, knownAccounts, isDemoMode) {
@@ -277,20 +287,21 @@ fun HomeScreenRedesign(
                 .mapValues { it.value.single().id }
 
             knownAccounts.mapIndexed { index, acct ->
-                val acctExpenses = expenses.filter {
-                    if (!it.accountId.isNullOrBlank()) {
-                        it.accountId == acct.id
-                    } else {
-                        val suffix = it.accountSuffix?.trim()
-                        !suffix.isNullOrBlank() && uniqueSuffixAccountIds[suffix] == acct.id
-                    }
-                }
-                val activity = acctExpenses.externalActivity()
-                val inc = activity.filter { it.type.equals("Credit", true) && !it.isPending }.totalAmount()
-                val exp = activity.filter { !it.type.equals("Credit", true) && !it.isPending }.totalAmount()
-                val settled = acctExpenses.filterNot { it.isPending }
-                val net = settled.filter { it.type.equals("Credit", true) }.totalAmount() -
-                    settled.filterNot { it.type.equals("Credit", true) }.totalAmount()
+                val movement = com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.accountMovement(
+                    expenses = expenses,
+                    accountId = acct.id,
+                    bounds = currentMonthBounds,
+                    uniqueSuffixToAccountId = uniqueSuffixAccountIds
+                )
+                val acctSummary = com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.summarize(
+                    expenses = expenses,
+                    bounds = currentMonthBounds,
+                    accountScope = acct.id,
+                    uniqueSuffixToAccountId = uniqueSuffixAccountIds
+                )
+                val inc = acctSummary.grossIncome
+                val exp = acctSummary.netSpending
+                val net = movement.netMovementPaise
                 val bName = acct.institutionName ?: acct.institutionId?.uppercase() ?: "Account"
                 val label = when (acct.instrumentType) {
                     InstrumentType.CARD -> "CARD"
@@ -311,14 +322,18 @@ fun HomeScreenRedesign(
                     bankName = bName,
                     cardName = cardTitle,
                     suffix = acct.accountSuffix,
-                    balanceAmount = net,
-                    balanceFormatted = formatInrAmount(net),
+                    balanceAmount = java.math.BigDecimal.valueOf(net, 2).toDouble(),
+                    balanceFormatted = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(net),
                     incomeAmount = inc,
-                    incomeFormatted = "+₹" + formatInrShort(inc),
+                    incomeFormatted = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(acctSummary.grossIncomePaise, showPlusSign = true),
                     expenseAmount = exp,
-                    expenseFormatted = (if (exp < 0) "+₹" else "-₹") + formatInrShort(kotlin.math.abs(exp)),
+                    expenseFormatted = if (acctSummary.netSpendingPaise < 0L) {
+                        "Net refund ${com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(-acctSummary.netSpendingPaise)}"
+                    } else {
+                        "-" + com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(acctSummary.netSpendingPaise)
+                    },
                     cardTypeLabel = label,
-                    statusText = if (acctExpenses.isNotEmpty()) "Active" else null,
+                    statusText = if (acctSummary.totalCount > 0) "Active" else null,
                     theme = themes[index % themes.size],
                     isWalletUpi = acct.instrumentType == InstrumentType.WALLET || bName.contains("UPI", ignoreCase = true)
                 )
@@ -343,8 +358,8 @@ fun HomeScreenRedesign(
     val heroTitle: String
 
     if (activeCard != null) {
-        // Figures updated specifically for the selected card
-        heroTitle = "${activeCard.cardName.uppercase()} BALANCE"
+        // Figures updated specifically for the selected card (truthful movement label — Policy A)
+        heroTitle = "${activeCard.cardName.uppercase()} NET MOVEMENT"
         displayBalance = activeCard.balanceFormatted
         displayIncome = activeCard.incomeFormatted
         displaySpent = activeCard.expenseFormatted
@@ -359,11 +374,14 @@ fun HomeScreenRedesign(
         displayReviewCount = 3
         displayReviewSubtitle = "Swiggy, Amazon & 1 other"
     } else if (hasTransactions) {
-        val net = totalIncome - totalSpent
-        heroTitle = "TOTAL LIQUID BALANCE"
-        displayBalance = formatInrAmount(net)
-        displayIncome = "+₹" + formatInrShort(totalIncome)
-        displaySpent = (if (totalSpent < 0) "+₹" else "-₹") + formatInrShort(kotlin.math.abs(totalSpent))
+        heroTitle = "RECORDED NET MOVEMENT"
+        displayBalance = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(heroSummary.externalCashFlowPaise)
+        displayIncome = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(heroSummary.grossIncomePaise, showPlusSign = true)
+        displaySpent = if (heroSummary.netSpendingPaise < 0L) {
+            "Net refund ${com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(-heroSummary.netSpendingPaise)}"
+        } else {
+            "-" + com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(heroSummary.netSpendingPaise)
+        }
         displayReviewCount = realReviewCount
         displayReviewSubtitle = if (pendingExpenses.isNotEmpty()) {
             val sample = pendingExpenses.take(2).joinToString(", ") { it.merchant }
@@ -371,8 +389,8 @@ fun HomeScreenRedesign(
         } else ""
     } else {
         // User completed setup but skipped scanning (0 transactions recorded)
-        heroTitle = "TOTAL LIQUID BALANCE"
-        displayBalance = "₹0.00"
+        heroTitle = "RECORDED NET MOVEMENT"
+        displayBalance = "₹0"
         displayIncome = "+₹0"
         displaySpent = "-₹0"
         displayReviewCount = 0
@@ -446,9 +464,20 @@ fun HomeScreenRedesign(
             val nonPending = filteredExpenses.filter { !it.isPending }.take(6)
             val list = if (nonPending.isNotEmpty()) nonPending else filteredExpenses.take(6)
             list.map { exp ->
+                val cls = com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.classify(exp)
                 val isCred = exp.type.equals("Credit", ignoreCase = true)
+                val isUnknown = cls == com.subhashrelangi.arctrackr.engine.finance.FinancialClassification.PENDING_UNKNOWN ||
+                    cls == com.subhashrelangi.arctrackr.engine.finance.FinancialClassification.UNKNOWN_UNRESOLVED
+                val isInternal = cls == com.subhashrelangi.arctrackr.engine.finance.FinancialClassification.INTERNAL_IN ||
+                    cls == com.subhashrelangi.arctrackr.engine.finance.FinancialClassification.INTERNAL_OUT ||
+                    cls == com.subhashrelangi.arctrackr.engine.finance.FinancialClassification.INTERNAL_TRANSFER_UNLINKED
                 val timeStr = formatTimestamp(exp.dateMillis)
-                val cat = exp.movementLabel ?: exp.category ?: if (isCred) "Income" else "General"
+                val cat = exp.movementLabel ?: exp.category ?: when {
+                    isUnknown -> "Unknown"
+                    isInternal -> "Transfer"
+                    isCred -> "Income"
+                    else -> "General"
+                }
                 val linkedAcct = exp.accountId?.let { accountsById[it] }
                 val acct = when {
                     linkedAcct != null && linkedAcct.accountSuffix.isNotBlank() ->
@@ -457,12 +486,19 @@ fun HomeScreenRedesign(
                     !exp.accountSuffix.isNullOrBlank() -> "••${exp.accountSuffix}"
                     else -> "Unassigned"
                 }
+                val formattedAmt = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatAmount(exp.amount)
+                val signedAmount = when {
+                    isUnknown -> formattedAmt
+                    isInternal -> "⇄ $formattedAmt"
+                    isCred -> "+$formattedAmt"
+                    else -> "-$formattedAmt"
+                }
                 HomeTransactionDisplay(
                     id = exp.id,
                     title = exp.merchant.ifBlank { if (isCred) "Credit" else "Expense" },
                     subtitle = "$cat • $timeStr • $acct",
-                    amountText = (if (isCred) "+₹" else "-₹") + formatInrShort(exp.amount),
-                    isCredit = isCred,
+                    amountText = signedAmount,
+                    isCredit = isCred && !isInternal && !isUnknown,
                     iconType = mapCategoryToIconType(cat)
                 )
             }
@@ -1575,8 +1611,8 @@ private fun FullRealisticCreditCard(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (!isFront) {
-                            // Peeking tab details: suffix & balance right in the visible top strip!
-                            val last4 = if (card.suffix.isNotBlank()) card.suffix.trim().takeLast(4) else "4821"
+                            // Peeking tab details: real suffix only (never fake 4821 — FIN-040)
+                            val last4 = card.suffix.trim().takeLast(4)
                             Text(
                                 text = "•••• $last4",
                                 color = style.subtextColor,
@@ -1616,11 +1652,14 @@ private fun FullRealisticCreditCard(
                     )
                 }
 
-                // 3. Middle: Masked Card Number
-                val maskedNumber = remember(card.suffix) {
+                // 3. Middle: Masked Card Number (only when a real suffix exists — FIN-040)
+                val maskedNumber = remember(card.suffix, card.isWalletUpi) {
                     val s = card.suffix.trim()
-                    val last4 = if (s.isNotBlank()) s.takeLast(4) else "4821"
-                    "••••  ••••  ••••  $last4"
+                    when {
+                        s.isNotBlank() -> "••••  ••••  ••••  ${s.takeLast(4)}"
+                        card.isWalletUpi -> "DIGITAL WALLET"
+                        else -> "NO SUFFIX"
+                    }
                 }
                 Text(
                     text = maskedNumber,

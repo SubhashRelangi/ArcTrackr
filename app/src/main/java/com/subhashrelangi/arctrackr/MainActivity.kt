@@ -446,18 +446,13 @@ fun ExpenseScreen() {
         ?.label
         ?: "This Month"
 
-    // Transactions scoped to the selected calendar month
+    // Transactions scoped to the selected calendar month using shared FinancialPeriodEngine (FIN-005)
     val periodExpenses = remember(selectedMonth, expenses) {
-        val cal = java.util.Calendar.getInstance()
-        val parts = selectedMonth.split("-")
-        cal.set(parts[0].toInt(), parts[1].toInt() - 1, 1, 0, 0, 0)
-        cal.set(java.util.Calendar.MILLISECOND, 0)
-        val start = cal.timeInMillis
-        cal.add(java.util.Calendar.MONTH, 1)
-        cal.add(java.util.Calendar.MILLISECOND, -1)
-        val end = cal.timeInMillis
-
-        expenses.filter { it.dateMillis in start..end }
+        val bounds = com.subhashrelangi.arctrackr.engine.finance.FinancialPeriodEngine.monthBounds(selectedMonth)
+            ?: com.subhashrelangi.arctrackr.engine.finance.FinancialPeriodEngine.boundsFor(
+                com.subhashrelangi.arctrackr.engine.finance.FinancialPeriod.CURRENT_MONTH
+            )
+        expenses.filter { bounds.contains(it.dateMillis) }
     }
 
     val isOnboardingCompleted = settingsRepo.isInitialOnboardingCompleted()
@@ -918,7 +913,7 @@ fun ExpenseScreen() {
             if (currentRoute == "Transactions") {
 
                 com.subhashrelangi.arctrackr.ui.ledger.LedgerPage(
-                    expenses = expenses,
+                    expenses = periodExpenses,
                     isDemoMode = settingsRepo.isDemoMode(),
                     showHeader = true,
                     onProfileClick = {
@@ -950,25 +945,14 @@ fun ExpenseScreen() {
 
             } else if (currentRoute == "Settings") {
 
-                val calToday = java.util.Calendar.getInstance().apply {
-                    set(java.util.Calendar.HOUR_OF_DAY, 0)
-                    set(java.util.Calendar.MINUTE, 0)
-                    set(java.util.Calendar.SECOND, 0)
-                    set(java.util.Calendar.MILLISECOND, 0)
-                }
-                val startOfDay = calToday.timeInMillis
-
-                val calMonth = java.util.Calendar.getInstance().apply {
-                    set(java.util.Calendar.DAY_OF_MONTH, 1)
-                    set(java.util.Calendar.HOUR_OF_DAY, 0)
-                    set(java.util.Calendar.MINUTE, 0)
-                    set(java.util.Calendar.SECOND, 0)
-                    set(java.util.Calendar.MILLISECOND, 0)
-                }
-                val startOfMonth = calMonth.timeInMillis
-
-                val todayTxnCount = expenses.count { it.dateMillis >= startOfDay && !it.isPending }
-                val thisMonthTxnCount = expenses.count { it.dateMillis >= startOfMonth && !it.isPending }
+                val todayBounds = com.subhashrelangi.arctrackr.engine.finance.FinancialPeriodEngine.boundsFor(
+                    com.subhashrelangi.arctrackr.engine.finance.FinancialPeriod.TODAY
+                )
+                val monthBounds = com.subhashrelangi.arctrackr.engine.finance.FinancialPeriodEngine.boundsFor(
+                    com.subhashrelangi.arctrackr.engine.finance.FinancialPeriod.CURRENT_MONTH
+                )
+                val todayTxnCount = expenses.count { todayBounds.contains(it.dateMillis) && !it.isPending }
+                val thisMonthTxnCount = expenses.count { monthBounds.contains(it.dateMillis) && !it.isPending }
 
                 com.subhashrelangi.arctrackr.ui.SettingsScreen(
                     onNavigate = {
@@ -1344,7 +1328,7 @@ fun ExpenseScreen() {
         }
 
         if (showBottomNav) {
-            val pendingCount = expenses.count { it.isPending }
+            val pendingCount = com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.reviewCounts(expenses).pendingCount
             val destination = com.subhashrelangi.arctrackr.ui.core.ArcDestination.fromRoute(currentRoute)
             com.subhashrelangi.arctrackr.ui.core.ArcTrackrBottomNavigationBar(
                 modifier = Modifier.align(Alignment.BottomCenter),

@@ -45,23 +45,29 @@ fun LedgerTransactionRow(
     onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val classification = remember(expense.type, expense.isPending, expense.relationshipType) {
+        com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.classify(expense)
+    }
+    val isUnknown = classification == com.subhashrelangi.arctrackr.engine.finance.FinancialClassification.PENDING_UNKNOWN ||
+        classification == com.subhashrelangi.arctrackr.engine.finance.FinancialClassification.UNKNOWN_UNRESOLVED
+    val isInternal = classification == com.subhashrelangi.arctrackr.engine.finance.FinancialClassification.INTERNAL_IN ||
+        classification == com.subhashrelangi.arctrackr.engine.finance.FinancialClassification.INTERNAL_OUT ||
+        classification == com.subhashrelangi.arctrackr.engine.finance.FinancialClassification.INTERNAL_TRANSFER_UNLINKED
     val isCredit = expense.type.equals("Credit", ignoreCase = true)
     val isPending = expense.isPending
     val isSalary = isCredit && (expense.merchant.contains("salary", ignoreCase = true) ||
             expense.tag?.contains("salary", ignoreCase = true) == true ||
-            expense.note?.contains("salary", ignoreCase = true) == true ||
-            expense.merchant.contains("Acuity", ignoreCase = true) ||
-            expense.merchant.contains("Acme", ignoreCase = true))
+            expense.note?.contains("salary", ignoreCase = true) == true)
 
-    val currencyFormatter = remember { NumberFormat.getCurrencyInstance(Locale("en", "IN")) }
     val formattedAmount = remember(expense.amount) {
-        currencyFormatter.format(expense.amount)
-            .replace("Rs.", "₹")
-            .replace("INR", "₹")
-            .trim()
-            .substringBefore(".")
+        com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatAmount(expense.amount)
     }
-    val sign = if (isCredit) "+" else "-"
+    val amountDisplay = when {
+        isUnknown -> formattedAmount
+        isInternal -> "⇄ $formattedAmount"
+        isCredit -> "+$formattedAmount"
+        else -> "-$formattedAmount"
+    }
 
     // Resolve Category display
     val categoryName = remember(expense.tag, expense.category, expense.merchant, expense.movementLabel) {
@@ -115,19 +121,15 @@ fun LedgerTransactionRow(
         com.subhashrelangi.arctrackr.ui.core.TransactionTimeFormatter.formatSubtitle(expense, categoryName, acctSuffix)
     }
 
-    // Status subtitle label
-    val statusText = remember(expense.isPending, isCredit, isSalary, expense.merchant, expense.movementLabel) {
+    // Honest status subtitle label (removed hardcoded fake merchant statuses — FIN-040)
+    val statusText = remember(expense.isPending, isCredit, isSalary, isUnknown, isInternal, expense.movementLabel) {
         when {
-            expense.isPending -> "Personal or Team?"
+            isUnknown -> "Direction needed"
+            expense.isPending -> "Pending review"
             expense.movementLabel != null -> expense.movementLabel.orEmpty()
+            isInternal -> "Transfer"
             isSalary -> "Deposit"
             isCredit -> "Deposit"
-            expense.merchant.contains("Nature", true) -> "Auto-categorized"
-            expense.merchant.contains("Coffee", true) -> "Cleared"
-            expense.merchant.contains("Uber", true) -> "Receipt attached"
-            expense.merchant.contains("Amazon", true) -> "Verified"
-            expense.merchant.contains("Cult", true) -> "Auto-pay"
-            expense.merchant.contains("BESCOM", true) || expense.merchant.contains("Electricity", true) -> "Recurring"
             else -> "Cleared"
         }
     }
@@ -237,8 +239,12 @@ fun LedgerTransactionRow(
             horizontalAlignment = Alignment.End
         ) {
             Text(
-                text = "$sign$formattedAmount",
-                color = if (isCredit) LedgerColors.Credit else LedgerColors.TextPrimary,
+                text = amountDisplay,
+                color = when {
+                    isUnknown || isInternal -> LedgerColors.TextMuted
+                    isCredit -> LedgerColors.Credit
+                    else -> LedgerColors.TextPrimary
+                },
                 fontSize = 14.5.sp,
                 fontWeight = FontWeight.Bold
             )

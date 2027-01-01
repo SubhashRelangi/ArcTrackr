@@ -198,15 +198,18 @@ fun LedgerPage(
         }
     }
 
-    // Counts for filter chips
+    // Counts for filter chips (unified FinancialSummaryEngine semantics — FIN-026, FIN-027)
+    val sourceSummary = remember(sourceExpenses) {
+        com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.summarize(sourceExpenses)
+    }
     val totalCount = sourceExpenses.size
-    val debitCount = remember(sourceExpenses) { sourceExpenses.count { !it.isInternalMovement && (it.type.equals("Debit", ignoreCase = true) || it.isPaymentReturn) } }
-    val creditCount = remember(sourceExpenses) { sourceExpenses.count { !it.isInternalMovement && (it.type.equals("Credit", ignoreCase = true) && !it.isPaymentReturn) } }
+    val debitCount = sourceSummary.confirmedDebitCount + sourceSummary.refundCount
+    val creditCount = sourceSummary.confirmedCreditCount
     val reviewCount = remember(sourceExpenses) {
-        sourceExpenses.count { it.isPending || (it.accountId.isNullOrBlank() && it.accountSuffix.isNullOrBlank() && !it.type.equals("Credit", true) && it.source != "MANUAL") }
+        com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.reviewCounts(sourceExpenses).totalReviewCount
     }
 
-    // Financial calculations for period
+    // Financial calculations for filtered period view (exact integer paise — FIN-007, FIN-029)
     val totalCredits: Double
     val totalDebits: Double
     val displayDebitCount: Int
@@ -221,12 +224,14 @@ fun LedgerPage(
         displayCreditCount = 2
         netFlow = 48250.0
     } else {
-        val reporting = filteredExpenses.externalActivity()
-        totalCredits = reporting.filter { it.type.equals("Credit", ignoreCase = true) && !it.isPending }.totalAmount()
-        totalDebits = reporting.filter { !it.type.equals("Credit", ignoreCase = true) && !it.isPending }.totalAmount()
-        displayDebitCount = debitCount
-        displayCreditCount = creditCount
-        netFlow = totalCredits - totalDebits
+        val filteredSummary = remember(filteredExpenses) {
+            com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.summarize(filteredExpenses)
+        }
+        totalCredits = filteredSummary.grossIncome
+        totalDebits = filteredSummary.netSpending
+        displayDebitCount = filteredSummary.confirmedDebitCount + filteredSummary.refundCount
+        displayCreditCount = filteredSummary.confirmedCreditCount
+        netFlow = filteredSummary.externalCashFlow
     }
 
     // Formatted Month Label
@@ -374,9 +379,10 @@ fun LedgerPage(
                                 else -> -1850.0
                             }
                         } else {
-                            dayExpenses.sumOf {
-                                if (it.type.equals("Debit", ignoreCase = true)) -it.amount else it.amount
-                            }
+                            java.math.BigDecimal.valueOf(
+                                com.subhashrelangi.arctrackr.engine.finance.FinancialSummaryEngine.dailyNetPaise(dayExpenses),
+                                2
+                            ).toDouble()
                         }
 
                         LedgerDateHeader(

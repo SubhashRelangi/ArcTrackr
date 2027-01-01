@@ -37,19 +37,17 @@ fun LedgerSummary(
     entryCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
-    val numberFormatter = remember {
-        NumberFormat.getNumberInstance(Locale("en", "IN")).apply {
-            maximumFractionDigits = 0
-            minimumFractionDigits = 0
-        }
-    }
-    fun formatAmt(amount: Double): String {
-        return numberFormatter.format(kotlin.math.abs(amount))
-    }
+    fun formatAmt(amount: Double): String =
+        com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatAmount(kotlin.math.abs(amount))
 
     val overviewTitle = periodLabel.substringBefore(" ").uppercase(Locale.US) + " OVERVIEW"
     val isNetPositive = netFlow >= 0
-    val netFormatted = (if (isNetPositive) "+₹" else "-₹") + formatAmt(netFlow)
+    val netFormatted = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatAmount(netFlow, showPlusSign = true)
+    val outflowText = if (totalOutflow < 0.0) {
+        "Net refund ${formatAmt(totalOutflow)}"
+    } else {
+        formatAmt(totalOutflow)
+    }
 
     val totalActivity = totalOutflow + totalInflow
     val progressRatio = if (totalActivity > 0) {
@@ -111,8 +109,8 @@ fun LedgerSummary(
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = "₹" + formatAmt(totalOutflow),
-                        color = LedgerColors.TextPrimary,
+                        text = outflowText,
+                        color = if (totalOutflow < 0.0) LedgerColors.Credit else LedgerColors.TextPrimary,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -137,7 +135,7 @@ fun LedgerSummary(
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = "+₹" + formatAmt(totalInflow),
+                        text = "+" + formatAmt(totalInflow),
                         color = LedgerColors.Credit,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold
