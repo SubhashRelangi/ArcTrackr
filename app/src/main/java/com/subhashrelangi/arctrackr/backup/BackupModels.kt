@@ -573,6 +573,44 @@ data class DeletedTombstoneBackupDto(
 }
 
 /**
+ * Portable DTO for explicitly rejected financial accounts (Room v14 / Phase 1.10.2 Batch 2).
+ * Carries minimal canonical identity metadata only (never raw SMS, unmasked numbers, or secrets).
+ */
+data class RejectedAccountBackupDto(
+    @SerializedName("id") val id: String,
+    @SerializedName("institutionId") val institutionId: String? = null,
+    @SerializedName("instrumentType") val instrumentType: String = "BANK_ACCOUNT",
+    @SerializedName("accountSuffix") val accountSuffix: String = "",
+    @SerializedName("rejectedAtMillis") val rejectedAtMillis: Long = System.currentTimeMillis(),
+    @SerializedName("reason") val reason: String = RejectedFinancialAccount.REASON_USER_REJECTED,
+    @SerializedName("displayLabel") val displayLabel: String? = null
+) {
+    fun toEntity(): RejectedFinancialAccount {
+        val instType = com.subhashrelangi.arctrackr.engine.account.InstrumentType.valueOf(instrumentType)
+        return RejectedFinancialAccount.create(
+            institutionId = institutionId,
+            instrumentType = instType,
+            accountSuffix = accountSuffix,
+            reason = reason.ifBlank { RejectedFinancialAccount.REASON_BACKUP_RESTORE },
+            displayLabel = displayLabel,
+            rejectedAtMillis = rejectedAtMillis
+        )
+    }
+
+    companion object {
+        fun fromEntity(r: RejectedFinancialAccount) = RejectedAccountBackupDto(
+            id = r.id,
+            institutionId = r.institutionId,
+            instrumentType = r.instrumentType.name,
+            accountSuffix = r.accountSuffix,
+            rejectedAtMillis = r.rejectedAtMillis,
+            reason = r.reason,
+            displayLabel = r.displayLabel
+        )
+    }
+}
+
+/**
  * Full top-level backup payload structure.
  */
 data class ArcTrackrBackupPayload(
@@ -597,7 +635,9 @@ data class ArcTrackrBackupPayload(
     @SerializedName("accountMetadata")
     val accountMetadata: List<AccountMetadataBackupDto> = emptyList(),
     @SerializedName("deletedTombstones")
-    val deletedTombstones: List<DeletedTombstoneBackupDto> = emptyList()
+    val deletedTombstones: List<DeletedTombstoneBackupDto> = emptyList(),
+    @SerializedName("rejectedAccounts")
+    val rejectedAccounts: List<RejectedAccountBackupDto> = emptyList()
 )
 
 /**

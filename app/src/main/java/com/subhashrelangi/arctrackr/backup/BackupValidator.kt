@@ -281,6 +281,38 @@ object BackupValidator {
             }
         }
 
+        // 9. Validate Rejected Financial Accounts (Room v14 / Phase 1.10.2 Batch 2)
+        val seenRejectedIds = mutableSetOf<String>()
+        for ((index, rej) in payload.rejectedAccounts.orEmpty().withIndex()) {
+            if (rej.id.isBlank()) {
+                errors.add("Rejected account at index $index has a blank id")
+                continue
+            }
+            if (!seenRejectedIds.add(rej.id)) {
+                errors.add("Duplicate rejected account id in backup: '${rej.id}'")
+            }
+            val instType = try {
+                InstrumentType.valueOf(rej.instrumentType)
+            } catch (_: Exception) {
+                errors.add("Rejected account '${rej.id}' has invalid instrumentType: '${rej.instrumentType}'")
+                continue
+            }
+            if (instType == InstrumentType.UNKNOWN) {
+                errors.add("Rejected account '${rej.id}' cannot use UNKNOWN instrumentType")
+            }
+            if (instType != InstrumentType.CASH && rej.institutionId.isNullOrBlank()) {
+                errors.add("Rejected account '${rej.id}' requires a canonical institutionId")
+            }
+            if ((instType == InstrumentType.BANK_ACCOUNT || instType == InstrumentType.CARD) &&
+                !rej.accountSuffix.matches(Regex("^[0-9]{3,4}$"))
+            ) {
+                errors.add("Rejected account '${rej.id}' has invalid suffix '${rej.accountSuffix}' (must be 3-4 digits)")
+            }
+            if (rej.rejectedAtMillis < 0L) {
+                errors.add("Rejected account '${rej.id}' has invalid rejectedAtMillis: ${rej.rejectedAtMillis}")
+            }
+        }
+
         return if (errors.isEmpty()) {
             ValidationResult.Success(payload)
         } else {

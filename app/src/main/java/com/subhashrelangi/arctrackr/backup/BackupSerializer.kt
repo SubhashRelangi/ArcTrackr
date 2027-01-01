@@ -80,7 +80,8 @@ object BackupSerializer {
             transactions = payload.transactions ?: emptyList(),
             balanceObservations = payload.balanceObservations ?: emptyList(),
             accountMetadata = payload.accountMetadata ?: emptyList(),
-            deletedTombstones = payload.deletedTombstones ?: emptyList()
+            deletedTombstones = payload.deletedTombstones ?: emptyList(),
+            rejectedAccounts = payload.rejectedAccounts ?: emptyList()
         )
     }
 
@@ -195,6 +196,10 @@ object BackupSerializer {
             }
             for (t in payload.deletedTombstones.sortedBy { it.sourceKey }) {
                 sb.append("dt:${t.sourceType}:${t.sourceKey}:${t.deletedAtMillis}|")
+            }
+            // Only extend checksum when rejectedAccounts is non-empty so legacy v2 backups remain byte-compatible.
+            for (r in payload.rejectedAccounts.orEmpty().sortedBy { it.id }) {
+                sb.append("ra:${r.id}:${r.institutionId}:${r.instrumentType}:${r.accountSuffix}:${r.rejectedAtMillis}:${r.reason}|")
             }
         }
 
