@@ -485,7 +485,14 @@ class HistoricalSmsImportManager(
             }
 
             // Ensure bank / account metadata is attached to candidate before persistence
-            val candidateToProcess = if (item.accountIdentity.isPartiallyIdentified) {
+            val identityEvidence = item.accountIdentity.evidenceSource ?: ""
+            val isUnsafeSuffix = identityEvidence.contains("COUNTERPARTY_ONLY") ||
+                identityEvidence.contains("SUFFIX_AMBIGUOUS") ||
+                identityEvidence.contains("CONFLICT")
+            val isUnconfirmedWallet = item.accountIdentity.instrumentType == InstrumentType.WALLET &&
+                (item.accountIdentity.confidence != IdentityConfidence.HIGH || identityEvidence.contains("body_tx_inferred"))
+
+            val candidateToProcess = if (item.accountIdentity.isPartiallyIdentified && !isUnconfirmedWallet) {
                 val rawSuffix = item.accountIdentity.accountSuffix ?: item.accountIdentity.cardSuffix
                 val safeSuffix = rawSuffix?.let { AccountIdentityExtractor.safeSuffix(it) }
                 val instrumentType = when {
@@ -496,7 +503,7 @@ class HistoricalSmsImportManager(
                 val accountId = when (instrumentType) {
                     InstrumentType.WALLET -> item.accountIdentity.institutionId?.let { "${it}_wallet" } ?: "unknown_wallet"
                     InstrumentType.CASH -> "cash_liquid"
-                    else -> if (safeSuffix != null) {
+                    else -> if (safeSuffix != null && !isUnsafeSuffix) {
                         com.subhashrelangi.arctrackr.data.KnownFinancialAccount.generateId(
                             item.accountIdentity.institutionId,
                             instrumentType,
@@ -514,13 +521,18 @@ class HistoricalSmsImportManager(
                     )
                 } else null
 
+                val resolvedAccountSuffix = if (isUnsafeSuffix) null
+                    else item.accountIdentity.accountSuffix ?: item.candidate.candidate.accountSuffix
+
                 val updatedCand = item.candidate.candidate.copy(
                     bank = item.accountIdentity.institutionName ?: item.candidate.candidate.bank,
-                    accountSuffix = item.accountIdentity.accountSuffix ?: item.candidate.candidate.accountSuffix,
+                    accountSuffix = resolvedAccountSuffix,
                     cardSuffix = item.accountIdentity.cardSuffix ?: item.candidate.candidate.cardSuffix,
                     accountEnrichment = enrichment
                 )
                 item.candidate.copy(candidate = updatedCand)
+            } else if (isUnsafeSuffix) {
+                item.candidate.copy(candidate = item.candidate.candidate.copy(accountSuffix = null, accountEnrichment = null))
             } else {
                 item.candidate
             }

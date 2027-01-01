@@ -210,11 +210,25 @@ class AccountReconciliationBackfiller(
             }
         }
 
-        // Source 3: Raw notification / SMS text
+        // Source 3: Raw notification / SMS text (shared owner-side resolver: Findings A & B)
         val rawText = expense.rawText
         if (!rawText.isNullOrBlank()) {
-            val match = MASKED_PATTERN.find(rawText)
-            if (match != null) {
+            val dir = when {
+                expense.type.equals("Credit", ignoreCase = true) -> com.subhashrelangi.arctrackr.engine.pipeline.TransactionDirection.CREDIT
+                expense.type.equals("Debit", ignoreCase = true) -> com.subhashrelangi.arctrackr.engine.pipeline.TransactionDirection.DEBIT
+                else -> com.subhashrelangi.arctrackr.engine.pipeline.TransactionDirection.UNKNOWN
+            }
+            val ownerRes = AccountIdentityExtractor.resolveOwnerAccountSuffix(rawText, dir)
+            if (ownerRes.isCounterpartyOnly || ownerRes.isAmbiguous) {
+                return null
+            }
+            if (ownerRes.suffix != null) {
+                return ownerRes.suffix
+            }
+            for (match in MASKED_PATTERN.findAll(rawText)) {
+                if (AccountIdentityExtractor.isCounterpartySuffixClause(rawText, match.range.first, dir)) {
+                    continue
+                }
                 val safe = AccountIdentityExtractor.safeSuffix(match.groupValues[1])
                 if (safe != null) return safe
             }

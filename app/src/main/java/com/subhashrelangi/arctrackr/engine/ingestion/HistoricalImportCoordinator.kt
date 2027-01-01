@@ -877,7 +877,19 @@ class HistoricalImportEngine(
     }
 
     private fun enrichCandidateWithAccount(item: ScannedTransactionItem): ValidatedTransactionCandidate {
-        if (!item.accountIdentity.isPartiallyIdentified) return item.candidate
+        val identityEvidence = item.accountIdentity.evidenceSource ?: ""
+        val isUnsafeSuffix = identityEvidence.contains("COUNTERPARTY_ONLY") ||
+            identityEvidence.contains("SUFFIX_AMBIGUOUS") ||
+            identityEvidence.contains("CONFLICT")
+        val isUnconfirmedWallet = item.accountIdentity.instrumentType == InstrumentType.WALLET &&
+            (item.accountIdentity.confidence != com.subhashrelangi.arctrackr.engine.account.IdentityConfidence.HIGH || identityEvidence.contains("body_tx_inferred"))
+
+        if (isUnconfirmedWallet) return item.candidate
+        if (!item.accountIdentity.isPartiallyIdentified) {
+            return if (isUnsafeSuffix) {
+                item.candidate.copy(candidate = item.candidate.candidate.copy(accountSuffix = null, accountEnrichment = null))
+            } else item.candidate
+        }
         val rawSuffix = item.accountIdentity.accountSuffix ?: item.accountIdentity.cardSuffix
         val safeSuffix = rawSuffix?.let { AccountIdentityExtractor.safeSuffix(it) }
         val instrumentType = when {
@@ -888,7 +900,7 @@ class HistoricalImportEngine(
         val accountId = when (instrumentType) {
             InstrumentType.WALLET -> item.accountIdentity.institutionId?.let { "${it}_wallet" } ?: "unknown_wallet"
             InstrumentType.CASH -> "cash_liquid"
-            else -> if (safeSuffix != null) {
+            else -> if (safeSuffix != null && !isUnsafeSuffix) {
                 KnownFinancialAccount.generateId(
                     item.accountIdentity.institutionId,
                     instrumentType,
@@ -904,9 +916,11 @@ class HistoricalImportEngine(
                 instrumentType = instrumentType
             )
         } else null
+        val resolvedAccountSuffix = if (isUnsafeSuffix) null
+            else item.accountIdentity.accountSuffix ?: item.candidate.candidate.accountSuffix
         val updatedCand = item.candidate.candidate.copy(
             bank = item.accountIdentity.institutionName ?: item.candidate.candidate.bank,
-            accountSuffix = item.accountIdentity.accountSuffix ?: item.candidate.candidate.accountSuffix,
+            accountSuffix = resolvedAccountSuffix,
             cardSuffix = item.accountIdentity.cardSuffix ?: item.candidate.candidate.cardSuffix,
             accountEnrichment = enrichment
         )

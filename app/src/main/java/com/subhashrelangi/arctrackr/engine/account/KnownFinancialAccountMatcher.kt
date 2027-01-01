@@ -130,18 +130,57 @@ class KnownFinancialAccountMatcher(
         }
 
         if (CardRepayment.fundingAccount(candidate)) {
-            val funding = candidate.copy(rawContent = CardRepayment.fundingText(raw))
-            return match(candidate.accountSuffix, InstrumentType.BANK_ACCOUNT, extractExplicitInstitutionId(funding))
+            // Finding C: Resolve strictly against the funding clause + sender header and honor conflict guard!
+            // Never fall back to candidate.bank (which may contain the destination card issuer).
+            val fundingText = CardRepayment.fundingText(raw)
+            val fundingResolution = CanonicalInstitutionRegistry.resolve(
+                text = fundingText,
+                sender = candidate.packageName,
+                direction = TransactionDirection.DEBIT
+            )
+            if (fundingResolution.hasConflict) {
+                return KnownFinancialAccountMatchResult.Unmatched
+            }
+            val ownerSuffix = if (raw.isNotBlank()) {
+                val res = AccountIdentityExtractor.resolveOwnerAccountSuffix(fundingText, TransactionDirection.DEBIT)
+                when {
+                    res.isCounterpartyOnly || res.isAmbiguous -> null
+                    res.suffix != null -> res.suffix
+                    else -> candidate.accountSuffix
+                }
+            } else {
+                candidate.accountSuffix
+            }
+            return match(
+                suffix = ownerSuffix,
+                instrumentType = InstrumentType.BANK_ACCOUNT,
+                institutionId = fundingResolution.institutionId
+            )
         }
 
-        // 1. Determine suffix and instrument type
+        // 1. Determine suffix and instrument type (Findings A & B: prefer shared owner-side resolver)
         val (suffix, instrumentType) = when {
             !candidate.cardSuffix.isNullOrBlank() -> {
                 candidate.cardSuffix to InstrumentType.CARD
             }
+            raw.isNotBlank() -> {
+                val ownerRes = AccountIdentityExtractor.resolveOwnerAccountSuffix(raw, candidate.direction)
+                when {
+                    ownerRes.isCounterpartyOnly || ownerRes.isAmbiguous -> null to InstrumentType.UNKNOWN
+                    ownerRes.suffix != null -> ownerRes.suffix to InstrumentType.BANK_ACCOUNT
+                    !candidate.accountSuffix.isNullOrBlank() -> {
+                        val isExplicitAccount = candidate.getEvidence("accountSuffix")?.ruleOrPattern == "EXPLICIT_ACCOUNT_PATTERN" ||
+                            candidate.getEvidence("accountSuffix")?.ruleOrPattern == "OWNER_ACCOUNT_CLAUSE" ||
+                            raw.contains(Regex("""(?i)\b(?:a/c|account|acct)\b"""))
+                        val type = if (isExplicitAccount) InstrumentType.BANK_ACCOUNT else InstrumentType.UNKNOWN
+                        candidate.accountSuffix to type
+                    }
+                    else -> null to InstrumentType.UNKNOWN
+                }
+            }
             !candidate.accountSuffix.isNullOrBlank() -> {
                 val isExplicitAccount = candidate.getEvidence("accountSuffix")?.ruleOrPattern == "EXPLICIT_ACCOUNT_PATTERN" ||
-                    candidate.rawContent?.contains(Regex("""(?i)\b(?:a/c|account|acct)\b""")) == true
+                    candidate.getEvidence("accountSuffix")?.ruleOrPattern == "OWNER_ACCOUNT_CLAUSE"
                 val type = if (isExplicitAccount) InstrumentType.BANK_ACCOUNT else InstrumentType.UNKNOWN
                 candidate.accountSuffix to type
             }
