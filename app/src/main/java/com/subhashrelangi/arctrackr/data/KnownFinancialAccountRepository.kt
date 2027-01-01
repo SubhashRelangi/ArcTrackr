@@ -2,12 +2,23 @@ package com.subhashrelangi.arctrackr.data
 
 import android.database.sqlite.SQLiteConstraintException
 import com.subhashrelangi.arctrackr.engine.account.AccountIdentityExtractor
+import com.subhashrelangi.arctrackr.engine.account.CanonicalInstitutionRegistry
 import com.subhashrelangi.arctrackr.engine.account.IdentityConfidence
 import com.subhashrelangi.arctrackr.engine.account.InstrumentType
 
 /**
+ * Thrown when attempting to create or upsert a financial account whose canonical identity
+ * is explicitly rejected (Phase 1.10.2 Batch 2.1 / RCS-008).
+ * Callers must perform explicit user-authorized restoration instead of bypassing via upsert.
+ */
+class AccountRejectedException(
+    val rejectionId: String,
+    message: String = "Cannot create or modify rejected account $rejectionId; explicit restoration required"
+) : IllegalStateException(message)
+
+/**
  * Repository providing persistent management and deterministic merging
- * for known financial accounts (Milestone 2 / Phase 1.10.2 Batch 1.1).
+ * for known financial accounts (Milestone 2 / Phase 1.10.2 Batch 1.1 / Batch 2.1).
  */
 class KnownFinancialAccountRepository(
     private val dao: KnownFinancialAccountDao,
@@ -18,24 +29,34 @@ class KnownFinancialAccountRepository(
      * Upserts a known financial account.
      *
      * Thread-safe and atomic across ALL repository instances in the process (RCS-004).
-     * If an account with the same canonical ID exists:
-     * - Preserves stable ID.
-     * - Preserves createdAt timestamp.
-     * - Updates updatedAt timestamp.
-     * - NEVER overwrites or downgrades an existing [AccountSource.USER_CONFIRMED] account with inferred metadata.
-     * - Upgrades institution information ONLY if incoming provides it and existing was null/blank.
-     * - Upgrades confidence if incoming confidence is higher quality.
-     * - Does NOT overwrite good metadata with null/unknown.
-     * - Preserves instrument type (never converts BANK_ACCOUNT to CARD or vice versa).
+     * Never allows ANY account (including [AccountSource.USER_CONFIRMED]) to be created or
+     * mutated while an exact or canonically equivalent rejection exists (RCS-008).
+     * Explicit restoration MUST go through `AccountReconciliationManager.restoreRejectedAccount`.
      */
     fun upsert(incoming: KnownFinancialAccount): KnownFinancialAccount = synchronized(PROCESS_WRITE_LOCK) {
-        // AID-006: Never allow automatic/inferred ingestion to recreate an explicitly rejected account.
-        if (incoming.source != AccountSource.USER_CONFIRMED && rejectedAccountDao?.isRejected(incoming.id) == true) {
-            throw IllegalStateException("Cannot automatically register explicitly rejected account ${incoming.id}")
+        upsertInTransaction(incoming)
+    }
+
+    /**
+     * Performs the rejection-checked upsert without acquiring [PROCESS_WRITE_LOCK].
+     * MUST only be called when already inside a Room SQLite transaction (which provides
+     * cross-thread/cross-instance serialization via SQLite's write lock), preventing AB-BA
+     * lock-order inversion between [PROCESS_WRITE_LOCK] and SQLite `withTransaction`.
+     */
+    internal fun upsertInTransaction(incoming: KnownFinancialAccount): KnownFinancialAccount {
+        // AID-006 / RCS-008: Never allow active + rejected records for the same canonical identity.
+        val activeRejection = findMatchingRejectionLocked(
+            id = incoming.id,
+            institutionId = incoming.institutionId,
+            instrumentType = incoming.instrumentType,
+            accountSuffix = incoming.accountSuffix
+        )
+        if (activeRejection != null) {
+            throw AccountRejectedException(activeRejection.id)
         }
         val existing = dao.getById(incoming.id)
         if (existing == null) {
-            return@synchronized try {
+            return try {
                 dao.insert(incoming)
                 incoming
             } catch (_: SQLiteConstraintException) {
@@ -53,17 +74,35 @@ class KnownFinancialAccountRepository(
 
         // Never let inferred evidence overwrite, downgrade, or mutate a USER_CONFIRMED account.
         if (existing.source == AccountSource.USER_CONFIRMED && incoming.source != AccountSource.USER_CONFIRMED) {
-            return@synchronized existing
+            return existing
         }
 
         val merged = mergeAccounts(existing, incoming)
         dao.update(merged)
-        merged
+        return merged
     }
 
     companion object {
         // RCS-004: Process-wide lock shared across all repository instances.
         private val PROCESS_WRITE_LOCK = Any()
+
+        /**
+         * Canonical identity tuple used for alias-safe equality across banks, cards, wallets, and cash.
+         */
+        fun canonicalIdentityKey(
+            institutionId: String?,
+            instrumentType: InstrumentType,
+            accountSuffix: String
+        ): Triple<String, InstrumentType, String> {
+            val inst = CanonicalInstitutionRegistry.canonicalStorageId(institutionId, instrumentType).orEmpty()
+            val safeSuffix = when (instrumentType) {
+                InstrumentType.CASH -> ""
+                InstrumentType.WALLET -> accountSuffix.filter { it.isDigit() }.takeLast(4)
+                else -> AccountIdentityExtractor.safeSuffix(accountSuffix)
+                    ?: accountSuffix.filter { it.isDigit() }.takeLast(4)
+            }
+            return Triple(inst, instrumentType, safeSuffix)
+        }
     }
 
     private fun mergeAccounts(
@@ -164,14 +203,61 @@ class KnownFinancialAccountRepository(
 
     fun isRejected(id: String): Boolean = rejectedAccountDao?.isRejected(id) == true
 
+    fun findRejectedBySuffix(suffix: String): List<RejectedFinancialAccount> {
+        val safe = AccountIdentityExtractor.safeSuffix(suffix) ?: suffix.filter { it.isDigit() }
+        if (safe.isBlank()) return emptyList()
+        return rejectedAccountDao?.findBySuffix(safe).orEmpty()
+    }
+
+    fun findMatchingRejection(account: KnownFinancialAccount): RejectedFinancialAccount? = synchronized(PROCESS_WRITE_LOCK) {
+        findMatchingRejectionLocked(
+            id = account.id,
+            institutionId = account.institutionId,
+            instrumentType = account.instrumentType,
+            accountSuffix = account.accountSuffix
+        )
+    }
+
+    private fun findMatchingRejectionLocked(
+        id: String,
+        institutionId: String?,
+        instrumentType: InstrumentType,
+        accountSuffix: String
+    ): RejectedFinancialAccount? {
+        val rejDao = rejectedAccountDao ?: return null
+        rejDao.getById(id)?.let { return it }
+
+        val canonicalId = if (instrumentType == InstrumentType.CASH) {
+            "cash_liquid"
+        } else if (!institutionId.isNullOrBlank()) {
+            KnownFinancialAccount.generateId(institutionId, instrumentType, accountSuffix)
+        } else null
+        if (canonicalId != null && canonicalId != id) {
+            rejDao.getById(canonicalId)?.let { return it }
+        }
+
+        val targetKey = canonicalIdentityKey(institutionId, instrumentType, accountSuffix)
+        if (targetKey.first.isBlank()) return null
+        val candidates = if (accountSuffix.isNotBlank()) {
+            val safe = AccountIdentityExtractor.safeSuffix(accountSuffix) ?: accountSuffix.filter { it.isDigit() }
+            rejDao.findBySuffix(safe)
+        } else {
+            rejDao.getAll()
+        }
+        return candidates.firstOrNull { rej ->
+            canonicalIdentityKey(rej.institutionId, rej.instrumentType, rej.accountSuffix) == targetKey
+        }
+    }
+
     fun isIdentityRejected(
         institutionId: String?,
         instrumentType: InstrumentType,
         suffix: String
     ): Boolean {
-        val dao = rejectedAccountDao ?: return false
+        val rejDao = rejectedAccountDao ?: return false
         val id = KnownFinancialAccount.generateId(institutionId, instrumentType, suffix)
-        return dao.isRejected(id)
+        if (rejDao.isRejected(id)) return true
+        return findMatchingRejectionLocked(id, institutionId, instrumentType, suffix) != null
     }
 
     fun getRejectedById(id: String): RejectedFinancialAccount? = rejectedAccountDao?.getById(id)
@@ -186,10 +272,14 @@ class KnownFinancialAccountRepository(
     fun getRejectedCount(): Int = rejectedAccountDao?.getCount() ?: 0
 
     fun recordRejection(rejection: RejectedFinancialAccount): RejectedFinancialAccount = synchronized(PROCESS_WRITE_LOCK) {
+        recordRejectionInTransaction(rejection)
+    }
+
+    internal fun recordRejectionInTransaction(rejection: RejectedFinancialAccount): RejectedFinancialAccount {
         val dao = rejectedAccountDao
             ?: throw IllegalStateException("RejectedFinancialAccountDao is required to record persistent account rejection")
         dao.upsert(rejection)
-        rejection
+        return rejection
     }
 
     fun recordRejectionIfAbsent(rejection: RejectedFinancialAccount): Boolean = synchronized(PROCESS_WRITE_LOCK) {
@@ -198,8 +288,12 @@ class KnownFinancialAccountRepository(
     }
 
     fun removeRejection(id: String): Boolean = synchronized(PROCESS_WRITE_LOCK) {
-        val dao = rejectedAccountDao ?: return@synchronized false
-        dao.deleteById(id) > 0
+        removeRejectionInTransaction(id)
+    }
+
+    internal fun removeRejectionInTransaction(id: String): Boolean {
+        val dao = rejectedAccountDao ?: return false
+        return dao.deleteById(id) > 0
     }
 
     fun deleteAllRejections(): Int = synchronized(PROCESS_WRITE_LOCK) {

@@ -92,10 +92,14 @@ class KnownFinancialAccountMatcher(
         }
 
         // 2. Filter by institutionId if explicitly provided
-        val finalCandidates = if (!institutionId.isNullOrBlank()) {
-            val cleanInst = institutionId.trim().lowercase()
+        val hasExplicitInstitution = !institutionId.isNullOrBlank()
+        val finalCandidates = if (hasExplicitInstitution) {
+            val cleanInst = CanonicalInstitutionRegistry.canonicalStorageId(institutionId, instrumentType)
+                ?: institutionId!!.trim().lowercase()
             instrumentFiltered.filter { account ->
-                account.institutionId != null && account.institutionId.equals(cleanInst, ignoreCase = true)
+                val acctCanonical = CanonicalInstitutionRegistry.canonicalStorageId(account.institutionId, account.instrumentType)
+                    ?: account.institutionId?.trim()?.lowercase()
+                acctCanonical != null && acctCanonical.equals(cleanInst, ignoreCase = true)
             }
         } else {
             instrumentFiltered
@@ -105,6 +109,19 @@ class KnownFinancialAccountMatcher(
             // Suffix exists, but conflicting institution was explicitly identified
             // Rule 10: Do not fall back to suffix-only matching when conflicting institution is specified
             return KnownFinancialAccountMatchResult.Unmatched
+        }
+
+        // RCS-010: When institution evidence is absent, rejecting account A sharing this suffix
+        // must NEVER turn surviving sibling account B into the unambiguous default match.
+        if (!hasExplicitInstitution) {
+            val hasRejectedSibling = repo.findRejectedBySuffix(safeSuffix).any { rej ->
+                instrumentType == InstrumentType.UNKNOWN ||
+                    rej.instrumentType == InstrumentType.UNKNOWN ||
+                    rej.instrumentType == instrumentType
+            }
+            if (hasRejectedSibling) {
+                return KnownFinancialAccountMatchResult.Ambiguous(finalCandidates)
+            }
         }
 
         // 3. Evaluate candidate count

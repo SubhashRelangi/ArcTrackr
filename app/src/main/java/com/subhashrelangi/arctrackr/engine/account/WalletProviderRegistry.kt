@@ -240,6 +240,34 @@ object WalletProviderRegistry {
         findConfirmedWalletTransaction(text, sender)
 
     /**
+     * Normalizes a wallet provider ID, canonical name, or keyword to its canonical provider ID
+     * (e.g. "PhonePe Wallet" -> "phonepe", "paytm_wallet" -> "paytm").
+     * Falls back to a safe lowercase underscore slug for custom user-entered wallet names.
+     */
+    fun normalizeProviderId(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val clean = raw.trim()
+        val spaced = clean.replace(Regex("[_\\-.]+"), " ").replace(Regex("\\s+"), " ").trim()
+        val withoutWalletSuffix = spaced.replace(Regex("(?i)\\s+(?:wallet|balance)$"), "").trim()
+
+        val exact = getAllSupportedWallets().firstOrNull { p ->
+            p.id.equals(clean, ignoreCase = true) ||
+                p.id.equals(spaced.replace(" ", "_"), ignoreCase = true) ||
+                p.canonicalName.equals(spaced, ignoreCase = true) ||
+                p.id.equals(withoutWalletSuffix.replace(" ", "_"), ignoreCase = true) ||
+                p.senderTokens.any { it.equals(withoutWalletSuffix, ignoreCase = true) } ||
+                p.keywords.any { it.equals(spaced, ignoreCase = true) }
+        }
+        if (exact != null) return exact.id
+
+        return withoutWalletSuffix
+            .lowercase()
+            .replace(Regex("[^a-z0-9]+"), "_")
+            .trim('_')
+            .takeUnless { it.isBlank() }
+    }
+
+    /**
      * Creates a new [KnownFinancialAccount] for a digital wallet.
      */
     fun createWalletAccount(
@@ -247,10 +275,13 @@ object WalletProviderRegistry {
         customName: String? = null,
         source: AccountSource = AccountSource.USER_CONFIRMED
     ): KnownFinancialAccount {
-        val provider = getProviderById(providerId)
-        val name = customName?.takeUnless { it.isBlank() } ?: provider?.canonicalName ?: "${providerId.replaceFirstChar { it.uppercase() }} Wallet"
+        val canonicalId = normalizeProviderId(providerId) ?: providerId.trim().lowercase()
+        val provider = getProviderById(canonicalId)
+        val name = customName?.takeUnless { it.isBlank() }
+            ?: provider?.canonicalName
+            ?: "${canonicalId.replaceFirstChar { it.uppercase() }} Wallet"
         return KnownFinancialAccount.create(
-            institutionId = providerId.trim().lowercase(),
+            institutionId = canonicalId,
             institutionName = name,
             accountSuffix = "",
             instrumentType = InstrumentType.WALLET,

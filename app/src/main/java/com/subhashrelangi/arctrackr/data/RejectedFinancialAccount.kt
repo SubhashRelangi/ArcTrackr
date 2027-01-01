@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.subhashrelangi.arctrackr.engine.account.AccountIdentityExtractor
+import com.subhashrelangi.arctrackr.engine.account.CanonicalInstitutionRegistry
 import com.subhashrelangi.arctrackr.engine.account.InstrumentType
 
 /**
@@ -77,7 +78,10 @@ data class RejectedFinancialAccount(
         ): RejectedFinancialAccount {
             val cleanInstId = when (instrumentType) {
                 InstrumentType.CASH -> "cash"
-                else -> institutionId?.trim()?.lowercase()?.takeUnless { it.isBlank() }
+                InstrumentType.UNKNOWN -> {
+                    throw IllegalArgumentException("Cannot reject UNKNOWN instrument type without explicit classification")
+                }
+                else -> CanonicalInstitutionRegistry.canonicalStorageId(institutionId, instrumentType)
                     ?: throw IllegalArgumentException("Cannot reject an account without a canonical institution identifier")
             }
 

@@ -36,6 +36,15 @@ class AccountReconciliationManager(
         }
     }
 
+    private fun upsertRepo(account: KnownFinancialAccount): KnownFinancialAccount =
+        if (database != null) knownAccountRepo.upsertInTransaction(account) else knownAccountRepo.upsert(account)
+
+    private fun recordRejectionRepo(rejection: RejectedFinancialAccount): RejectedFinancialAccount =
+        if (database != null) knownAccountRepo.recordRejectionInTransaction(rejection) else knownAccountRepo.recordRejection(rejection)
+
+    private fun removeRejectionRepo(id: String): Boolean =
+        if (database != null) knownAccountRepo.removeRejectionInTransaction(id) else knownAccountRepo.removeRejection(id)
+
     // --- Querying Accounts ---
 
     fun getAllKnownAccounts(): List<KnownFinancialAccount> {
@@ -55,11 +64,26 @@ class AccountReconciliationManager(
     }
 
     suspend fun registerAccount(account: KnownFinancialAccount): KnownFinancialAccount = withContext(Dispatchers.IO) {
-        knownAccountRepo.upsert(account)
+        registerAccountBlocking(account)
     }
 
     fun registerAccountBlocking(account: KnownFinancialAccount): KnownFinancialAccount {
-        return knownAccountRepo.upsert(account)
+        val db = database
+        return if (db != null) {
+            db.runInTransaction<KnownFinancialAccount> {
+                knownAccountRepo.upsertInTransaction(account)
+            }
+        } else {
+            knownAccountRepo.upsert(account)
+        }
+    }
+
+    /**
+     * Checks whether [account] matches an existing persistent rejection record (exact or canonical alias).
+     * Used by manual creation UI to prompt explicit restoration confirmation instead of bypassing rejection.
+     */
+    fun findMatchingRejection(account: KnownFinancialAccount): RejectedFinancialAccount? {
+        return knownAccountRepo.findMatchingRejection(account)
     }
 
     // --- Account Linked Transactions ---
@@ -123,7 +147,7 @@ class AccountReconciliationManager(
         }
 
         try {
-            knownAccountRepo.upsert(
+            upsertRepo(
                 account.copy(
                     source = AccountSource.USER_CONFIRMED,
                     confidence = IdentityConfidence.HIGH,
@@ -147,7 +171,7 @@ class AccountReconciliationManager(
         }
 
         try {
-            knownAccountRepo.upsert(
+            upsertRepo(
                 newAccount.copy(
                     source = AccountSource.USER_CONFIRMED,
                     confidence = IdentityConfidence.HIGH,
@@ -181,7 +205,7 @@ class AccountReconciliationManager(
         val count = expenseDao.bulkUpdateAccountId(expenseIds, targetAccountId)
 
         try {
-            knownAccountRepo.upsert(
+            upsertRepo(
                 targetAccount.copy(
                     source = AccountSource.USER_CONFIRMED,
                     confidence = IdentityConfidence.HIGH,
@@ -201,7 +225,7 @@ class AccountReconciliationManager(
         val count = expenseDao.bulkUpdateAccountId(expenseIds, newAccountId)
 
         try {
-            knownAccountRepo.upsert(
+            upsertRepo(
                 newAccount.copy(
                     source = AccountSource.USER_CONFIRMED,
                     confidence = IdentityConfidence.HIGH,
@@ -284,7 +308,7 @@ class AccountReconciliationManager(
         val unlinkedCount = expenseDao.clearAccountIdForAccount(accountId)
 
         // 2. Record persistent rejection tombstone (idempotent)
-        knownAccountRepo.recordRejection(rejection)
+        recordRejectionRepo(rejection)
 
         // 3. Remove active account record
         val deleted = knownAccountRepo.deleteById(accountId)
@@ -322,7 +346,7 @@ class AccountReconciliationManager(
             expenseDao.clearAccountIdForAccount(existingActive.id)
             knownAccountRepo.deleteById(existingActive.id)
         }
-        knownAccountRepo.recordRejection(rejection)
+        recordRejectionRepo(rejection)
         Result.success(rejection)
     }
 
@@ -342,7 +366,7 @@ class AccountReconciliationManager(
         val rejection = knownAccountRepo.getRejectedById(rejectionId)
             ?: return@runTransaction Result.failure(IllegalArgumentException("Rejected account $rejectionId not found"))
 
-        val removed = knownAccountRepo.removeRejection(rejection.id)
+        val removed = removeRejectionRepo(rejection.id)
         if (!removed) {
             return@runTransaction Result.failure(IllegalStateException("Failed to remove rejection for $rejectionId"))
         }
@@ -362,14 +386,14 @@ class AccountReconciliationManager(
             confidence = IdentityConfidence.HIGH,
             source = AccountSource.USER_CONFIRMED
         )
-        Result.success(knownAccountRepo.upsert(restored))
+        Result.success(upsertRepo(restored))
     }
 
     /**
      * Clears a rejection record without immediately recreating an active account record.
      */
     suspend fun unrejectOnly(rejectionId: String): Result<Boolean> = runTransaction {
-        Result.success(knownAccountRepo.removeRejection(rejectionId))
+        Result.success(removeRejectionRepo(rejectionId))
     }
 
     /**
@@ -460,7 +484,7 @@ class AccountReconciliationManager(
 
         // 3. Upgrade target account to USER_CONFIRMED
         try {
-            knownAccountRepo.upsert(
+            upsertRepo(
                 targetAccount.copy(
                     source = AccountSource.USER_CONFIRMED,
                     confidence = IdentityConfidence.HIGH,

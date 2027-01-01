@@ -301,13 +301,70 @@ object CanonicalInstitutionRegistry {
     }
 
     /**
+     * Normalizes a free-form bank name, alias, underscore ID, or sender token to its canonical
+     * institution ID, if uniquely recognized by [DEFINITIONS].
+     *
+     * Handles case, leading/trailing spaces, underscores, hyphens, dots, and repeated whitespace.
+     * Never performs unrestricted fuzzy matching and returns null for unknown or ambiguous inputs.
+     */
+    fun normalizeInstitutionId(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val clean = raw.trim()
+        findByNameOrToken(clean)?.let { return it.id }
+
+        val spaced = clean
+            .replace(Regex("""[_\-.]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        if (spaced.isBlank()) return null
+        findByNameOrToken(spaced)?.let { return it.id }
+
+        // Check whether exactly one canonical institution definition matches the normalized phrase.
+        // Strictly reject 0 or >1 matches so distinct banks can never be fuzzily merged.
+        val matchingDefs = DEFINITIONS.filter { def ->
+            def.bodyPatterns.any { pattern ->
+                val m = pattern.find(spaced)
+                m != null && m.range.first == 0 && m.range.last == spaced.length - 1
+            }
+        }
+        return if (matchingDefs.size == 1) matchingDefs.single().id else null
+    }
+
+    /**
      * Normalizes a free-form bank name to its canonical institution ID, if known.
      */
     fun normalizeToId(raw: String?): String? {
+        normalizeInstitutionId(raw)?.let { return it }
         if (raw.isNullOrBlank()) return null
-        findByNameOrToken(raw)?.let { return it.id }
         val resolved = resolve(text = raw, sender = null)
         return resolved.institutionId
+    }
+
+    /**
+     * Produces the canonical storage identifier for an institution across banks, cards, wallets,
+     * and liquid cash (RCS-009).
+     *
+     * - CASH -> "cash"
+     * - WALLET -> delegates to [WalletProviderRegistry.normalizeProviderId]
+     * - BANK_ACCOUNT / CARD / UNKNOWN -> uses [normalizeInstitutionId]; for custom user-defined
+     *   institutions with no canonical match, produces a deterministic lowercase underscore slug
+     *   without fuzzy merging.
+     */
+    fun canonicalStorageId(
+        raw: String?,
+        instrumentType: InstrumentType = InstrumentType.BANK_ACCOUNT
+    ): String? {
+        if (instrumentType == InstrumentType.CASH) return "cash"
+        if (raw.isNullOrBlank()) return null
+        if (instrumentType == InstrumentType.WALLET) {
+            return WalletProviderRegistry.normalizeProviderId(raw)
+        }
+        normalizeInstitutionId(raw)?.let { return it }
+        return raw.trim()
+            .lowercase()
+            .replace(Regex("""[^a-z0-9]+"""), "_")
+            .trim('_')
+            .takeUnless { it.isBlank() }
     }
 
     /**

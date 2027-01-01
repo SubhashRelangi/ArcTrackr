@@ -5,6 +5,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.TypeConverter
 import com.subhashrelangi.arctrackr.engine.account.AccountIdentityExtractor
+import com.subhashrelangi.arctrackr.engine.account.CanonicalInstitutionRegistry
 import com.subhashrelangi.arctrackr.engine.account.IdentityConfidence
 import com.subhashrelangi.arctrackr.engine.account.InstrumentType
 
@@ -68,7 +69,9 @@ data class KnownFinancialAccount(
             instrumentType: InstrumentType,
             accountSuffix: String = ""
         ): String {
-            val inst = institutionId?.trim()?.lowercase().takeUnless { it.isNullOrBlank() } ?: "unknown"
+            val inst = CanonicalInstitutionRegistry.canonicalStorageId(institutionId, instrumentType)
+                ?: institutionId?.trim()?.lowercase().takeUnless { it.isNullOrBlank() }
+                ?: "unknown"
             val instrument = instrumentType.name.lowercase()
             return when (instrumentType) {
                 InstrumentType.WALLET -> "${inst}_wallet"
@@ -98,9 +101,12 @@ data class KnownFinancialAccount(
             createdAt: Long = System.currentTimeMillis(),
             updatedAt: Long = createdAt
         ): KnownFinancialAccount {
+            val normalizedInstId = CanonicalInstitutionRegistry.canonicalStorageId(institutionId, instrumentType)
+                ?: institutionId?.trim()?.lowercase().takeUnless { it.isNullOrBlank() }
+
             val (safe, id) = when (instrumentType) {
                 InstrumentType.WALLET -> {
-                    val inst = institutionId?.trim()?.lowercase().takeUnless { it.isNullOrBlank() } ?: "unknown"
+                    val inst = normalizedInstId ?: "unknown"
                     val clean = if (accountSuffix.isNotBlank()) {
                         AccountIdentityExtractor.safeSuffix(accountSuffix) ?: accountSuffix.filter { it.isDigit() }
                     } else ""
@@ -118,13 +124,13 @@ data class KnownFinancialAccount(
                         clean.isNotEmpty() -> clean
                         else -> "unknown"
                     }
-                    s to generateId(institutionId, instrumentType, s)
+                    s to generateId(normalizedInstId, instrumentType, s)
                 }
             }
 
             val finalInstId = when (instrumentType) {
-                InstrumentType.CASH -> institutionId?.trim()?.lowercase().takeUnless { it.isNullOrBlank() } ?: "cash"
-                else -> institutionId?.trim()?.lowercase().takeUnless { it.isNullOrBlank() }
+                InstrumentType.CASH -> "cash"
+                else -> normalizedInstId
             }
             val finalInstName = when (instrumentType) {
                 InstrumentType.CASH -> institutionName?.trim().takeUnless { it.isNullOrBlank() } ?: "Liquid Cash"

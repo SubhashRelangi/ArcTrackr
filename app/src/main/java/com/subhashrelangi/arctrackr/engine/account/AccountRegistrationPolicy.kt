@@ -225,7 +225,8 @@ object AccountRegistrationPolicy {
             }
         }
 
-        val normalizedInstId = identity.institutionId?.trim()?.lowercase()?.takeUnless { it.isBlank() }
+        val normalizedInstId = CanonicalInstitutionRegistry.canonicalStorageId(identity.institutionId, effectiveInstrument)
+            ?: identity.institutionId?.trim()?.lowercase()?.takeUnless { it.isBlank() }
         val normalizedInstName = identity.institutionName?.trim()?.takeUnless { it.isBlank() }
 
         // Decision 2: Evaluate ownership evidence level independently of transaction outcome.
@@ -343,6 +344,7 @@ object AccountRegistrationPolicy {
         // Decision 3: Evaluate existing account match independently.
         val existingMatch: ExistingAccountMatchDecision = resolveExistingMatch(
             existingAccounts = existingAccounts?.filterNot { it.id in rejectedAccountIds },
+            rejectedAccountIds = rejectedAccountIds,
             candidateAccountId = candidateAccountId,
             effectiveInstrument = effectiveInstrument,
             normalizedInstId = normalizedInstId,
@@ -504,6 +506,7 @@ object AccountRegistrationPolicy {
 
     private fun resolveExistingMatch(
         existingAccounts: List<KnownFinancialAccount>?,
+        rejectedAccountIds: Set<String>,
         candidateAccountId: String?,
         effectiveInstrument: InstrumentType,
         normalizedInstId: String?,
@@ -549,8 +552,25 @@ object AccountRegistrationPolicy {
         if (bySuffixAndType.isEmpty()) return ExistingAccountMatchDecision.None
 
         val filtered = if (normalizedInstId != null) {
-            bySuffixAndType.filter { it.institutionId != null && it.institutionId.equals(normalizedInstId, ignoreCase = true) }
+            bySuffixAndType.filter { acct ->
+                val acctCanonical = CanonicalInstitutionRegistry.canonicalStorageId(acct.institutionId, acct.instrumentType)
+                    ?: acct.institutionId?.trim()?.lowercase()
+                acctCanonical != null && acctCanonical.equals(normalizedInstId, ignoreCase = true)
+            }
         } else {
+            // RCS-010: Do not unambiguously match a lone surviving account sharing this suffix
+            // when another compatible account with the same suffix has been explicitly rejected.
+            val hasRejectedSibling = rejectedAccountIds.any { rejId ->
+                rejId.endsWith("_$safeSuffix") && when (effectiveInstrument) {
+                    InstrumentType.BANK_ACCOUNT -> rejId.contains("_bank_account_")
+                    InstrumentType.CARD -> rejId.contains("_card_")
+                    InstrumentType.UNKNOWN -> true
+                    else -> false
+                }
+            }
+            if (hasRejectedSibling) {
+                return ExistingAccountMatchDecision.Ambiguous
+            }
             bySuffixAndType
         }
 
