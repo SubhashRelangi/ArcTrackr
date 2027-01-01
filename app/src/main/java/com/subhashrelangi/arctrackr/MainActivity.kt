@@ -345,6 +345,15 @@ fun ExpenseScreen() {
     val accountRepo = remember { KnownFinancialAccountRepository(knownAccountDao, database.rejectedFinancialAccountDao()) }
     val rejectedAccounts by database.rejectedFinancialAccountDao().getAllFlow().collectAsState(initial = emptyList())
     val reconciliationManager = remember { AccountReconciliationManager(expenseDao, accountRepo, database) }
+    val ownershipService = remember {
+        com.subhashrelangi.arctrackr.engine.account.AccountOwnershipService(
+            expenseDao = expenseDao,
+            accountRepository = accountRepo,
+            reconciliationManager = reconciliationManager,
+            accountBalanceDao = accountBalanceDao,
+            database = database
+        )
+    }
     val transactionManager = remember {
         TransactionManager(expenseDao, database.transactionCategoryDao(), database.accountBalanceDao(), database)
     }
@@ -796,6 +805,7 @@ fun ExpenseScreen() {
                 currentRoute != "InitialOnboarding" &&
                 currentRoute != "LocalFirstSetup" &&
                 currentRoute != "FinancialAccounts" &&
+                currentRoute != "AccountDetails" &&
                 currentRoute != "UnresolvedTransactions" &&
                 currentRoute != "AccountTransactions" &&
                 currentRoute != "CategoryManagement" &&
@@ -895,6 +905,7 @@ fun ExpenseScreen() {
                 "SupportedApps",
                 "CategoryManagement",
                 "FinancialAccounts",
+                "AccountDetails",
                 "UnresolvedTransactions",
                 "AccountTransactions",
                 "CategoryRules",
@@ -914,7 +925,7 @@ fun ExpenseScreen() {
             val contentTopPadding = if (currentRoute in listOf(
                 "InitialOnboarding", "LocalFirstSetup", "SmsImport", "SmsScan", "SmsResult", "SettingsSmsImport",
                 "CategoryManagement", "SupportedApps", "ClearAllData", "Budgets", "IgnoreRules", "Backup",
-                "FinancialAccounts", "UnresolvedTransactions", "AccountTransactions", "DeveloperOptions", "RegexPatterns", "EditRegexPattern",
+                "FinancialAccounts", "AccountDetails", "UnresolvedTransactions", "AccountTransactions", "DeveloperOptions", "RegexPatterns", "EditRegexPattern",
                 "Analytics", "CategoryRules", "MerchantAliases", "Database", "ApplyCategoryRules", "NotificationSettings"
             )) 0.dp else padding.calculateTopPadding()
             val contentModifier = if (showBottomNav) {
@@ -1136,19 +1147,42 @@ fun ExpenseScreen() {
                     onNavigateBack = { navigateBack() },
                     onNavigateToUnresolved = { navigateTo("UnresolvedTransactions") },
                     onNavigateToSmsImport = { navigateTo("SettingsSmsImport") },
+                    onOpenAccountDetails = { accId ->
+                        viewingAccountId = accId
+                        navigateTo("AccountDetails")
+                    },
                     onViewAccountTransactions = { accId ->
                         viewingAccountId = accId
                         navigateTo("AccountTransactions")
-                    }
+                    },
+                    manager = reconciliationManager,
+                    ownershipService = ownershipService
+                )
+            } else if (currentRoute == "AccountDetails") {
+                com.subhashrelangi.arctrackr.ui.accounts.AccountDetailsScreen(
+                    accountId = viewingAccountId ?: "",
+                    onNavigateBack = { navigateBack() },
+                    onViewAllTransactions = { accId ->
+                        viewingAccountId = accId
+                        navigateTo("AccountTransactions")
+                    },
+                    onNavigateToUnresolved = { navigateTo("UnresolvedTransactions") },
+                    onNavigateToSmsImport = { navigateTo("SettingsSmsImport") },
+                    onTransactionClick = { exp -> detailExpense = exp },
+                    ownershipService = ownershipService
                 )
             } else if (currentRoute == "UnresolvedTransactions") {
                 com.subhashrelangi.arctrackr.ui.UnresolvedTransactionsScreen(
-                    onNavigateBack = { navigateBack() }
+                    onNavigateBack = { navigateBack() },
+                    manager = reconciliationManager,
+                    transactionManager = transactionManager
                 )
             } else if (currentRoute == "AccountTransactions") {
                 com.subhashrelangi.arctrackr.ui.AccountTransactionsScreen(
                     accountId = viewingAccountId ?: "",
-                    onNavigateBack = { navigateBack() }
+                    onNavigateBack = { navigateBack() },
+                    manager = reconciliationManager,
+                    ownershipService = ownershipService
                 )
             } else if (currentRoute == "CategoryManagement") {
                 com.subhashrelangi.arctrackr.ui.CategoryManagementScreen(

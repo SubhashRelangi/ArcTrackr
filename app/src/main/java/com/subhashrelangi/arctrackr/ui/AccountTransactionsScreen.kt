@@ -32,6 +32,7 @@ import com.subhashrelangi.arctrackr.data.AppDatabase
 import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccount
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository
+import com.subhashrelangi.arctrackr.engine.account.AccountOwnershipService
 import com.subhashrelangi.arctrackr.engine.account.AccountReconciliationManager
 import com.subhashrelangi.arctrackr.engine.account.InstrumentType
 import com.subhashrelangi.arctrackr.ui.core.ArcTrackrHeader
@@ -70,17 +71,36 @@ private val cardBg: Color
 fun AccountTransactionsScreen(
     accountId: String,
     onNavigateBack: () -> Unit,
-    manager: AccountReconciliationManager? = null
+    manager: AccountReconciliationManager? = null,
+    ownershipService: AccountOwnershipService? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val db = remember { AppDatabase.getDatabase(context) }
 
-    val reconciliationManager = remember {
+    val reconciliationManager = remember(manager, db) {
         manager ?: run {
-            val db = AppDatabase.getDatabase(context)
-            val repo = KnownFinancialAccountRepository(db.knownFinancialAccountDao())
+            val repo = KnownFinancialAccountRepository(
+                db.knownFinancialAccountDao(),
+                db.rejectedFinancialAccountDao()
+            )
             AccountReconciliationManager(db.expenseDao(), repo, db)
+        }
+    }
+    val service = remember(ownershipService, reconciliationManager, db) {
+        ownershipService ?: run {
+            val repo = KnownFinancialAccountRepository(
+                db.knownFinancialAccountDao(),
+                db.rejectedFinancialAccountDao()
+            )
+            AccountOwnershipService(
+                expenseDao = db.expenseDao(),
+                accountRepository = repo,
+                reconciliationManager = reconciliationManager,
+                accountBalanceDao = db.accountBalanceDao(),
+                database = db
+            )
         }
     }
 
@@ -204,7 +224,7 @@ fun AccountTransactionsScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 "Unlink (${selectedExpenseIds.size})",
-                                color = Color(0xFFDC2626),
+                                color = ArcColors.Danger,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.5.sp
                             )
@@ -598,7 +618,26 @@ fun AccountTransactionsScreen(
                                 selectedExpenseIds.clear()
                                 isSelectionMode = false
                                 scope.launch {
-                                    val result = reconciliationManager.bulkReassign(ids, destId)
+                                    val previewRes = service.previewBulkReassignment(
+                                        expenseIds = ids,
+                                        destinationAccountId = destId,
+                                        allowEvidenceConflictOverride = false,
+                                        eligibleOnly = false
+                                    )
+                                    val preview = previewRes.getOrNull()
+                                    if (preview == null) {
+                                        snackbarHostState.showSnackbar(
+                                            "Could not preview bulk reassignment: ${previewRes.exceptionOrNull()?.message ?: "error"}"
+                                        )
+                                        return@launch
+                                    }
+                                    val result = service.bulkReassignTransactions(
+                                        expenseIds = ids,
+                                        destinationAccountId = destId,
+                                        expectedPreview = preview,
+                                        eligibleOnly = false,
+                                        allowEvidenceConflictOverride = false
+                                    )
                                     if (result.isSuccess) {
                                         snackbarHostState.showSnackbar("Reassigned ${result.getOrDefault(0)} transactions to ${targetNew.institutionName ?: "account"}")
                                     } else {
@@ -626,7 +665,7 @@ fun AccountTransactionsScreen(
             confirmText = "Unlink Records",
             cancelText = "Cancel",
             icon = Icons.Outlined.LinkOff,
-            iconColor = Color(0xFFDC2626),
+            iconColor = ArcColors.Danger,
             isDestructive = true,
             onConfirm = {
                 val ids = selectedExpenseIds.toList()
@@ -851,7 +890,7 @@ fun AccountTransactionsScreen(
             confirmText = "Unlink Account",
             cancelText = "Cancel",
             icon = Icons.Outlined.LinkOff,
-            iconColor = Color(0xFFDC2626),
+            iconColor = ArcColors.Danger,
             isDestructive = true,
             onConfirm = {
                 val targetExpense = expense

@@ -39,6 +39,7 @@ import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccount
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository
 import com.subhashrelangi.arctrackr.engine.account.AccountReconciliationManager
+import com.subhashrelangi.arctrackr.engine.persistence.TransactionManager
 import com.subhashrelangi.arctrackr.ui.core.ArcTrackrHeader
 import com.subhashrelangi.arctrackr.ui.theme.ArcColors
 import kotlinx.coroutines.Dispatchers
@@ -82,18 +83,30 @@ enum class UnresolvedFilter {
 @Composable
 fun UnresolvedTransactionsScreen(
     onNavigateBack: () -> Unit,
-    manager: AccountReconciliationManager? = null
+    manager: AccountReconciliationManager? = null,
+    transactionManager: TransactionManager? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val db = remember { AppDatabase.getDatabase(context) }
-    val reconciliationManager = remember {
+    val reconciliationManager = remember(manager, db) {
         manager ?: run {
-            val repo = KnownFinancialAccountRepository(db.knownFinancialAccountDao())
+            val repo = KnownFinancialAccountRepository(
+                db.knownFinancialAccountDao(),
+                db.rejectedFinancialAccountDao()
+            )
             AccountReconciliationManager(db.expenseDao(), repo, db)
         }
+    }
+    val txManager = remember(transactionManager, db) {
+        transactionManager ?: TransactionManager(
+            db.expenseDao(),
+            db.transactionCategoryDao(),
+            db.accountBalanceDao(),
+            db
+        )
     }
 
     val unresolvedExpenses by reconciliationManager.getUnresolvedTransactionsFlow().collectAsState(initial = emptyList())
@@ -537,14 +550,16 @@ fun UnresolvedTransactionsScreen(
                             onIgnoreClick = {
                                 scope.launch(Dispatchers.IO) {
                                     try {
-                                        val deleted = db.expenseDao().deleteSelfTransferAware(expense.id)
+                                        val res = txManager.deleteTransaction(expense.id)
                                         withContext(Dispatchers.Main) {
-                                            if (deleted > 0) {
+                                            if (res.isSuccess) {
                                                 snackbarHostState.showSnackbar("Transaction dismissed and tombstoned.")
                                             } else {
-                                                snackbarHostState.showSnackbar("Transaction was already removed.")
+                                                snackbarHostState.showSnackbar("Failed to remove transaction: ${res.exceptionOrNull()?.message ?: "unknown error"}")
                                             }
                                         }
+                                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                                        throw ce
                                     } catch (e: Exception) {
                                         withContext(Dispatchers.Main) {
                                             snackbarHostState.showSnackbar("Failed to remove transaction: ${e.message ?: "unknown error"}")

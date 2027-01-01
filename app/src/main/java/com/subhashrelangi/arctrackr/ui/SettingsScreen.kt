@@ -437,7 +437,7 @@ fun SettingsScreen(
                             icon = Icons.Outlined.AccountBalance,
                             title = "Financial Accounts",
                             subtitle = "View discovered bank accounts, cards & vaults",
-                            badgeText = if (cardsCount > 0) "$cardsCount ${if (cardsCount == 1) "card" else "cards"}" else null,
+                            badgeText = if (cardsCount > 0) "$cardsCount ${if (cardsCount == 1) "account" else "accounts"}" else null,
                             onClick = { onNavigate("FinancialAccounts") }
                         )
                     }
