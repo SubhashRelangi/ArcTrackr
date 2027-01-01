@@ -136,7 +136,7 @@ class Phase19Batch3DeviceTest {
         helper.writableDatabase.close()
 
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_12_13)
+            .addMigrations(AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14)
             .allowMainThreadQueries().build()
         try {
             // Covers MIG-01..10 & B2-Z individually

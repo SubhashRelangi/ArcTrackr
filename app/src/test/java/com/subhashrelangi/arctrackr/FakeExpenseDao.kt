@@ -279,6 +279,38 @@ open class FakeExpenseDao : ExpenseDao {
         }
     }
 
+    var linkedAccountDaoForConditionalChecks: com.subhashrelangi.arctrackr.data.KnownFinancialAccountDao? = null
+    var linkedRejectedDaoForConditionalChecks: com.subhashrelangi.arctrackr.data.RejectedFinancialAccountDao? = null
+
+    override suspend fun linkAccountIfUnassignedAndEligible(
+        id: Int,
+        accountId: String,
+        accountSuffix: String?
+    ): Int = synchronized(lock) {
+        val idx = expenses.indexOfFirst { it.id == id }
+        if (idx < 0) return@synchronized 0
+        if (expenses[idx].accountId != null) return@synchronized 0
+        val acctDao = linkedAccountDaoForConditionalChecks
+        if (acctDao != null && acctDao.getById(accountId) == null) return@synchronized 0
+        val rejDao = linkedRejectedDaoForConditionalChecks
+        if (rejDao != null && rejDao.isRejected(accountId)) return@synchronized 0
+        expenses[idx] = expenses[idx].copy(accountId = accountId, accountSuffix = accountSuffix)
+        notifyFlow()
+        1
+    }
+
+    override suspend fun updateAccountSuffixIfUnassigned(
+        id: Int,
+        accountSuffix: String
+    ): Int = synchronized(lock) {
+        val idx = expenses.indexOfFirst { it.id == id }
+        if (idx < 0) return@synchronized 0
+        if (expenses[idx].accountId != null || expenses[idx].accountSuffix != null) return@synchronized 0
+        expenses[idx] = expenses[idx].copy(accountSuffix = accountSuffix)
+        notifyFlow()
+        1
+    }
+
     override suspend fun reassignAccountId(oldAccountId: String, newAccountId: String): Int = synchronized(lock) {
         var count = 0
         for (i in 0 until expenses.size) {

@@ -257,7 +257,7 @@ class Phase17MigrationAndTimestampDeviceTest {
 
         // Open with Room V13 -> runs MIGRATION_11_12 + MIGRATION_12_13 AND strict Room schema hash validation!
         val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13)
+            .addMigrations(AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14)
             .build()
             .also { openDbs.add(it) }
 
