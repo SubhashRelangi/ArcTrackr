@@ -1,9 +1,11 @@
 package com.subhashrelangi.arctrackr.engine.account
 
+import com.subhashrelangi.arctrackr.data.AccountBalanceDao
 import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.data.ExpenseDao
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccount
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository
+import com.subhashrelangi.arctrackr.engine.finance.AccountBalanceObservationRecorder
 import com.subhashrelangi.arctrackr.security.SecureLogger
 
 /**
@@ -33,7 +35,8 @@ data class BackfillResult(
 class AccountReconciliationBackfiller(
     private val expenseDao: ExpenseDao,
     private val accountRepository: KnownFinancialAccountRepository,
-    private val accountMatcher: KnownFinancialAccountMatcher? = null
+    private val accountMatcher: KnownFinancialAccountMatcher? = null,
+    private val accountBalanceDao: AccountBalanceDao? = null
 ) {
 
     companion object {
@@ -135,6 +138,11 @@ class AccountReconciliationBackfiller(
             finalCandidates.size == 1 -> {
                 val matched = finalCandidates.first()
                 expenseDao.updateAccountMetadata(expense.id, matched.id, safeSuffix)
+                // Phase 1.9.7: Recover any previously skipped balance observations now that the account is linked.
+                accountBalanceDao?.let { balDao ->
+                    val linked = expense.copy(accountId = matched.id, accountSuffix = safeSuffix)
+                    AccountBalanceObservationRecorder.recoverFromExpense(balDao, matched, linked)
+                }
                 SecureLogger.d(TAG, "Reconciled expense id=${expense.id} to accountId=${matched.id}")
                 Outcome.RECONCILED
             }

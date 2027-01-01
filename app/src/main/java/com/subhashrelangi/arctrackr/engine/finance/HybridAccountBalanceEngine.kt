@@ -232,9 +232,17 @@ object HybridAccountBalanceEngine {
 
         // Compute running discrepancy from previous anchor + intervening eligible movements -> latest anchor
         val latest = anchors.last()
+        val latestType = BalanceObservationType.fromNameOrNull(latest.balanceType)
+        val isIntentionalManualResolution =
+            latestType?.isManual == true &&
+                latest.reconciliationState == BalanceReconciliationState.RECONCILED.name
         var discrepancy: Long? = null
-        var reconState = BalanceReconciliationState.NONE
-        if (anchors.size >= 2) {
+        var reconState = if (isIntentionalManualResolution) {
+            BalanceReconciliationState.RECONCILED
+        } else {
+            BalanceReconciliationState.NONE
+        }
+        if (anchors.size >= 2 && !isIntentionalManualResolution) {
             val prev = anchors[anchors.size - 2]
             var running: Long? = prev.amountMinor
             for (tx in allExpenses) {
@@ -305,7 +313,6 @@ object HybridAccountBalanceEngine {
             )
         }
 
-        val latestType = BalanceObservationType.fromNameOrNull(latest.balanceType)
         val reliability = when {
             appliedCount > 0 -> BalanceReliabilityState.ESTIMATED
             latestType?.isManual == true -> BalanceReliabilityState.MANUAL
