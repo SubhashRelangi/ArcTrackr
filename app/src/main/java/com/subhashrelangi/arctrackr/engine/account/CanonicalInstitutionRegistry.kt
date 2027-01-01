@@ -238,9 +238,9 @@ object CanonicalInstitutionRegistry {
     private val OWNER_ACCOUNT_NOUN_AFTER = Regex("""(?i)^\s*(?:a/c\.?|account|acct|credit\s+card|debit\s+card|card|savings?|current)\b""")
     private val BANK_ALERT_HEADER_AFTER = Regex("""(?i)^\s*(?:alert|sms|info|bank\s+alert|update)\b""")
 
-    // Counterparty role cues immediately preceding a bank mention within the same clause
+    // Counterparty / non-owner role cues immediately preceding a bank mention within the same clause
     private val COUNTERPARTY_PREFIX = Regex(
-        """(?i)\b(?:beneficiary|payee|recipient|remitter|favour\s+of|favor\s+of|ifsc|merchant|transferred\s+to|sent\s+to|paid\s+to|payment\s+to|credited\s+to\s+(?:beneficiary|payee|recipient|merchant|third[- ]?party|another))\b[^.;\n]*$"""
+        """(?i)\b(?:beneficiary|payee|recipient|remitter|favour\s+of|favor\s+of|ifsc|merchant|transferred\s+to|sent\s+to|paid\s+to|payment\s+to|credited\s+to\s+(?:beneficiary|payee|recipient|merchant|third[- ]?party|another)|call|contact|customer\s+(?:care|support)|helpline|support\s+at|powered\s+by|processed\s+by|gateway|razorpay|payu|billdesk|ccavenue|stripe|cashback|offer|offers|reward|rewards|discount)\b[^.;\n]*$"""
     )
     private val GENERIC_TO_PREFIX = Regex("""(?i)\b(?:to|towards?)\s+(?!your\b)[^.;\n]*$""")
     private val CREDIT_FROM_PREFIX = Regex("""(?i)\b(?:received\s+from|credited\s+from|from)\s+[^.;\n]*$""")

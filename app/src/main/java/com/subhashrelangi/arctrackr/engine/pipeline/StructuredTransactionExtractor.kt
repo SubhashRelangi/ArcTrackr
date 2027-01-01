@@ -506,7 +506,7 @@ object StructuredTransactionExtractor {
         val upiId = extractUpiId(segmentText, evidenceMap)
         val (merchant, counterparty) = extractMerchantAndCounterparty(segmentText, upiId, evidenceMap)
         val (refId, utr, rrn, upiTxnId) = extractReferences(segmentText, evidenceMap)
-        val accountSuffix = extractAccountSuffix(segmentText, evidenceMap)
+        val accountSuffix = extractAccountSuffix(segmentText, evidenceMap, direction)
         val cardSuffix = extractCardSuffix(segmentText, evidenceMap)
 
         // 8. Temporal & Bank Details
@@ -613,7 +613,7 @@ object StructuredTransactionExtractor {
         val (refId, utr, rrn, upiTxnId) = extractReferences(text, evidenceMap)
 
         // 7. Account / Card Suffix
-        val accountSuffix = extractAccountSuffix(text, evidenceMap)
+        val accountSuffix = extractAccountSuffix(text, evidenceMap, direction)
         val cardSuffix = extractCardSuffix(text, evidenceMap)
 
         // 8. Temporal & Bank Details
@@ -1589,28 +1589,26 @@ object StructuredTransactionExtractor {
 
     private fun extractAccountSuffix(
         text: String,
-        evidenceMap: MutableMap<String, FieldEvidence>
+        evidenceMap: MutableMap<String, FieldEvidence>,
+        direction: TransactionDirection = TransactionDirection.UNKNOWN
     ): String? {
-        // Priority 1: Explicit account context ("A/c", "account", "acct", "account ending", etc.)
-        val explicitMatch = EXPLICIT_ACCOUNT_PATTERN.find(text)
-        if (explicitMatch != null) {
-            val rawDigits = explicitMatch.groups[1]?.value
-            if (rawDigits != null) {
-                val clean = cleanAccountSuffix(rawDigits)
-                if (clean != null) {
-                    evidenceMap["accountSuffix"] = FieldEvidence(
-                        fieldName = "accountSuffix",
-                        extractedValue = clean,
-                        sourceSnippet = explicitMatch.value,
-                        ruleOrPattern = "EXPLICIT_ACCOUNT_PATTERN"
-                    )
-                    return clean
-                }
-            }
+        // Priority 1: Single shared owner-side explicit account resolver (Findings A & B)
+        val ownerResolution = AccountIdentityExtractor.resolveOwnerAccountSuffix(text, direction)
+        if (ownerResolution.isCounterpartyOnly || ownerResolution.isAmbiguous) {
+            return null
+        }
+        if (ownerResolution.suffix != null) {
+            evidenceMap["accountSuffix"] = FieldEvidence(
+                fieldName = "accountSuffix",
+                extractedValue = ownerResolution.suffix,
+                sourceSnippet = ownerResolution.suffix,
+                ruleOrPattern = if (ownerResolution.fromMultiSuffixClause) "OWNER_ACCOUNT_CLAUSE" else "EXPLICIT_ACCOUNT_PATTERN"
+            )
+            return ownerResolution.suffix
         }
 
         // Priority 2: Masked account pattern with clear masking characters ("XXXXX9020", "****9020", etc.)
-        // Deterministic scan: inspect candidates left-to-right, selecting the first valid account candidate.
+        // Deterministic scan: inspect candidates left-to-right, skipping card/ref/OTP and counterparty clauses.
         val maskedMatches = MASKED_ACCOUNT_PATTERN.findAll(text)
         for (match in maskedMatches) {
             val prefix = text.substring(0, match.range.first).trimEnd()
@@ -1622,6 +1620,11 @@ object StructuredTransactionExtractor {
 
             // Disqualify if preceded by reference / OTP / PIN context
             if (NON_ACCOUNT_PREFIX_PATTERN.containsMatchIn(prefix)) {
+                continue
+            }
+
+            // Disqualify if inside a counterparty / beneficiary / remitter clause (Finding B)
+            if (AccountIdentityExtractor.isCounterpartySuffixClause(text, match.range.first, direction)) {
                 continue
             }
 

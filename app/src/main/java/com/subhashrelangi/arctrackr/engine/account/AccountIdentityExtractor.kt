@@ -103,8 +103,9 @@ object AccountIdentityExtractor {
             }
         }
 
-        // If not a card, check for bank account (AID-004: owner-side suffix binding on multi-suffix SMS)
+        // If not a card, check for bank account (AID-004 + Phase 1.10.1.1 A/B: unified owner-side suffix binding)
         var isSuffixAmbiguous = false
+        var isCounterpartyOnly = false
         if (instrumentType == InstrumentType.UNKNOWN) {
             val resolvedOwnerSuffix = resolveOwnerAccountSuffix(rawBody, struct.direction)
             when {
@@ -114,25 +115,31 @@ object AccountIdentityExtractor {
                     suffixSource = "SUFFIX_AMBIGUOUS"
                     isSuffixAmbiguous = true
                 }
+                resolvedOwnerSuffix.isCounterpartyOnly -> {
+                    accountSuffix = null
+                    suffixSource = "COUNTERPARTY_ONLY"
+                    isCounterpartyOnly = true
+                }
                 resolvedOwnerSuffix.suffix != null && resolvedOwnerSuffix.fromMultiSuffixClause -> {
                     instrumentType = InstrumentType.BANK_ACCOUNT
                     accountSuffix = resolvedOwnerSuffix.suffix
                     suffixSource = "OWNER_ACCOUNT_CLAUSE"
-                }
-                !struct.accountSuffix.isNullOrBlank() -> {
-                    instrumentType = InstrumentType.BANK_ACCOUNT
-                    accountSuffix = safeSuffix(struct.accountSuffix)
-                    suffixSource = "CANDIDATE_ACCOUNT"
                 }
                 resolvedOwnerSuffix.suffix != null -> {
                     instrumentType = InstrumentType.BANK_ACCOUNT
                     accountSuffix = resolvedOwnerSuffix.suffix
                     suffixSource = "BODY_ACCOUNT"
                 }
+                !struct.accountSuffix.isNullOrBlank() -> {
+                    instrumentType = InstrumentType.BANK_ACCOUNT
+                    accountSuffix = safeSuffix(struct.accountSuffix)
+                    suffixSource = "CANDIDATE_ACCOUNT"
+                }
                 else -> {
                     val maskedMatch = MASKED_ACCOUNT_PATTERN.findAll(rawBody).firstOrNull { m ->
                         val prefix = rawBody.substring(maxOf(0, m.range.first - 25), m.range.first + 1)
-                        !NON_ACCOUNT_MASK_PREFIX.containsMatchIn(prefix)
+                        !NON_ACCOUNT_MASK_PREFIX.containsMatchIn(prefix) &&
+                            !isCounterpartySuffixClause(rawBody, m.range.first, struct.direction)
                     }
                     if (maskedMatch != null) {
                         val safe = safeSuffix(maskedMatch.groupValues[1])
@@ -159,8 +166,9 @@ object AccountIdentityExtractor {
         var bankSource: String = resolution.evidenceSource
         val hasConflict = resolution.hasConflict
 
-        // Fallback to candidate.bank ONLY when no conflict occurred and canonical resolver found nothing
-        if (!hasConflict && institutionName == null && !struct.bank.isNullOrBlank()) {
+        // Fallback to candidate.bank ONLY when no conflict, NOT card repayment funding (Finding C:
+        // candidate.bank may come from the destination card issuer), and canonical resolver found nothing.
+        if (!funding && !hasConflict && institutionName == null && !struct.bank.isNullOrBlank()) {
             val matchedBank = CanonicalInstitutionRegistry.findByNameOrToken(struct.bank)
             if (matchedBank != null) {
                 institutionId = matchedBank.id
@@ -174,12 +182,20 @@ object AccountIdentityExtractor {
         }
 
         // 3. Identity Confidence Assessment
+        // Finding E: Weak/incidental neutral mentions (BODY_EXPLICIT) can NEVER produce HIGH ownership confidence.
         val hasInst = !institutionName.isNullOrBlank()
         val hasSuffix = !accountSuffix.isNullOrBlank() || !cardSuffix.isNullOrBlank()
+        val isStrongBankSource = bankSource == "BODY_AND_SENDER" ||
+            bankSource == "BODY_SIGNATURE" ||
+            bankSource == "BODY_OWNER_CLAUSE" ||
+            bankSource == "SENDER_HEADER" ||
+            bankSource == "CANDIDATE_BANK" ||
+            bankSource == "CANDIDATE_BANK_CUSTOM"
 
         val confidence = when {
             hasConflict || isSuffixAmbiguous -> IdentityConfidence.LOW
-            hasInst && hasSuffix -> IdentityConfidence.HIGH
+            isCounterpartyOnly && !hasInst -> IdentityConfidence.UNKNOWN
+            hasInst && hasSuffix && isStrongBankSource -> IdentityConfidence.HIGH
             hasInst || hasSuffix -> IdentityConfidence.MEDIUM
             else -> IdentityConfidence.UNKNOWN
         }
@@ -212,60 +228,134 @@ object AccountIdentityExtractor {
         }
     }
 
-    private data class OwnerSuffixResolution(
+    internal data class OwnerSuffixResolution(
         val suffix: String? = null,
         val isAmbiguous: Boolean = false,
+        val isCounterpartyOnly: Boolean = false,
         val fromMultiSuffixClause: Boolean = false
     )
 
-    private fun resolveOwnerAccountSuffix(
+    private val SUFFIX_ROLE_PIVOT = Regex(
+        """(?i)\b(?:beneficiary|payee|recipient|remitter|sender|debited\s+towards?|towards?|transferred\s+to|sent\s+to|paid\s+to|payment\s+(?:completed\s+|made\s+|sent\s+)?to|credited\s+to\s+(?:beneficiary|payee|recipient|merchant)|credited\s+from|received\s+from|credited\s+to|from\s+your|into\s+your|to\s+your|in\s+your|debited\s+from|withdrawn\s+from|deducted\s+from|using|via|through|from|to|between)\b"""
+    )
+
+    /**
+     * Checks whether the account/masked number at [matchStart] sits in a counterparty
+     * (beneficiary, payee, recipient, remitter, sender, payment-to, or credit-from) clause.
+     */
+    internal fun isCounterpartySuffixClause(
+        rawBody: String,
+        matchStart: Int,
+        direction: TransactionDirection
+    ): Boolean {
+        val rawBefore = rawBody.substring(maxOf(0, matchStart - 75), matchStart)
+        val rawAfter = rawBody.substring(matchStart, minOf(rawBody.length, matchStart + 45))
+        val boundary = rawBefore.indexOfLast { it == '.' || it == '\n' || it == ';' || it == '!' || it == '?' }
+        val clause = if (boundary >= 0) rawBefore.substring(boundary + 1) else rawBefore
+        val roleCue = SUFFIX_ROLE_PIVOT.findAll(clause).lastOrNull()?.value?.lowercase()
+            ?.replace(Regex("""\s+"""), " ")
+            ?: return false
+
+        // "using/via/through A/c XX1234" always identifies the payer's funding instrument (owner).
+        if (roleCue == "using" || roleCue == "via" || roleCue == "through") {
+            return false
+        }
+
+        // In an incoming CREDIT alert, "Beneficiary A/c XX1234 credited..." names the credited owner account.
+        if (direction == TransactionDirection.CREDIT && roleCue == "beneficiary" &&
+            Regex("""(?i)\b(?:credited|deposited)\b""").containsMatchIn(rawAfter)
+        ) {
+            return false
+        }
+
+        if (roleCue == "beneficiary" || roleCue == "payee" || roleCue == "recipient" ||
+            roleCue == "remitter" || roleCue == "sender" || roleCue == "debited towards" ||
+            roleCue == "towards" || roleCue == "transferred to" || roleCue == "sent to" ||
+            roleCue == "paid to" || roleCue.startsWith("payment ") ||
+            roleCue == "received from" || roleCue == "credited from" ||
+            roleCue.startsWith("credited to beneficiary") ||
+            roleCue.startsWith("credited to payee") ||
+            roleCue.startsWith("credited to recipient") ||
+            roleCue.startsWith("credited to merchant")
+        ) {
+            return true
+        }
+
+        // Also handle "towards beneficiary A/c XX1234" or "to <Bank> A/c XX4455"
+        return when (direction) {
+            TransactionDirection.DEBIT, TransactionDirection.UNKNOWN -> roleCue == "to"
+            TransactionDirection.CREDIT -> roleCue == "from"
+        }
+    }
+
+    /**
+     * Single shared owner-side account suffix resolver used across StructuredTransactionExtractor,
+     * AccountIdentityExtractor, KnownFinancialAccountMatcher, and AccountReconciliationBackfiller
+     * (Phase 1.10.1.1 Findings A & B).
+     */
+    internal fun resolveOwnerAccountSuffix(
         rawBody: String,
         direction: TransactionDirection
     ): OwnerSuffixResolution {
-        data class FoundSuffix(val suffix: String, val start: Int)
+        data class FoundSuffix(val suffix: String, val start: Int, val isCounterparty: Boolean, val isExplicitOwner: Boolean)
         val matches = ACCOUNT_PATTERN.findAll(rawBody).mapNotNull { m ->
             val prefix = rawBody.substring(maxOf(0, m.range.first - 25), m.range.first)
             if (NON_ACCOUNT_MASK_PREFIX.containsMatchIn(prefix)) return@mapNotNull null
             val safe = safeSuffix(m.groupValues[1]) ?: return@mapNotNull null
-            FoundSuffix(safe, m.range.first)
-        }.toList()
 
-        if (matches.isEmpty()) return OwnerSuffixResolution()
-        val distinct = matches.map { it.suffix }.distinct()
-        if (distinct.size == 1) return OwnerSuffixResolution(suffix = distinct.first())
-
-        // Multiple distinct account suffixes: bind strictly to the owner-side clause (AID-004)
-        val ownerMatches = matches.filter { found ->
-            val rawBefore = rawBody.substring(maxOf(0, found.start - 60), found.start)
-            val rawAfter = rawBody.substring(found.start, minOf(rawBody.length, found.start + 45))
-            val boundary = rawBefore.indexOfLast { it == '.' || it == '\n' || it == ';' }
+            val rawBefore = rawBody.substring(maxOf(0, m.range.first - 75), m.range.first)
+            val rawAfter = rawBody.substring(m.range.first, minOf(rawBody.length, m.range.first + 45))
+            val boundary = rawBefore.indexOfLast { it == '.' || it == '\n' || it == ';' || it == '!' || it == '?' }
             val clause = if (boundary >= 0) rawBefore.substring(boundary + 1) else rawBefore
-            val pivot = Regex("""(?i)\b(?:beneficiary|payee|recipient|remitter|sender|transferred\s+to|sent\s+to|paid\s+to|credited\s+to|received\s+from|from\s+your|into\s+your|to\s+your|in\s+your|debited\s+from|from|to|between)\b""")
-                .findAll(clause).lastOrNull()
-            val roleCue = if (pivot != null) pivot.value.lowercase() else ""
-            when (direction) {
+            val roleCue = SUFFIX_ROLE_PIVOT.findAll(clause).lastOrNull()?.value?.lowercase()
+                ?.replace(Regex("""\s+"""), " ")
+                ?: ""
+
+            val counterparty = isCounterpartySuffixClause(rawBody, m.range.first, direction)
+            val explicitOwner = !counterparty && when (direction) {
                 TransactionDirection.DEBIT -> {
-                    val hasExplicitOwnerPrefix = roleCue == "from your" || roleCue == "debited from" || roleCue == "from"
-                    val isSubjectOwner = roleCue.isEmpty() &&
+                    val prefixOwner = roleCue == "from your" || roleCue == "debited from" ||
+                        roleCue == "withdrawn from" || roleCue == "deducted from" || roleCue == "from"
+                    val subjectOwner = roleCue.isEmpty() &&
                         Regex("""(?i)\b(?:debited|withdrawn|deducted|charged|spent|paid)\b""").containsMatchIn(rawAfter)
-                    val isYourSubject = roleCue.isEmpty() &&
-                        Regex("""(?i)\byour\s*$""").containsMatchIn(clause)
-                    hasExplicitOwnerPrefix || isSubjectOwner || isYourSubject
+                    val yourSubject = roleCue.isEmpty() && Regex("""(?i)\byour\s+(?:[a-z]+\s+){0,2}$""").containsMatchIn(clause)
+                    prefixOwner || subjectOwner || yourSubject
                 }
                 TransactionDirection.CREDIT -> {
-                    val hasExplicitOwnerPrefix = roleCue == "credited to" || roleCue == "into your" || roleCue == "to your" || roleCue == "in your"
-                    val isSubjectOwner = roleCue.isEmpty() &&
+                    val prefixOwner = roleCue == "credited to" || roleCue == "into your" ||
+                        roleCue == "to your" || roleCue == "in your"
+                    val subjectOwner = roleCue.isEmpty() &&
                         Regex("""(?i)\b(?:credited|deposited|received)\b""").containsMatchIn(rawAfter)
-                    val isYourSubject = roleCue.isEmpty() &&
-                        Regex("""(?i)\byour\s*$""").containsMatchIn(clause)
-                    hasExplicitOwnerPrefix || isSubjectOwner || isYourSubject
+                    val yourSubject = roleCue.isEmpty() && Regex("""(?i)\byour\s+(?:[a-z]+\s+){0,2}$""").containsMatchIn(clause)
+                    prefixOwner || subjectOwner || yourSubject
                 }
                 TransactionDirection.UNKNOWN -> false
             }
-        }.map { it.suffix }.distinct()
 
-        return when (ownerMatches.size) {
-            1 -> OwnerSuffixResolution(suffix = ownerMatches.first(), fromMultiSuffixClause = true)
+            FoundSuffix(safe, m.range.first, counterparty, explicitOwner)
+        }.toList()
+
+        if (matches.isEmpty()) return OwnerSuffixResolution()
+
+        // Finding B: Filter out counterparty-role suffixes EVEN when only 1 suffix exists!
+        val nonCounterparty = matches.filter { !it.isCounterparty }
+        if (nonCounterparty.isEmpty()) {
+            return OwnerSuffixResolution(suffix = null, isCounterpartyOnly = true)
+        }
+
+        val distinctAll = matches.map { it.suffix }.distinct()
+        val distinctNonCounterparty = nonCounterparty.map { it.suffix }.distinct()
+
+        if (distinctAll.size == 1) {
+            return OwnerSuffixResolution(suffix = distinctNonCounterparty.first())
+        }
+
+        // Finding A: Multiple distinct account suffixes — bind strictly to owner-side clause
+        val ownerDistinct = nonCounterparty.filter { it.isExplicitOwner }.map { it.suffix }.distinct()
+        return when {
+            ownerDistinct.size == 1 -> OwnerSuffixResolution(suffix = ownerDistinct.first(), fromMultiSuffixClause = true)
+            distinctNonCounterparty.size == 1 && matches.any { it.isCounterparty } ->
+                OwnerSuffixResolution(suffix = distinctNonCounterparty.first(), fromMultiSuffixClause = true)
             else -> OwnerSuffixResolution(suffix = null, isAmbiguous = true, fromMultiSuffixClause = true)
         }
     }
