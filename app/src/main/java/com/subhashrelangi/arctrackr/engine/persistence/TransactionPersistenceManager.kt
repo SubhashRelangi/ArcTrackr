@@ -69,6 +69,8 @@ object TransactionPersistenceManager {
     var ruleManager: CategoryRuleManager? = null
     var aliasManager: MerchantAliasManager? = null
     var categoryDao: com.subhashrelangi.arctrackr.data.TransactionCategoryDao? = null
+    @Volatile
+    var accountBalanceDao: com.subhashrelangi.arctrackr.data.AccountBalanceDao? = null
     private var activeCategoryIdsCache: Set<String>? = null
     private var activeCategoryIdsVersion: Long = -1L
 
@@ -94,6 +96,7 @@ object TransactionPersistenceManager {
         boundDatabase = null
         matcher = null
         categoryDao = null
+        accountBalanceDao = null
         ruleManager = null
         aliasManager = null
         invalidateCategoryCaches()
@@ -105,12 +108,13 @@ object TransactionPersistenceManager {
      */
     fun ensureInitialized(database: AppDatabase) {
         val prev = boundDatabase
-        val stale = prev !== database || (prev != null && !prev.isOpen)
+        val stale = prev !== database || !prev.isOpen
         if (stale) {
             boundDatabase = database
             val accountRepo = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(database.knownFinancialAccountDao())
             matcher = KnownFinancialAccountMatcher(accountRepo)
             categoryDao = database.transactionCategoryDao()
+            accountBalanceDao = database.accountBalanceDao()
             ruleManager = CategoryRuleManager(database.userCategoryRuleDao(), database.transactionCategoryDao())
             aliasManager = MerchantAliasManager(database.merchantAliasDao())
             invalidateCategoryCaches()
@@ -122,6 +126,9 @@ object TransactionPersistenceManager {
         }
         if (categoryDao == null) {
             categoryDao = database.transactionCategoryDao()
+        }
+        if (accountBalanceDao == null) {
+            accountBalanceDao = database.accountBalanceDao()
         }
         if (ruleManager == null) {
             ruleManager = CategoryRuleManager(database.userCategoryRuleDao(), database.transactionCategoryDao())
@@ -755,6 +762,7 @@ object TransactionPersistenceManager {
                         timestampPrecision = resolvedTimestampPrecision(existing, candidate)
                     )
                     dao.updateCaptured(updated, TransactionEvidence.from(candidate))
+                    recordBalanceObservationsIfEligible(candidate, updated)
                     SecureLogger.d(TAG, "Updated existing transaction id=${updated.id} to isPending=${updated.isPending}")
                     ExpensePersistenceResult.Updated(updated, existing, result.reason, matchResult = candidate.accountMatchResult)
                 }
@@ -799,6 +807,7 @@ object TransactionPersistenceManager {
                         timestampPrecision = resolvedTimestampPrecision(existing, candidate)
                     )
                     dao.updateCaptured(enriched, TransactionEvidence.from(candidate))
+                    recordBalanceObservationsIfEligible(candidate, enriched)
                     SecureLogger.d(TAG, "Correlated transaction id=${enriched.id}, enriched note. Row count preserved.")
                     ExpensePersistenceResult.Enriched(enriched, correlationDesc, matchResult = candidate.accountMatchResult)
                 }
@@ -863,6 +872,7 @@ object TransactionPersistenceManager {
 
         val linked = if (candidate.returnType != null) PaymentReturnLinker.link(expense, originalPurchase, candidate, dao) else expense
         val saved = dao.insertCaptured(linked.copy(notificationKey = storageKey), TransactionEvidence.from(candidate), result.matchedRecordId)
+        recordBalanceObservationsIfEligible(candidate, saved)
 
         DiagnosticEventManager.logEvent(
             DiagnosticCategory.TRANSACTION_PERSISTED,
@@ -940,6 +950,42 @@ object TransactionPersistenceManager {
     } catch (e: Exception) {
         SecureLogger.e(TAG, "Error persisting recoverable unknown-direction review item", e)
         ExpensePersistenceResult.Error(e, e.message ?: "Database persistence error")
+    }
+
+    /**
+     * Persists verified balance/limit observations extracted from [candidate] into Room v13
+     * `account_balance_observations` atomically inside the active ledger transaction (Phase 1.9 Batch 2.1).
+     * Never records observations for pending, failed, declined, or unassigned/unregistered accounts.
+     */
+    private suspend fun recordBalanceObservationsIfEligible(
+        candidate: StructuredTransactionCandidate,
+        saved: Expense,
+        explicitDao: com.subhashrelangi.arctrackr.data.AccountBalanceDao? = null
+    ) {
+        val acctId = saved.accountId?.takeIf { it.isNotBlank() } ?: return
+        if (saved.isPending || candidate.secondaryAmounts.isEmpty()) return
+        val db = boundDatabase?.takeIf { it.isOpen }
+        val balDao = explicitDao
+            ?: accountBalanceDao
+            ?: db?.accountBalanceDao()
+            ?: return
+        // `account_balance_observations.accountId` enforces FK -> `known_financial_accounts(id)`.
+        // Historical/provisional imports may carry an inferred accountId before registration; skip
+        // balance observation attachment rather than rolling back a legitimate transaction.
+        if (db != null) {
+            if (db.knownFinancialAccountDao().getById(acctId) == null) return
+        }
+        val isCreditCard = candidate.accountEnrichment?.instrumentType == InstrumentType.CARD ||
+            (!candidate.cardSuffix.isNullOrBlank() && candidate.accountSuffix.isNullOrBlank())
+        val source = if (candidate.sourceNotificationKey.startsWith("sms_")) "SMS_HISTORY" else "LIVE_NOTIFICATION"
+        com.subhashrelangi.arctrackr.engine.finance.AccountBalanceObservationRecorder.recordFromCandidate(
+            dao = balDao,
+            candidate = candidate,
+            accountId = acctId,
+            transactionId = saved.id,
+            source = source,
+            isCreditCard = isCreditCard
+        )
     }
 
     internal fun mapPendingUnknownDirectionToExpense(
