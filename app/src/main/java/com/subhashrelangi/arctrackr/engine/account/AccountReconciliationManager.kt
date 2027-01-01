@@ -44,6 +44,21 @@ class AccountReconciliationManager(
         }
     }
 
+    /**
+     * Executes [block] inside a Room transaction where ANY failure throws to trigger true SQLite
+     * rollback, converting the thrown exception to [Result.failure] ONLY OUTSIDE the transaction
+     * (Phase 1.10.2 Batch 3.2 / B32-002). Always propagates [CancellationException].
+     */
+    private suspend fun <T> runResultTransaction(block: suspend () -> T): Result<T> {
+        return try {
+            Result.success(runTransaction(block))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     private fun upsertRepo(account: KnownFinancialAccount): KnownFinancialAccount =
         if (database != null) knownAccountRepo.upsertInTransaction(account) else knownAccountRepo.upsert(account)
 
@@ -143,255 +158,273 @@ class AccountReconciliationManager(
 
     // --- Single Transaction Manual Assignment, Reassignment, and Unlink ---
 
-    suspend fun assignAccount(expenseId: Int, accountId: String): Result<Expense> = runTransaction {
-        val expense = expenseDao.getExpenseById(expenseId)
-            ?: return@runTransaction Result.failure(IllegalArgumentException("Expense with id $expenseId not found"))
-        val account = knownAccountRepo.getById(accountId)
-            ?: return@runTransaction Result.failure(IllegalArgumentException("Account with id $accountId not found"))
+    suspend fun assignAccount(expenseId: Int, accountId: String): Result<Expense> {
+        var committedAccount: KnownFinancialAccount? = null
+        val txResult = runResultTransaction {
+            val expense = expenseDao.getExpenseById(expenseId)
+                ?: throw IllegalArgumentException("Expense with id $expenseId not found")
+            val account = knownAccountRepo.getById(accountId)
+                ?: throw IllegalArgumentException("Account with id $accountId not found")
 
-        val rowsUpdated = expenseDao.updateAccountId(expenseId, account.id)
-        if (rowsUpdated <= 0) {
-            return@runTransaction Result.failure(IllegalStateException("Failed to update expense accountId in database"))
-        }
+            val rowsUpdated = expenseDao.updateAccountId(expenseId, account.id)
+            if (rowsUpdated <= 0) {
+                throw IllegalStateException("Failed to update expense accountId in database")
+            }
 
-        try {
-            upsertRepo(
+            val savedAccount = upsertRepo(
                 account.copy(
                     source = AccountSource.USER_CONFIRMED,
                     confidence = IdentityConfidence.HIGH,
                     updatedAt = System.currentTimeMillis()
                 )
             )
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            SecureLogger.w(TAG, "Account confirmation upgrade skipped: ${e.javaClass.simpleName}")
+            committedAccount = savedAccount
+            expense.copy(accountId = savedAccount.id)
         }
-
-        val assigned = expense.copy(accountId = account.id)
-        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
-        // AID-008 / BR-004: Recover eligible missing balance observations; log sanitized warning and keep retryable on transient failure.
-        balanceDao()?.let { balDao ->
-            try {
-                AccountBalanceObservationRecorder.recoverFromExpense(
-                    dao = balDao,
-                    account = account,
-                    expense = assigned,
-                    accountRepository = knownAccountRepo
-                )
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                SecureLogger.w(TAG, "Post-assign balance recovery deferred: ${e.javaClass.simpleName}")
-                StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+        if (txResult.isSuccess) {
+            val assigned = txResult.getOrThrow()
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+            // AID-008 / BR-004: Recover eligible missing balance observations after commit;
+            // log sanitized warning and keep retryable on transient failure.
+            val targetAccount = committedAccount
+            if (targetAccount != null) {
+                balanceDao()?.let { balDao ->
+                    try {
+                        AccountBalanceObservationRecorder.recoverFromExpense(
+                            dao = balDao,
+                            account = targetAccount,
+                            expense = assigned,
+                            accountRepository = knownAccountRepo
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        SecureLogger.w(TAG, "Post-assign balance recovery deferred: ${e.javaClass.simpleName}")
+                        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                    }
+                }
             }
         }
-
-        Result.success(assigned)
+        return txResult
     }
 
-    suspend fun reassignAccount(expenseId: Int, newAccountId: String): Result<Expense> = runTransaction {
-        val expense = expenseDao.getExpenseById(expenseId)
-            ?: return@runTransaction Result.failure(IllegalArgumentException("Expense with id $expenseId not found"))
-        val newAccount = knownAccountRepo.getById(newAccountId)
-            ?: return@runTransaction Result.failure(IllegalArgumentException("Account with id $newAccountId not found"))
+    suspend fun reassignAccount(expenseId: Int, newAccountId: String): Result<Expense> {
+        var committedAccount: KnownFinancialAccount? = null
+        val txResult = runResultTransaction {
+            val expense = expenseDao.getExpenseById(expenseId)
+                ?: throw IllegalArgumentException("Expense with id $expenseId not found")
+            val newAccount = knownAccountRepo.getById(newAccountId)
+                ?: throw IllegalArgumentException("Account with id $newAccountId not found")
 
-        // BR-004: Mandatory observation invalidation MUST succeed or the reassignment rolls back!
-        balanceDao()?.let { balDao ->
-            try {
-                balDao.deleteNonManualObservationsForTransaction(expenseId)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                SecureLogger.w(TAG, "Reassign aborted: failed to invalidate prior observations (${e.javaClass.simpleName})")
-                return@runTransaction Result.failure(e)
+            // BR-004 / B32-002: Mandatory observation invalidation MUST succeed or the reassignment rolls back!
+            balanceDao()?.let { balDao ->
+                try {
+                    balDao.deleteNonManualObservationsForTransaction(expenseId)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    SecureLogger.w(TAG, "Reassign aborted: failed to invalidate prior observations (${e.javaClass.simpleName})")
+                    throw e
+                }
             }
-        }
 
-        val rowsUpdated = expenseDao.updateAccountId(expenseId, newAccount.id)
-        if (rowsUpdated <= 0) {
-            return@runTransaction Result.failure(IllegalStateException("Failed to update expense accountId in database"))
-        }
+            val rowsUpdated = expenseDao.updateAccountId(expenseId, newAccount.id)
+            if (rowsUpdated <= 0) {
+                throw IllegalStateException("Failed to update expense accountId in database")
+            }
 
-        try {
-            upsertRepo(
+            val savedAccount = upsertRepo(
                 newAccount.copy(
                     source = AccountSource.USER_CONFIRMED,
                     confidence = IdentityConfidence.HIGH,
                     updatedAt = System.currentTimeMillis()
                 )
             )
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            SecureLogger.w(TAG, "Account confirmation upgrade skipped: ${e.javaClass.simpleName}")
+            committedAccount = savedAccount
+            expense.copy(accountId = savedAccount.id)
         }
-
-        val reassigned = expense.copy(accountId = newAccount.id)
-        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
-        // Optional recovery onto newAccount ONLY if underlying evidence independently matches newAccount.
-        balanceDao()?.let { balDao ->
-            try {
-                AccountBalanceObservationRecorder.recoverFromExpense(
-                    dao = balDao,
-                    account = newAccount,
-                    expense = reassigned,
-                    accountRepository = knownAccountRepo
-                )
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                SecureLogger.w(TAG, "Post-reassign balance recovery deferred: ${e.javaClass.simpleName}")
-                StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+        if (txResult.isSuccess) {
+            val reassigned = txResult.getOrThrow()
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+            // Optional recovery onto newAccount ONLY if underlying evidence independently matches newAccount.
+            val targetAccount = committedAccount
+            if (targetAccount != null) {
+                balanceDao()?.let { balDao ->
+                    try {
+                        AccountBalanceObservationRecorder.recoverFromExpense(
+                            dao = balDao,
+                            account = targetAccount,
+                            expense = reassigned,
+                            accountRepository = knownAccountRepo
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        SecureLogger.w(TAG, "Post-reassign balance recovery deferred: ${e.javaClass.simpleName}")
+                        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                    }
+                }
             }
         }
-
-        Result.success(reassigned)
+        return txResult
     }
 
-    suspend fun unlinkAccount(expenseId: Int): Result<Expense> = runTransaction {
-        val expense = expenseDao.getExpenseById(expenseId)
-            ?: return@runTransaction Result.failure(IllegalArgumentException("Expense with id $expenseId not found"))
+    suspend fun unlinkAccount(expenseId: Int): Result<Expense> {
+        val txResult = runResultTransaction {
+            val expense = expenseDao.getExpenseById(expenseId)
+                ?: throw IllegalArgumentException("Expense with id $expenseId not found")
 
-        // BR-004: Mandatory observation invalidation MUST succeed or unlink rolls back!
-        balanceDao()?.let { balDao ->
-            try {
-                balDao.deleteNonManualObservationsForTransaction(expenseId)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                SecureLogger.w(TAG, "Unlink aborted: failed to invalidate prior observations (${e.javaClass.simpleName})")
-                return@runTransaction Result.failure(e)
+            // BR-004 / B32-002: Mandatory observation invalidation MUST succeed or unlink rolls back!
+            balanceDao()?.let { balDao ->
+                try {
+                    balDao.deleteNonManualObservationsForTransaction(expenseId)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    SecureLogger.w(TAG, "Unlink aborted: failed to invalidate prior observations (${e.javaClass.simpleName})")
+                    throw e
+                }
             }
-        }
 
-        val rowsUpdated = expenseDao.updateAccountId(expenseId, null)
-        if (rowsUpdated <= 0) {
-            return@runTransaction Result.failure(IllegalStateException("Failed to unlink expense accountId in database"))
-        }
+            val rowsUpdated = expenseDao.updateAccountId(expenseId, null)
+            if (rowsUpdated <= 0) {
+                throw IllegalStateException("Failed to unlink expense accountId in database")
+            }
 
-        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
-        Result.success(expense.copy(accountId = null))
+            expense.copy(accountId = null)
+        }
+        if (txResult.isSuccess) {
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+        }
+        return txResult
     }
 
     // --- Bulk Manual Transaction Reconciliation (Milestone 7) ---
 
-    suspend fun bulkAssign(expenseIds: List<Int>, targetAccountId: String): Result<Int> = runTransaction {
-        if (expenseIds.isEmpty()) return@runTransaction Result.success(0)
-        val targetAccount = knownAccountRepo.getById(targetAccountId)
-            ?: return@runTransaction Result.failure(IllegalArgumentException("Target account with id $targetAccountId not found"))
+    suspend fun bulkAssign(expenseIds: List<Int>, targetAccountId: String): Result<Int> {
+        if (expenseIds.isEmpty()) return Result.success(0)
+        var committedAccount: KnownFinancialAccount? = null
+        val txResult = runResultTransaction {
+            val targetAccount = knownAccountRepo.getById(targetAccountId)
+                ?: throw IllegalArgumentException("Target account with id $targetAccountId not found")
 
-        val count = expenseDao.bulkUpdateAccountId(expenseIds, targetAccountId)
+            val count = expenseDao.bulkUpdateAccountId(expenseIds, targetAccount.id)
 
-        try {
-            upsertRepo(
+            val savedAccount = upsertRepo(
                 targetAccount.copy(
                     source = AccountSource.USER_CONFIRMED,
                     confidence = IdentityConfidence.HIGH,
                     updatedAt = System.currentTimeMillis()
                 )
             )
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            SecureLogger.w(TAG, "Bulk assign account upgrade skipped: ${e.javaClass.simpleName}")
+            committedAccount = savedAccount
+            count
         }
-
-        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
-        balanceDao()?.let { balDao ->
-            try {
-                for (id in expenseIds) {
-                    val exp = expenseDao.getExpenseById(id) ?: continue
-                    AccountBalanceObservationRecorder.recoverFromExpense(
-                        dao = balDao,
-                        account = targetAccount,
-                        expense = exp.copy(accountId = targetAccount.id),
-                        accountRepository = knownAccountRepo
-                    )
+        if (txResult.isSuccess) {
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+            val targetAccount = committedAccount
+            if (targetAccount != null) {
+                balanceDao()?.let { balDao ->
+                    try {
+                        for (id in expenseIds) {
+                            val exp = expenseDao.getExpenseById(id) ?: continue
+                            AccountBalanceObservationRecorder.recoverFromExpense(
+                                dao = balDao,
+                                account = targetAccount,
+                                expense = exp.copy(accountId = targetAccount.id),
+                                accountRepository = knownAccountRepo
+                            )
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        SecureLogger.w(TAG, "Post-bulk-assign balance recovery deferred: ${e.javaClass.simpleName}")
+                        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                    }
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                SecureLogger.w(TAG, "Post-bulk-assign balance recovery deferred: ${e.javaClass.simpleName}")
-                StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
             }
         }
-
-        Result.success(count)
+        return txResult
     }
 
-    suspend fun bulkReassign(expenseIds: List<Int>, newAccountId: String): Result<Int> = runTransaction {
-        if (expenseIds.isEmpty()) return@runTransaction Result.success(0)
-        val newAccount = knownAccountRepo.getById(newAccountId)
-            ?: return@runTransaction Result.failure(IllegalArgumentException("Target account with id $newAccountId not found"))
+    suspend fun bulkReassign(expenseIds: List<Int>, newAccountId: String): Result<Int> {
+        if (expenseIds.isEmpty()) return Result.success(0)
+        var committedAccount: KnownFinancialAccount? = null
+        val txResult = runResultTransaction {
+            val newAccount = knownAccountRepo.getById(newAccountId)
+                ?: throw IllegalArgumentException("Target account with id $newAccountId not found")
 
-        // BR-004: Mandatory observation invalidation MUST succeed or bulk reassignment rolls back!
-        balanceDao()?.let { balDao ->
-            try {
-                balDao.deleteNonManualObservationsForTransactions(expenseIds)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                SecureLogger.w(TAG, "Bulk reassign aborted: failed to invalidate prior observations (${e.javaClass.simpleName})")
-                return@runTransaction Result.failure(e)
+            // BR-004 / B32-002: Mandatory observation invalidation MUST succeed or bulk reassignment rolls back!
+            balanceDao()?.let { balDao ->
+                try {
+                    balDao.deleteNonManualObservationsForTransactions(expenseIds)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    SecureLogger.w(TAG, "Bulk reassign aborted: failed to invalidate prior observations (${e.javaClass.simpleName})")
+                    throw e
+                }
             }
-        }
 
-        val count = expenseDao.bulkUpdateAccountId(expenseIds, newAccountId)
+            val count = expenseDao.bulkUpdateAccountId(expenseIds, newAccount.id)
 
-        try {
-            upsertRepo(
+            val savedAccount = upsertRepo(
                 newAccount.copy(
                     source = AccountSource.USER_CONFIRMED,
                     confidence = IdentityConfidence.HIGH,
                     updatedAt = System.currentTimeMillis()
                 )
             )
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            SecureLogger.w(TAG, "Bulk reassign account upgrade skipped: ${e.javaClass.simpleName}")
+            committedAccount = savedAccount
+            count
         }
-
-        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
-        balanceDao()?.let { balDao ->
-            try {
-                for (id in expenseIds) {
-                    val exp = expenseDao.getExpenseById(id) ?: continue
-                    AccountBalanceObservationRecorder.recoverFromExpense(
-                        dao = balDao,
-                        account = newAccount,
-                        expense = exp.copy(accountId = newAccount.id),
-                        accountRepository = knownAccountRepo
-                    )
+        if (txResult.isSuccess) {
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+            val targetAccount = committedAccount
+            if (targetAccount != null) {
+                balanceDao()?.let { balDao ->
+                    try {
+                        for (id in expenseIds) {
+                            val exp = expenseDao.getExpenseById(id) ?: continue
+                            AccountBalanceObservationRecorder.recoverFromExpense(
+                                dao = balDao,
+                                account = targetAccount,
+                                expense = exp.copy(accountId = targetAccount.id),
+                                accountRepository = knownAccountRepo
+                            )
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        SecureLogger.w(TAG, "Post-bulk-reassign balance recovery deferred: ${e.javaClass.simpleName}")
+                        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                    }
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                SecureLogger.w(TAG, "Post-bulk-reassign balance recovery deferred: ${e.javaClass.simpleName}")
-                StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
             }
         }
-
-        Result.success(count)
+        return txResult
     }
 
-    suspend fun bulkUnlink(expenseIds: List<Int>): Result<Int> = runTransaction {
-        if (expenseIds.isEmpty()) return@runTransaction Result.success(0)
-        // BR-004: Mandatory observation invalidation MUST succeed or bulk unlink rolls back!
-        balanceDao()?.let { balDao ->
-            try {
-                balDao.deleteNonManualObservationsForTransactions(expenseIds)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                SecureLogger.w(TAG, "Bulk unlink aborted: failed to invalidate prior observations (${e.javaClass.simpleName})")
-                return@runTransaction Result.failure(e)
+    suspend fun bulkUnlink(expenseIds: List<Int>): Result<Int> {
+        if (expenseIds.isEmpty()) return Result.success(0)
+        val txResult = runResultTransaction {
+            // BR-004 / B32-002: Mandatory observation invalidation MUST succeed or bulk unlink rolls back!
+            balanceDao()?.let { balDao ->
+                try {
+                    balDao.deleteNonManualObservationsForTransactions(expenseIds)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    SecureLogger.w(TAG, "Bulk unlink aborted: failed to invalidate prior observations (${e.javaClass.simpleName})")
+                    throw e
+                }
             }
+            expenseDao.bulkUpdateAccountId(expenseIds, null)
         }
-        val count = expenseDao.bulkUpdateAccountId(expenseIds, null)
-        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
-        Result.success(count)
+        if (txResult.isSuccess) {
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+        }
+        return txResult
     }
 
     // --- Safe Account Lifecycle Management: Delete & Merge (Milestone 7) ---
@@ -404,20 +437,26 @@ class AccountReconciliationManager(
      * - Preserves [Expense.accountSuffix], amount, merchant, timestamp, type, notes, and relationship fields.
      * - Atomic execution inside transaction: expenses cleared -> account deleted.
      */
-    suspend fun deleteAccount(accountId: String): Result<Int> = runTransaction {
-        val account = knownAccountRepo.getById(accountId)
-            ?: return@runTransaction Result.failure(IllegalArgumentException("Account with id $accountId not found"))
+    suspend fun deleteAccount(accountId: String): Result<Int> {
+        val txResult = runResultTransaction {
+            knownAccountRepo.getById(accountId)
+                ?: throw IllegalArgumentException("Account with id $accountId not found")
 
-        // 1. Clear accountId on referencing expenses
-        val unlinkedCount = expenseDao.clearAccountIdForAccount(accountId)
+            // 1. Clear accountId on referencing expenses
+            val unlinkedCount = expenseDao.clearAccountIdForAccount(accountId)
 
-        // 2. Delete account from registry
-        val deleted = knownAccountRepo.deleteById(accountId)
-        if (!deleted) {
-            throw IllegalStateException("Failed to delete account $accountId from repository")
+            // 2. Delete account from registry
+            val deleted = knownAccountRepo.deleteById(accountId)
+            if (!deleted) {
+                throw IllegalStateException("Failed to delete account $accountId from repository")
+            }
+
+            unlinkedCount
         }
-
-        Result.success(unlinkedCount)
+        if (txResult.isSuccess) {
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+        }
+        return txResult
     }
 
     // --- Persistent Account Rejection & Explicit Restoration (Room v14 / AID-006) ---
@@ -445,29 +484,31 @@ class AccountReconciliationManager(
     suspend fun rejectAccount(
         accountId: String,
         reason: String = RejectedFinancialAccount.REASON_USER_REJECTED
-    ): Result<Int> = runTransaction {
-        val account = knownAccountRepo.getById(accountId)
-            ?: return@runTransaction Result.failure(IllegalArgumentException("Account with id $accountId not found"))
+    ): Result<Int> {
+        val txResult = runResultTransaction {
+            val account = knownAccountRepo.getById(accountId)
+                ?: throw IllegalArgumentException("Account with id $accountId not found")
 
-        val rejection = try {
-            RejectedFinancialAccount.fromAccount(account, reason = reason)
-        } catch (e: IllegalArgumentException) {
-            return@runTransaction Result.failure(e)
+            val rejection = RejectedFinancialAccount.fromAccount(account, reason = reason)
+
+            // 1. Unlink referencing expenses (preserves all transactions, suffixes, notes, evidence)
+            val unlinkedCount = expenseDao.clearAccountIdForAccount(accountId)
+
+            // 2. Record persistent rejection tombstone (idempotent)
+            recordRejectionRepo(rejection)
+
+            // 3. Remove active account record
+            val deleted = knownAccountRepo.deleteById(accountId)
+            if (!deleted) {
+                throw IllegalStateException("Failed to delete rejected account $accountId from repository")
+            }
+
+            unlinkedCount
         }
-
-        // 1. Unlink referencing expenses (preserves all transactions, suffixes, notes, evidence)
-        val unlinkedCount = expenseDao.clearAccountIdForAccount(accountId)
-
-        // 2. Record persistent rejection tombstone (idempotent)
-        recordRejectionRepo(rejection)
-
-        // 3. Remove active account record
-        val deleted = knownAccountRepo.deleteById(accountId)
-        if (!deleted) {
-            throw IllegalStateException("Failed to delete rejected account $accountId from repository")
+        if (txResult.isSuccess) {
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
         }
-
-        Result.success(unlinkedCount)
+        return txResult
     }
 
     /**
@@ -479,77 +520,116 @@ class AccountReconciliationManager(
         accountSuffix: String,
         displayLabel: String? = null,
         reason: String = RejectedFinancialAccount.REASON_USER_REJECTED
-    ): Result<RejectedFinancialAccount> = runTransaction {
-        val rejection = try {
-            RejectedFinancialAccount.create(
+    ): Result<RejectedFinancialAccount> {
+        val txResult = runResultTransaction {
+            val rejection = RejectedFinancialAccount.create(
                 institutionId = institutionId,
                 instrumentType = instrumentType,
                 accountSuffix = accountSuffix,
                 reason = reason,
                 displayLabel = displayLabel
             )
-        } catch (e: IllegalArgumentException) {
-            return@runTransaction Result.failure(e)
-        }
 
-        val existingActive = knownAccountRepo.getById(rejection.id)
-        if (existingActive != null) {
-            expenseDao.clearAccountIdForAccount(existingActive.id)
-            knownAccountRepo.deleteById(existingActive.id)
+            val existingActive = knownAccountRepo.getById(rejection.id)
+            if (existingActive != null) {
+                expenseDao.clearAccountIdForAccount(existingActive.id)
+                if (!knownAccountRepo.deleteById(existingActive.id)) {
+                    throw IllegalStateException("Failed to remove active account ${existingActive.id} while recording rejection")
+                }
+            }
+            recordRejectionRepo(rejection)
+            rejection
         }
-        recordRejectionRepo(rejection)
-        Result.success(rejection)
+        if (txResult.isSuccess) {
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+        }
+        return txResult
     }
 
     /**
      * Explicitly restores a previously rejected financial account identity as [AccountSource.USER_CONFIRMED].
      *
-     * Atomically inside a Room transaction:
+     * Atomically inside a Room transaction (B32-002):
      * 1. Verifies the exact rejection record exists.
-     * 2. Removes ONLY that exact rejection record (preserving all others).
-     * 3. Creates/restores the canonical [KnownFinancialAccount] with HIGH / USER_CONFIRMED.
-     * 4. Never automatically reassigns historical expenses.
+     * 2. Pre-checks for competing canonical equivalents BEFORE deleting the rejection record.
+     * 3. Removes ONLY that exact rejection record (preserving all others).
+     * 4. Creates/restores the canonical [KnownFinancialAccount] with HIGH / USER_CONFIRMED.
+     * 5. Any failure THROWS out of `withTransaction`, forcing complete SQLite rollback so the
+     *    rejection record is NEVER lost on failed restoration.
+     * 6. Never automatically reassigns historical expenses.
      */
     suspend fun restoreRejectedAccount(
         rejectionId: String,
         customInstitutionName: String? = null
-    ): Result<KnownFinancialAccount> = runTransaction {
-        val rejection = knownAccountRepo.getRejectedById(rejectionId)
-            ?: return@runTransaction Result.failure(IllegalArgumentException("Rejected account $rejectionId not found"))
+    ): Result<KnownFinancialAccount> {
+        val txResult = runResultTransaction {
+            val rejection = knownAccountRepo.getRejectedById(rejectionId)
+                ?: throw IllegalArgumentException("Rejected account $rejectionId not found")
 
-        val removed = removeRejectionRepo(rejection.id)
-        if (!removed) {
-            return@runTransaction Result.failure(IllegalStateException("Failed to remove rejection for $rejectionId"))
-        }
+            val resolvedName = customInstitutionName?.trim()?.takeUnless { it.isBlank() }
+                ?: rejection.displayLabel?.takeUnless { it.isBlank() }
+                ?: CanonicalInstitutionRegistry.getById(rejection.institutionId)?.canonicalName
+                ?: WalletProviderRegistry.getProviderById(rejection.institutionId ?: "")?.canonicalName
+                ?: rejection.institutionId?.replaceFirstChar { it.uppercase() }
+                ?: "Account"
 
-        val resolvedName = customInstitutionName?.trim()?.takeUnless { it.isBlank() }
-            ?: rejection.displayLabel?.takeUnless { it.isBlank() }
-            ?: CanonicalInstitutionRegistry.getById(rejection.institutionId)?.canonicalName
-            ?: WalletProviderRegistry.getProviderById(rejection.institutionId ?: "")?.canonicalName
-            ?: rejection.institutionId?.replaceFirstChar { it.uppercase() }
-            ?: "Account"
+            val restored = KnownFinancialAccount.create(
+                institutionId = rejection.institutionId,
+                institutionName = resolvedName,
+                accountSuffix = rejection.accountSuffix,
+                instrumentType = rejection.instrumentType,
+                confidence = IdentityConfidence.HIGH,
+                source = AccountSource.USER_CONFIRMED
+            )
 
-        val restored = KnownFinancialAccount.create(
-            institutionId = rejection.institutionId,
-            institutionName = resolvedName,
-            accountSuffix = rejection.accountSuffix,
-            instrumentType = rejection.instrumentType,
-            confidence = IdentityConfidence.HIGH,
-            source = AccountSource.USER_CONFIRMED
-        )
-        val saved = try {
+            // Pre-check competing canonical equivalents BEFORE deleting rejection so even
+            // non-transactional callers never leave the rejection removed on conflict.
+            if (knownAccountRepo.getById(restored.id) == null) {
+                val equivalents = if (database != null) {
+                    knownAccountRepo.findCanonicalEquivalentsLocked(
+                        institutionId = restored.institutionId,
+                        instrumentType = restored.instrumentType,
+                        accountSuffix = restored.accountSuffix
+                    )
+                } else {
+                    knownAccountRepo.findCanonicalEquivalents(
+                        institutionId = restored.institutionId,
+                        instrumentType = restored.instrumentType,
+                        accountSuffix = restored.accountSuffix
+                    )
+                }
+                if (equivalents.size > 1) {
+                    throw com.subhashrelangi.arctrackr.data.AccountIdentityConflictException(
+                        "Multiple conflicting account records share this canonical identity"
+                    )
+                }
+            }
+
+            val removed = removeRejectionRepo(rejection.id)
+            if (!removed) {
+                throw IllegalStateException("Failed to remove rejection for $rejectionId")
+            }
+
+            // Let ANY exception (incl. AccountIdentityConflictException) propagate OUT of withTransaction!
             upsertRepo(restored)
-        } catch (e: com.subhashrelangi.arctrackr.data.AccountIdentityConflictException) {
-            return@runTransaction Result.failure(e)
         }
-        Result.success(saved)
+        if (txResult.isSuccess) {
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+        }
+        return txResult
     }
 
     /**
      * Clears a rejection record without immediately recreating an active account record.
      */
-    suspend fun unrejectOnly(rejectionId: String): Result<Boolean> = runTransaction {
-        Result.success(removeRejectionRepo(rejectionId))
+    suspend fun unrejectOnly(rejectionId: String): Result<Boolean> {
+        val txResult = runResultTransaction {
+            removeRejectionRepo(rejectionId)
+        }
+        if (txResult.isSuccess && txResult.getOrNull() == true) {
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+        }
+        return txResult
     }
 
     /**
@@ -615,31 +695,31 @@ class AccountReconciliationManager(
      * - Never deletes expenses or alters amount, merchant, timestamp, suffix, or relationships.
      * - Fully transactional: reassign -> delete source account.
      */
-    suspend fun mergeAccounts(sourceAccountId: String, targetAccountId: String): Result<Int> = runTransaction {
-        if (sourceAccountId == targetAccountId) {
-            return@runTransaction Result.failure(IllegalArgumentException("Cannot merge an account into itself"))
-        }
-        val sourceAccount = knownAccountRepo.getById(sourceAccountId)
-            ?: return@runTransaction Result.failure(IllegalArgumentException("Source account not found"))
-        val targetAccount = knownAccountRepo.getById(targetAccountId)
-            ?: return@runTransaction Result.failure(IllegalArgumentException("Target account not found"))
+    suspend fun mergeAccounts(sourceAccountId: String, targetAccountId: String): Result<Int> {
+        val txResult = runResultTransaction {
+            if (sourceAccountId == targetAccountId) {
+                throw IllegalArgumentException("Cannot merge an account into itself")
+            }
+            val sourceAccount = knownAccountRepo.getById(sourceAccountId)
+                ?: throw IllegalArgumentException("Source account not found")
+            val targetAccount = knownAccountRepo.getById(targetAccountId)
+                ?: throw IllegalArgumentException("Target account not found")
 
-        val validation = validateMergeCompatibility(sourceAccount, targetAccount)
-        if (!validation.isCompatible) {
-            return@runTransaction Result.failure(IllegalStateException(validation.reason ?: "Incompatible accounts"))
-        }
+            val validation = validateMergeCompatibility(sourceAccount, targetAccount)
+            if (!validation.isCompatible) {
+                throw IllegalStateException(validation.reason ?: "Incompatible accounts")
+            }
 
-        // 1. Reassign all expenses from source to target
-        val reassignedCount = expenseDao.reassignAccountId(sourceAccountId, targetAccountId)
+            // 1. Reassign all expenses from source to target
+            val reassignedCount = expenseDao.reassignAccountId(sourceAccountId, targetAccountId)
 
-        // 2. Remove source account from repository
-        val deleted = knownAccountRepo.deleteById(sourceAccountId)
-        if (!deleted) {
-            throw IllegalStateException("Failed to delete source account $sourceAccountId during merge")
-        }
+            // 2. Remove source account from repository (cascades source-linked observations)
+            val deleted = knownAccountRepo.deleteById(sourceAccountId)
+            if (!deleted) {
+                throw IllegalStateException("Failed to delete source account $sourceAccountId during merge")
+            }
 
-        // 3. Upgrade target account to USER_CONFIRMED
-        try {
+            // 3. Upgrade target account to USER_CONFIRMED (must succeed or merge rolls back)
             upsertRepo(
                 targetAccount.copy(
                     source = AccountSource.USER_CONFIRMED,
@@ -647,14 +727,13 @@ class AccountReconciliationManager(
                     updatedAt = System.currentTimeMillis()
                 )
             )
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            SecureLogger.w(TAG, "Merge target upgrade skipped: ${e.javaClass.simpleName}")
-        }
 
-        StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
-        Result.success(reassignedCount)
+            reassignedCount
+        }
+        if (txResult.isSuccess) {
+            StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+        }
+        return txResult
     }
 
     companion object {

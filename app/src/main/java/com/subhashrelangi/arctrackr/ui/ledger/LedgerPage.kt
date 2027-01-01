@@ -93,9 +93,13 @@ fun LedgerPage(
 
     // Data layer services
     val db = remember { AppDatabase.getDatabase(context) }
-    val accountRepo = remember { KnownFinancialAccountRepository(db.knownFinancialAccountDao()) }
+    val accountRepo = remember {
+        KnownFinancialAccountRepository(db.knownFinancialAccountDao(), db.rejectedFinancialAccountDao())
+    }
     val reconciliationManager = remember { AccountReconciliationManager(db.expenseDao(), accountRepo, db) }
-    val transactionManager = remember { TransactionManager(db.expenseDao()) }
+    val transactionManager = remember {
+        TransactionManager(db.expenseDao(), db.transactionCategoryDao(), db.accountBalanceDao())
+    }
     val categoryManager = remember { CategoryManager(db.transactionCategoryDao(), db.expenseDao(), db) }
     val backupManager = remember {
         BackupManager(

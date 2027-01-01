@@ -146,7 +146,8 @@ fun ReviewPage(
     val transactionManager = remember {
         com.subhashrelangi.arctrackr.engine.persistence.TransactionManager(
             expenseDao,
-            database.transactionCategoryDao()
+            database.transactionCategoryDao(),
+            database.accountBalanceDao()
         )
     }
     val knownAccountDao = remember { database.knownFinancialAccountDao() }
@@ -154,7 +155,7 @@ fun ReviewPage(
     val aliasDao = remember { database.merchantAliasDao() }
 
     val reconciliationManager = remember {
-        val repo = KnownFinancialAccountRepository(knownAccountDao)
+        val repo = KnownFinancialAccountRepository(knownAccountDao, database.rejectedFinancialAccountDao())
         AccountReconciliationManager(expenseDao, repo, database)
     }
     val aliasManager = remember { MerchantAliasManager(aliasDao) }
@@ -1507,6 +1508,7 @@ fun ReviewPage(
                                                                     isPending = false
                                                                 )
                                                                 expenseDao.update(updated)
+                                                                com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
                                                                 BudgetAlertTrigger.onTransactionCommitted(context, updated)
                                                             } catch (_: Exception) {}
                                                         }
@@ -1536,7 +1538,12 @@ fun ReviewPage(
                                                 queueItems = queueItems.filter { it.id != activeItem.id }
                                                 scope.launch {
                                                     withContext(Dispatchers.IO) {
-                                                        try { expenseDao.deleteSelfTransferAware(activeDbExp.id) } catch (_: Exception) {}
+                                                        try {
+                                                            if (expenseDao.deleteSelfTransferAware(activeDbExp.id) > 0) {
+                                                                database.accountBalanceDao().deleteNonManualObservationsForTransaction(activeDbExp.id)
+                                                                com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
+                                                            }
+                                                        } catch (_: Exception) {}
                                                     }
                                                 }
                                                 Toast.makeText(context, "Dismissed ${activeItem.merchant}", Toast.LENGTH_SHORT).show()
@@ -1593,6 +1600,7 @@ fun ReviewPage(
                                                                 isPending = false
                                                             )
                                                             expenseDao.update(updatedExp)
+                                                            com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
                                                             BudgetAlertTrigger.onTransactionCommitted(context, updatedExp)
                                                         }
                                                     } catch (_: Exception) {}
@@ -1901,6 +1909,7 @@ fun ReviewPage(
                                                                                             isPending = false
                                                                                         )
                                                                                         expenseDao.update(updatedExp)
+                                                                                        com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
                                                                                         BudgetAlertTrigger.onTransactionCommitted(context, updatedExp)
                                                                                     }
                                                                                 } catch (_: Exception) {}
@@ -1944,6 +1953,7 @@ fun ReviewPage(
                                                                             if (dbExp != null) {
                                                                                 val updatedExp = dbExp.copy(isPending = false)
                                                                                 expenseDao.update(updatedExp)
+                                                                                com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
                                                                                 BudgetAlertTrigger.onTransactionCommitted(context, updatedExp)
                                                                             }
                                                                         } catch (_: Exception) {}
