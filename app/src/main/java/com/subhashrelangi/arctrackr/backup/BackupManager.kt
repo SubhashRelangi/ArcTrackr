@@ -1135,8 +1135,9 @@ class BackupManager(
                 }
             }
 
-            // Invalidate shared caches only after the database transaction commits.
+            // Invalidate shared caches & balance recovery checkpoint only after the database transaction commits.
             CategoryKnowledgeCache.invalidateAll()
+            com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpoint.markDirtyGlobal()
 
             val summary = ImportSummary(
                 mode = mode,
