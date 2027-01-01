@@ -12,6 +12,9 @@ interface KnownFinancialAccountDao {
     @Query("SELECT * FROM known_financial_accounts WHERE id = :id LIMIT 1")
     fun getById(id: String): KnownFinancialAccount?
 
+    @Query("SELECT * FROM known_financial_accounts WHERE id IN (:ids)")
+    fun getByIds(ids: List<String>): List<KnownFinancialAccount>
+
     @Query("""
         SELECT * FROM known_financial_accounts 
         WHERE ((:institutionId IS NULL AND institutionId IS NULL) OR institutionId = :institutionId) 

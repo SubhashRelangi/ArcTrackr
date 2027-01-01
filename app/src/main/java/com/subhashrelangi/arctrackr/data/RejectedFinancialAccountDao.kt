@@ -15,6 +15,9 @@ interface RejectedFinancialAccountDao {
     @Query("SELECT * FROM rejected_financial_accounts WHERE id = :id LIMIT 1")
     fun getById(id: String): RejectedFinancialAccount?
 
+    @Query("SELECT * FROM rejected_financial_accounts WHERE id IN (:ids)")
+    fun getByIds(ids: List<String>): List<RejectedFinancialAccount>
+
     @Query("SELECT EXISTS(SELECT 1 FROM rejected_financial_accounts WHERE id = :id)")
     fun isRejected(id: String): Boolean
 

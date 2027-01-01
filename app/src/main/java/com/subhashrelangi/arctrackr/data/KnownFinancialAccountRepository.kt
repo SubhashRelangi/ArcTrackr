@@ -116,6 +116,7 @@ class KnownFinancialAccountRepository(
     companion object {
         // RCS-004: Process-wide lock shared across all repository instances.
         private val PROCESS_WRITE_LOCK = Any()
+        private const val SQLITE_MAX_PARAMS = 900
 
         /**
          * Canonical identity tuple used for alias-safe equality across banks, cards, wallets, and cash.
@@ -185,6 +186,27 @@ class KnownFinancialAccountRepository(
     }
 
     fun getById(id: String): KnownFinancialAccount? = dao.getById(id)
+
+    /**
+     * Batch-scoped PK lookup obeying SQLite's parameter limit (BR-005).
+     */
+    fun getByIds(ids: Collection<String>): List<KnownFinancialAccount> {
+        if (ids.isEmpty()) return emptyList()
+        return ids.distinct().chunked(SQLITE_MAX_PARAMS).flatMap { chunk -> dao.getByIds(chunk) }
+    }
+
+    /**
+     * Batch-scoped rejection PK lookup obeying SQLite's parameter limit (BR-005).
+     */
+    fun getRejectedIdsFor(ids: Collection<String>): Set<String> {
+        val rejDao = rejectedAccountDao ?: return emptySet()
+        if (ids.isEmpty()) return emptySet()
+        val found = mutableSetOf<String>()
+        for (chunk in ids.distinct().chunked(SQLITE_MAX_PARAMS)) {
+            found.addAll(rejDao.getByIds(chunk).map { it.id })
+        }
+        return found
+    }
 
     fun findByExact(
         institutionId: String?,
