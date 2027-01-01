@@ -986,6 +986,7 @@ fun ExpenseScreen() {
                                 val db = com.subhashrelangi.arctrackr.data.AppDatabase.getDatabase(context)
                                 db.expenseDao().clearAll()
                                 db.knownFinancialAccountDao().deleteAll()
+                                db.rejectedFinancialAccountDao().deleteAll()
                                 db.userCategoryRuleDao().deleteAll()
                                 db.merchantAliasDao().deleteAll()
                                 db.budgetDao().clearAll()

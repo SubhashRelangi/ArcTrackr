@@ -10,7 +10,8 @@ import com.subhashrelangi.arctrackr.engine.account.InstrumentType
  * for known financial accounts (Milestone 2 / Phase 1.10.2 Batch 1.1).
  */
 class KnownFinancialAccountRepository(
-    private val dao: KnownFinancialAccountDao
+    private val dao: KnownFinancialAccountDao,
+    private val rejectedAccountDao: RejectedFinancialAccountDao? = null
 ) {
 
     /**
@@ -28,6 +29,10 @@ class KnownFinancialAccountRepository(
      * - Preserves instrument type (never converts BANK_ACCOUNT to CARD or vice versa).
      */
     fun upsert(incoming: KnownFinancialAccount): KnownFinancialAccount = synchronized(PROCESS_WRITE_LOCK) {
+        // AID-006: Never allow automatic/inferred ingestion to recreate an explicitly rejected account.
+        if (incoming.source != AccountSource.USER_CONFIRMED && rejectedAccountDao?.isRejected(incoming.id) == true) {
+            throw IllegalStateException("Cannot automatically register explicitly rejected account ${incoming.id}")
+        }
         val existing = dao.getById(incoming.id)
         if (existing == null) {
             return@synchronized try {
@@ -154,4 +159,50 @@ class KnownFinancialAccountRepository(
     fun deleteById(id: String): Boolean = dao.deleteById(id) > 0
 
     fun deleteAll(): Int = dao.deleteAll()
+
+    // --- Persistent Account Rejection Registry (Room v14 / AID-006) ---
+
+    fun isRejected(id: String): Boolean = rejectedAccountDao?.isRejected(id) == true
+
+    fun isIdentityRejected(
+        institutionId: String?,
+        instrumentType: InstrumentType,
+        suffix: String
+    ): Boolean {
+        val dao = rejectedAccountDao ?: return false
+        val id = KnownFinancialAccount.generateId(institutionId, instrumentType, suffix)
+        return dao.isRejected(id)
+    }
+
+    fun getRejectedById(id: String): RejectedFinancialAccount? = rejectedAccountDao?.getById(id)
+
+    fun getAllRejected(): List<RejectedFinancialAccount> = rejectedAccountDao?.getAll().orEmpty()
+
+    fun getAllRejectedFlow(): kotlinx.coroutines.flow.Flow<List<RejectedFinancialAccount>> =
+        rejectedAccountDao?.getAllFlow() ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
+    fun getRejectedIds(): Set<String> = rejectedAccountDao?.getAllIds()?.toSet().orEmpty()
+
+    fun getRejectedCount(): Int = rejectedAccountDao?.getCount() ?: 0
+
+    fun recordRejection(rejection: RejectedFinancialAccount): RejectedFinancialAccount = synchronized(PROCESS_WRITE_LOCK) {
+        val dao = rejectedAccountDao
+            ?: throw IllegalStateException("RejectedFinancialAccountDao is required to record persistent account rejection")
+        dao.upsert(rejection)
+        rejection
+    }
+
+    fun recordRejectionIfAbsent(rejection: RejectedFinancialAccount): Boolean = synchronized(PROCESS_WRITE_LOCK) {
+        val dao = rejectedAccountDao ?: return@synchronized false
+        dao.insertIgnore(rejection) != -1L
+    }
+
+    fun removeRejection(id: String): Boolean = synchronized(PROCESS_WRITE_LOCK) {
+        val dao = rejectedAccountDao ?: return@synchronized false
+        dao.deleteById(id) > 0
+    }
+
+    fun deleteAllRejections(): Int = synchronized(PROCESS_WRITE_LOCK) {
+        rejectedAccountDao?.deleteAll() ?: 0
+    }
 }

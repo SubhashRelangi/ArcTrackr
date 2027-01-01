@@ -7,6 +7,7 @@ import com.subhashrelangi.arctrackr.data.Expense
 import com.subhashrelangi.arctrackr.data.ExpenseDao
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccount
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository
+import com.subhashrelangi.arctrackr.data.RejectedFinancialAccount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
@@ -242,6 +243,133 @@ class AccountReconciliationManager(
         }
 
         Result.success(unlinkedCount)
+    }
+
+    // --- Persistent Account Rejection & Explicit Restoration (Room v14 / AID-006) ---
+
+    fun getAllRejectedAccounts(): List<RejectedFinancialAccount> {
+        return knownAccountRepo.getAllRejected()
+    }
+
+    fun getAllRejectedAccountsFlow(): Flow<List<RejectedFinancialAccount>> {
+        return knownAccountRepo.getAllRejectedFlow()
+    }
+
+    /**
+     * Explicitly rejects a financial account:
+     * "I do not own this financial account. Do not automatically register or link this identity again."
+     *
+     * Atomically inside a Room transaction:
+     * 1. Validates identity specificity (refuses broad suffix-only rejection of unknown institutions).
+     * 2. Unlinks all referencing expenses while preserving transaction records, suffixes, and evidence.
+     * 3. Records canonical [RejectedFinancialAccount] tombstone (idempotent).
+     * 4. Deletes the account from `known_financial_accounts` (cascading observations/metadata per v13 FK).
+     *
+     * If any step fails, the entire transaction rolls back cleanly.
+     */
+    suspend fun rejectAccount(
+        accountId: String,
+        reason: String = RejectedFinancialAccount.REASON_USER_REJECTED
+    ): Result<Int> = runTransaction {
+        val account = knownAccountRepo.getById(accountId)
+            ?: return@runTransaction Result.failure(IllegalArgumentException("Account with id $accountId not found"))
+
+        val rejection = try {
+            RejectedFinancialAccount.fromAccount(account, reason = reason)
+        } catch (e: IllegalArgumentException) {
+            return@runTransaction Result.failure(e)
+        }
+
+        // 1. Unlink referencing expenses (preserves all transactions, suffixes, notes, evidence)
+        val unlinkedCount = expenseDao.clearAccountIdForAccount(accountId)
+
+        // 2. Record persistent rejection tombstone (idempotent)
+        knownAccountRepo.recordRejection(rejection)
+
+        // 3. Remove active account record
+        val deleted = knownAccountRepo.deleteById(accountId)
+        if (!deleted) {
+            throw IllegalStateException("Failed to delete rejected account $accountId from repository")
+        }
+
+        Result.success(unlinkedCount)
+    }
+
+    /**
+     * Records an explicit rejection for an identity even when not currently registered in the active table.
+     */
+    suspend fun rejectAccountIdentity(
+        institutionId: String?,
+        instrumentType: InstrumentType,
+        accountSuffix: String,
+        displayLabel: String? = null,
+        reason: String = RejectedFinancialAccount.REASON_USER_REJECTED
+    ): Result<RejectedFinancialAccount> = runTransaction {
+        val rejection = try {
+            RejectedFinancialAccount.create(
+                institutionId = institutionId,
+                instrumentType = instrumentType,
+                accountSuffix = accountSuffix,
+                reason = reason,
+                displayLabel = displayLabel
+            )
+        } catch (e: IllegalArgumentException) {
+            return@runTransaction Result.failure(e)
+        }
+
+        val existingActive = knownAccountRepo.getById(rejection.id)
+        if (existingActive != null) {
+            expenseDao.clearAccountIdForAccount(existingActive.id)
+            knownAccountRepo.deleteById(existingActive.id)
+        }
+        knownAccountRepo.recordRejection(rejection)
+        Result.success(rejection)
+    }
+
+    /**
+     * Explicitly restores a previously rejected financial account identity as [AccountSource.USER_CONFIRMED].
+     *
+     * Atomically inside a Room transaction:
+     * 1. Verifies the exact rejection record exists.
+     * 2. Removes ONLY that exact rejection record (preserving all others).
+     * 3. Creates/restores the canonical [KnownFinancialAccount] with HIGH / USER_CONFIRMED.
+     * 4. Never automatically reassigns historical expenses.
+     */
+    suspend fun restoreRejectedAccount(
+        rejectionId: String,
+        customInstitutionName: String? = null
+    ): Result<KnownFinancialAccount> = runTransaction {
+        val rejection = knownAccountRepo.getRejectedById(rejectionId)
+            ?: return@runTransaction Result.failure(IllegalArgumentException("Rejected account $rejectionId not found"))
+
+        val removed = knownAccountRepo.removeRejection(rejection.id)
+        if (!removed) {
+            return@runTransaction Result.failure(IllegalStateException("Failed to remove rejection for $rejectionId"))
+        }
+
+        val resolvedName = customInstitutionName?.trim()?.takeUnless { it.isBlank() }
+            ?: rejection.displayLabel?.takeUnless { it.isBlank() }
+            ?: CanonicalInstitutionRegistry.getById(rejection.institutionId)?.canonicalName
+            ?: WalletProviderRegistry.getProviderById(rejection.institutionId ?: "")?.canonicalName
+            ?: rejection.institutionId?.replaceFirstChar { it.uppercase() }
+            ?: "Account"
+
+        val restored = KnownFinancialAccount.create(
+            institutionId = rejection.institutionId,
+            institutionName = resolvedName,
+            accountSuffix = rejection.accountSuffix,
+            instrumentType = rejection.instrumentType,
+            confidence = IdentityConfidence.HIGH,
+            source = AccountSource.USER_CONFIRMED
+        )
+        Result.success(knownAccountRepo.upsert(restored))
+    }
+
+    /**
+     * Clears a rejection record without immediately recreating an active account record.
+     */
+    suspend fun unrejectOnly(rejectionId: String): Result<Boolean> = runTransaction {
+        Result.success(knownAccountRepo.removeRejection(rejectionId))
     }
 
     /**
