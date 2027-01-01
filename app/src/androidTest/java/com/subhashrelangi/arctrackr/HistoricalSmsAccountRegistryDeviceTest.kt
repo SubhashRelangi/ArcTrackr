@@ -57,7 +57,7 @@ class HistoricalSmsAccountRegistryDeviceTest {
             suffixEvidence = SuffixEvidenceKind.BODY_ACCOUNT
         )
 
-        val synced = synchronizer.synchronize(identity)
+        val synced = synchronizer.synchronize(identity, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
         assertNotNull(synced)
         assertEquals("hdfc_bank_account_9020", synced?.id)
 
@@ -92,8 +92,8 @@ class HistoricalSmsAccountRegistryDeviceTest {
             bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
 
-        synchronizer.synchronize(hdfc)
-        synchronizer.synchronize(apgb)
+        synchronizer.synchronize(hdfc, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
+        synchronizer.synchronize(apgb, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
 
         assertEquals(2, accountDao.getCount())
         val hdfcRecord = accountDao.getById("hdfc_bank_account_9020")
@@ -130,8 +130,8 @@ class HistoricalSmsAccountRegistryDeviceTest {
             bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
 
-        synchronizer.synchronize(hdfc1)
-        synchronizer.synchronize(hdfc2)
+        synchronizer.synchronize(hdfc1, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
+        synchronizer.synchronize(hdfc2, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
 
         assertEquals(2, accountDao.getCount())
         assertNotNull(accountDao.getById("hdfc_bank_account_9020"))
@@ -154,7 +154,7 @@ class HistoricalSmsAccountRegistryDeviceTest {
             confidence = IdentityConfidence.HIGH,
             bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
-        synchronizer.synchronize(identity)
+        synchronizer.synchronize(identity, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
 
         // Verify across independent DAO queries
         val record = accountDao.getById("sbi_bank_account_1234")

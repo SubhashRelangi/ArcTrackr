@@ -344,7 +344,7 @@ class FinancialAccountsDeviceTest {
             suffixEvidence = SuffixEvidenceKind.BODY_ACCOUNT
         )
 
-        val synced = synchronizer.synchronize(identity)
+        val synced = synchronizer.synchronize(identity, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
         assertNotNull(synced)
         assertEquals("hdfc_bank_account_9020", synced!!.id)
 

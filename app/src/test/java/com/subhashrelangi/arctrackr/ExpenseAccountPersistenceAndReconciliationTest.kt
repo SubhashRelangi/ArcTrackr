@@ -513,16 +513,17 @@ class ExpenseAccountPersistenceAndReconciliationTest {
             bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
 
-        val synced = synchronizer.synchronize(definitiveIdentity)
+        val synced = synchronizer.synchronize(definitiveIdentity, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
         assertNotNull(synced)
         assertEquals("hdfc_bank_account_9020", synced?.id)
 
-        // Step 3: Verify Expense.accountId was reassigned to the new definitive account
-        val updatedExpense = fakeExpenseDao.getExpenseById(e1.toInt())
-        assertEquals("hdfc_bank_account_9020", updatedExpense?.accountId)
+        // Step 3: Phase 1.10.2 Batch 1.1 (RCS-001) — Matching suffix alone must NEVER bulk-move
+        // historical expenses linked to unknown_bank_account_9020 or delete the source account.
+        val preservedExpense = fakeExpenseDao.getExpenseById(e1.toInt())
+        assertEquals("unknown_bank_account_9020", preservedExpense?.accountId)
 
-        // Step 4: Verify provisional unknown account was removed from registry
-        assertNull(accountRepo.getById("unknown_bank_account_9020"))
+        // Step 4: Provisional unknown account remains safely preserved for review/explicit merge.
+        assertNotNull(accountRepo.getById("unknown_bank_account_9020"))
     }
 
     // ==================================================
@@ -541,7 +542,7 @@ class ExpenseAccountPersistenceAndReconciliationTest {
 
         // Incoming definitive HDFC identity
         val definitiveIdentity = FinancialAccountIdentity("hdfc", "HDFC Bank", "9020", null, InstrumentType.BANK_ACCOUNT)
-        synchronizer.synchronize(definitiveIdentity)
+        synchronizer.synchronize(definitiveIdentity, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
 
         // Suffix is ambiguous across known institutions -> Unknown record is preserved to prevent corrupting links
         assertNotNull(accountRepo.getById(provisionalAccount.id))

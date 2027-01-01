@@ -214,7 +214,7 @@ class Phase1101AccountOwnershipDeviceTest {
             rawBody = "Paid Rs 200 using PhonePe Wallet at Store",
             sender = "VM-PHONEPE"
         )
-        synchronizer.synchronize(identity)
+        synchronizer.synchronize(identity, com.subhashrelangi.arctrackr.engine.account.AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
         val persisted = repository.getById("phonepe_wallet")!!
         assertEquals(AccountSource.USER_CONFIRMED, persisted.source)
         assertEquals(IdentityConfidence.HIGH, persisted.confidence)

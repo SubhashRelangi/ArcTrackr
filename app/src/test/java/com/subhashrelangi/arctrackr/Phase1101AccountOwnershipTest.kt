@@ -4,6 +4,7 @@ import com.subhashrelangi.arctrackr.data.AccountSource
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccount
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository
 import com.subhashrelangi.arctrackr.engine.account.AccountIdentityExtractor
+import com.subhashrelangi.arctrackr.engine.account.AccountRegistrationLifecycleOutcome
 import com.subhashrelangi.arctrackr.engine.account.FinancialAccountIdentity
 import com.subhashrelangi.arctrackr.engine.account.IdentityConfidence
 import com.subhashrelangi.arctrackr.engine.account.InstrumentType
@@ -521,7 +522,7 @@ class Phase1101AccountOwnershipTest {
         val body = "Paid Rs 150 to Starbucks using PhonePe Wallet"
         val validated = syntheticCandidate(body, "VM-PHONEPE", TransactionDirection.DEBIT)
         val identity = AccountIdentityExtractor.extractIdentity(validated, body, "VM-PHONEPE")
-        val synced = synchronizer.synchronize(identity)
+        val synced = synchronizer.synchronize(identity, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
         assertNull("SMS-inferred MEDIUM wallet must NOT auto-register without user confirmation", synced)
         assertEquals(0, repository.getCount())
     }
@@ -675,7 +676,7 @@ class Phase1101AccountOwnershipTest {
             confidence = IdentityConfidence.LOW,
             evidenceSource = "bank=CONFLICT;suffix=BODY_ACCOUNT"
         )
-        val synced = synchronizer.synchronize(conflictIdentity)
+        val synced = synchronizer.synchronize(conflictIdentity, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
         assertNull("Conflicting identity must NOT auto-register an account", synced)
         assertEquals(0, repository.getCount())
     }
@@ -690,7 +691,7 @@ class Phase1101AccountOwnershipTest {
             confidence = IdentityConfidence.LOW,
             evidenceSource = "bank=SENDER_HEADER;suffix=SUFFIX_AMBIGUOUS"
         )
-        val synced = synchronizer.synchronize(ambigIdentity)
+        val synced = synchronizer.synchronize(ambigIdentity, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
         assertNull("Ambiguous suffix identity must NOT auto-register an account", synced)
         assertEquals(0, repository.getCount())
     }
@@ -714,7 +715,8 @@ class Phase1101AccountOwnershipTest {
                 instrumentType = InstrumentType.BANK_ACCOUNT,
                 confidence = IdentityConfidence.MEDIUM,
                 evidenceSource = "bank=SENDER_HEADER;suffix=BODY_ACCOUNT"
-            )
+            ),
+            AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED
         )
         val persisted = repository.getById("ippb_bank_account_5566")!!
         assertEquals(AccountSource.USER_CONFIRMED, persisted.source)

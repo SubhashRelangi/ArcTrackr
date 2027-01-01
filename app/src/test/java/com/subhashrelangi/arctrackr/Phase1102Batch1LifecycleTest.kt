@@ -543,11 +543,13 @@ class Phase1102Batch1LifecycleTest {
         tasks.awaitAll()
 
         assertEquals("Exactly one logical expense must survive concurrent ingestion", 1, expenseDao.getCount())
-        assertTrue("Account registry must have at most 1 record for hdfc_bank_account_4321", accountRepo.getCount() <= 1)
+        assertEquals("Account registry must have exact 1 record for hdfc_bank_account_4321", 1, accountRepo.getCount())
         val saved = expenseDao.getAllExpensesList().single()
-        if (saved.accountId != null) {
-            assertNotNull("Expense accountId must exist in registry", accountRepo.getById(saved.accountId!!))
-        }
+        assertEquals("hdfc_bank_account_4321", saved.accountId)
+        assertEquals("4321", saved.accountSuffix)
+        val acct = accountRepo.getById("hdfc_bank_account_4321")!!
+        assertEquals(AccountSource.HISTORICAL_SMS, acct.source)
+        assertEquals(IdentityConfidence.HIGH, acct.confidence)
     }
 
     @Test
@@ -758,7 +760,7 @@ class Phase1102Batch1LifecycleTest {
             confidence = IdentityConfidence.MEDIUM,
             evidenceSource = "bank=BODY_EXPLICIT;suffix=BODY_ACCOUNT"
         )
-        assertNull("BODY_EXPLICIT neutral mention must NOT register via synchronizer", synchronizer.synchronize(neutral))
+        assertNull("BODY_EXPLICIT neutral mention must NOT register via synchronizer", synchronizer.synchronize(neutral, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED))
         assertEquals(0, accountRepo.getCount())
     }
 
@@ -772,7 +774,7 @@ class Phase1102Batch1LifecycleTest {
             confidence = IdentityConfidence.HIGH,
             evidenceSource = "bank=BODY_EXPLICIT;suffix=BODY_ACCOUNT"
         )
-        assertNull("BODY_EXPLICIT must NEVER bypass eligibility even with HIGH confidence", synchronizer.synchronize(spoofed))
+        assertNull("BODY_EXPLICIT must NEVER bypass eligibility even with HIGH confidence", synchronizer.synchronize(spoofed, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED))
         assertEquals(0, accountRepo.getCount())
     }
 

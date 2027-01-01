@@ -258,11 +258,13 @@ class Phase1102Batch1LifecycleDeviceTest {
         ).awaitAll()
 
         assertEquals(1, database.expenseDao().getCount())
-        assertTrue(database.knownFinancialAccountDao().getCount() <= 1)
+        assertEquals("Exact 1 eligible account must be registered (RCS-004)", 1, database.knownFinancialAccountDao().getCount())
         val saved = database.expenseDao().getAllExpensesList().single()
-        if (saved.accountId != null) {
-            assertNotNull("Expense accountId must exist in Room", database.knownFinancialAccountDao().getById(saved.accountId!!))
-        }
+        assertEquals("hdfc_bank_account_4321", saved.accountId)
+        assertEquals("4321", saved.accountSuffix)
+        val acct = database.knownFinancialAccountDao().getById("hdfc_bank_account_4321")!!
+        assertEquals(AccountSource.HISTORICAL_SMS, acct.source)
+        assertEquals(IdentityConfidence.HIGH, acct.confidence)
     }
 
     @Test

@@ -45,7 +45,7 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             suffixEvidence = SuffixEvidenceKind.BODY_ACCOUNT
         )
 
-        val result = synchronizer.synchronize(identity)
+        val result = synchronizer.synchronize(identity, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
 
         assertNotNull(result)
         assertEquals("hdfc_bank_account_9020", result?.id)
@@ -90,9 +90,9 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             bankEvidence = BankEvidenceKind.BODY_OWNER_CLAUSE
         )
 
-        synchronizer.synchronize(identity1)
-        synchronizer.synchronize(identity2)
-        synchronizer.synchronize(identity3)
+        synchronizer.synchronize(identity1, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
+        synchronizer.synchronize(identity2, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
+        synchronizer.synchronize(identity3, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
 
         assertEquals(1, repository.getCount())
         val saved = repository.getById("hdfc_bank_account_9020")
@@ -122,8 +122,8 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
 
-        synchronizer.synchronize(hdfc)
-        synchronizer.synchronize(apgb)
+        synchronizer.synchronize(hdfc, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
+        synchronizer.synchronize(apgb, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
 
         assertEquals(2, repository.getCount())
         assertNotNull(repository.getById("hdfc_bank_account_9020"))
@@ -152,8 +152,8 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
 
-        synchronizer.synchronize(acc1)
-        synchronizer.synchronize(acc2)
+        synchronizer.synchronize(acc1, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
+        synchronizer.synchronize(acc2, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
 
         assertEquals(2, repository.getCount())
         assertNotNull(repository.getById("hdfc_bank_account_9020"))
@@ -182,8 +182,8 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
 
-        synchronizer.synchronize(bankAccount)
-        synchronizer.synchronize(card)
+        synchronizer.synchronize(bankAccount, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
+        synchronizer.synchronize(card, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
 
         assertEquals(2, repository.getCount())
         assertNotNull(repository.getById("hdfc_bank_account_9020"))
@@ -205,7 +205,7 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             confidence = IdentityConfidence.LOW
         )
 
-        val result = synchronizer.synchronize(unknownAcc)
+        val result = synchronizer.synchronize(unknownAcc, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
 
         assertNull("Unknown institution must NOT auto-register an owned account", result)
         assertEquals(0, repository.getCount())
@@ -224,7 +224,7 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             instrumentType = InstrumentType.BANK_ACCOUNT
         )
 
-        val result = synchronizer.synchronize(noSuffixIdentity)
+        val result = synchronizer.synchronize(noSuffixIdentity, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
 
         assertNull("Should not synchronize identity without account suffix", result)
         assertEquals(0, repository.getCount())
@@ -288,12 +288,13 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             confidence = IdentityConfidence.HIGH,
             bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
-        synchronizer.synchronize(hdfcIdentity)
+        synchronizer.synchronize(hdfcIdentity, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
 
-        // Step 3: Verified outcome
-        assertEquals(1, repository.getCount())
+        // Step 3: Phase 1.10.2 Batch 1.1 (RCS-001) — Matching suffix alone must NEVER delete
+        // the pre-existing unknown account or silently bulk-reassign its historical transactions.
+        assertEquals(2, repository.getCount())
         assertNotNull("hdfc_bank_account_9020 must exist", repository.getById("hdfc_bank_account_9020"))
-        assertNull("unknown_bank_account_9020 must be reconciled and deleted", repository.getById("unknown_bank_account_9020"))
+        assertNotNull("unknown_bank_account_9020 must be preserved for user review", repository.getById("unknown_bank_account_9020"))
     }
 
     // ==================================================
@@ -335,7 +336,8 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
                 instrumentType = InstrumentType.BANK_ACCOUNT,
                 confidence = IdentityConfidence.HIGH,
                 bankEvidence = BankEvidenceKind.BODY_AND_SENDER
-            )
+            ),
+            AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED
         )
 
         // Suffix 9020 is ambiguous across APGB and HDFC: unknown record must NOT be arbitrarily deleted
@@ -363,7 +365,8 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
                 FinancialAccountIdentity(institutionId = null, accountSuffix = "9020"),
                 FinancialAccountIdentity(institutionId = "apgb", institutionName = "APG Bank", accountSuffix = "9020", instrumentType = InstrumentType.BANK_ACCOUNT, confidence = IdentityConfidence.HIGH, bankEvidence = BankEvidenceKind.BODY_AND_SENDER),
                 FinancialAccountIdentity(institutionId = "hdfc", institutionName = "HDFC Bank", accountSuffix = "9020", instrumentType = InstrumentType.BANK_ACCOUNT, confidence = IdentityConfidence.HIGH, bankEvidence = BankEvidenceKind.BODY_AND_SENDER)
-            )
+            ),
+            AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED
         )
         assertEquals(3, freshRepo.getCount())
         assertNotNull(freshRepo.getById("unknown_bank_account_9020"))
@@ -396,7 +399,7 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             confidence = IdentityConfidence.HIGH,
             bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
-        synchronizer.synchronize(upgraded)
+        synchronizer.synchronize(upgraded, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
 
         assertEquals(1, repository.getCount())
         val saved = repository.getById("hdfc_bank_account_9020")
@@ -416,7 +419,7 @@ class HistoricalSmsAccountRegistrySynchronizationTest {
             confidence = IdentityConfidence.HIGH,
             bankEvidence = BankEvidenceKind.BODY_AND_SENDER
         )
-        val result = synchronizer.synchronize(identity)
+        val result = synchronizer.synchronize(identity, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
 
         assertEquals(AccountSource.HISTORICAL_SMS, result?.source)
     }

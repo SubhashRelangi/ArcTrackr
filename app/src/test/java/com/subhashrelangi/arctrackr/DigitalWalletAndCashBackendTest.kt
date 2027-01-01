@@ -130,7 +130,7 @@ class DigitalWalletAndCashBackendTest {
             confidence = IdentityConfidence.HIGH
         )
 
-        val syncedWallet = synchronizer.synchronize(walletIdentity)
+        val syncedWallet = synchronizer.synchronize(walletIdentity, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
         assertNotNull(syncedWallet)
         assertEquals("paytm_wallet", syncedWallet!!.id)
         assertEquals(InstrumentType.WALLET, syncedWallet.instrumentType)
@@ -145,7 +145,7 @@ class DigitalWalletAndCashBackendTest {
             confidence = IdentityConfidence.HIGH
         )
 
-        val syncedCash = synchronizer.synchronize(cashIdentity)
+        val syncedCash = synchronizer.synchronize(cashIdentity, AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED)
         assertNotNull(syncedCash)
         assertEquals("cash_liquid", syncedCash!!.id)
         assertEquals(InstrumentType.CASH, syncedCash.instrumentType)
