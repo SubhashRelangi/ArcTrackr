@@ -521,6 +521,34 @@ interface ExpenseDao {
     @Query("SELECT COUNT(*) FROM expenses")
     suspend fun getCount(): Int
 
+    /**
+     * Bounded cursor-based pagination query for historical balance observation recovery
+     * (Phase 1.10.2 Batch 3 / AID-008). Uses primary key index (`id > :afterId`).
+     */
+    @Query("""
+        SELECT * FROM expenses
+        WHERE id > :afterId
+          AND accountId IS NOT NULL
+          AND isPending = 0
+          AND rawText IS NOT NULL
+          AND rawText != ''
+        ORDER BY id ASC
+        LIMIT :limit
+    """)
+    suspend fun getBalanceRecoveryBatch(afterId: Int, limit: Int): List<Expense>
+
+    @Query("SELECT MAX(id) FROM expenses")
+    suspend fun getMaxExpenseId(): Int?
+
+    @Query("""
+        SELECT COUNT(*) FROM expenses
+        WHERE accountId IS NOT NULL
+          AND isPending = 0
+          AND rawText IS NOT NULL
+          AND rawText != ''
+    """)
+    suspend fun getRecoverableExpenseCount(): Int
+
     @Query("DELETE FROM expenses")
     suspend fun clearAll(): Int
 }

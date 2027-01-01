@@ -555,6 +555,21 @@ fun ExpenseScreen() {
         }
     }
 
+    LaunchedEffect(database) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                com.subhashrelangi.arctrackr.engine.finance.HistoricalBalanceRecoveryManager.runStartupRecoveryIfNeeded(
+                    context = context.applicationContext,
+                    database = database
+                )
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                // Non-blocking startup recovery failure is retried automatically on next launch.
+            }
+        }
+    }
+
     LaunchedEffect(targetRouteFromIntent) {
         if (settingsRepo.isDemoMode()) {
             settingsRepo.setDemoMode(false)

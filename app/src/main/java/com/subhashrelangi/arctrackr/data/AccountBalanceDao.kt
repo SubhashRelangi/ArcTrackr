@@ -33,6 +33,24 @@ interface AccountBalanceDao {
     @Query("DELETE FROM account_balance_observations WHERE id = :id")
     suspend fun deleteObservationById(id: String): Int
 
+    /**
+     * Removes ONLY non-manual transaction-derived observations linked to [transactionId],
+     * preserving all explicit manual reconciliations (`MANUAL_OPENING`, `MANUAL_CORRECTION`).
+     */
+    @Query("""
+        DELETE FROM account_balance_observations
+        WHERE transactionId = :transactionId
+          AND balanceType NOT IN ('MANUAL_OPENING', 'MANUAL_CORRECTION')
+    """)
+    suspend fun deleteNonManualObservationsForTransaction(transactionId: Int): Int
+
+    @Query("""
+        DELETE FROM account_balance_observations
+        WHERE transactionId IN (:transactionIds)
+          AND balanceType NOT IN ('MANUAL_OPENING', 'MANUAL_CORRECTION')
+    """)
+    suspend fun deleteNonManualObservationsForTransactions(transactionIds: List<Int>): Int
+
     @Query("DELETE FROM account_balance_observations WHERE accountId = :accountId")
     suspend fun deleteObservationsForAccount(accountId: String): Int
 
