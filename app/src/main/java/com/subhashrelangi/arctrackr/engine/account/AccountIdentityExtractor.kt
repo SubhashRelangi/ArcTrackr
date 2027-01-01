@@ -16,222 +16,8 @@ import com.subhashrelangi.arctrackr.engine.pipeline.ValidatedTransactionCandidat
  */
 object AccountIdentityExtractor {
 
-    internal data class BankDefinition(
-        val id: String,
-        val canonicalName: String,
-        val bodyPatterns: List<Regex>,
-        val senderTokens: List<String>
-    )
-
-    internal val BANK_DEFINITIONS: List<BankDefinition> = listOf(
-        BankDefinition(
-            id = "hdfc",
-            canonicalName = "HDFC Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:HDFC\s*Bank|HDFCBK|HDFC)\b"""),
-                Regex("""(?i)[-–—]\s*HDFC(?:Bank|BK)?\b""")
-            ),
-            senderTokens = listOf("HDFCBK", "HDFC")
-        ),
-        BankDefinition(
-            id = "sbi",
-            canonicalName = "SBI",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:State\s+Bank\s+of\s+India|SBIINB|SBIUPI|SBI)\b"""),
-                Regex("""(?i)[-–—]\s*SBI\b""")
-            ),
-            senderTokens = listOf("SBIINB", "SBIUPI", "SBIPSG", "SBISMS", "SBINB", "SBI", "SBIBNK")
-        ),
-        BankDefinition(
-            id = "icici",
-            canonicalName = "ICICI Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:ICICI\s*Bank|ICICIB|ICICI)\b"""),
-                Regex("""(?i)[-–—]\s*ICICI\b""")
-            ),
-            senderTokens = listOf("ICICIB", "ICICI")
-        ),
-        BankDefinition(
-            id = "axis",
-            canonicalName = "Axis Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:Axis\s*Bank|AXISBK|Axis)\b"""),
-                Regex("""(?i)[-–—]\s*AXIS\b""")
-            ),
-            senderTokens = listOf("AXISBK", "AXIS")
-        ),
-        BankDefinition(
-            id = "kotak",
-            canonicalName = "Kotak Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:Kotak\s*(?:Mahindra)?(?:\s*Bank)?|KOTAKB)\b"""),
-                Regex("""(?i)[-–—]\s*KOTAK\b""")
-            ),
-            senderTokens = listOf("KOTAKB", "KOTAK")
-        ),
-        BankDefinition(
-            id = "pnb",
-            canonicalName = "PNB",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:Punjab\s+National\s+Bank|PNBSMS|PNB)\b"""),
-                Regex("""(?i)[-–—]\s*PNB\b""")
-            ),
-            senderTokens = listOf("PNBSMS", "PNB")
-        ),
-        BankDefinition(
-            id = "bob",
-            canonicalName = "Bank of Baroda",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:Bank\s+of\s+Baroda|BOBSMS|BOB)\b"""),
-                Regex("""(?i)[-–—]\s*BOB\b""")
-            ),
-            senderTokens = listOf("BOBSMS", "BARODA", "BOB")
-        ),
-        BankDefinition(
-            id = "canara",
-            canonicalName = "Canara Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:Canara\s*Bank|CANBNK|Canara)\b"""),
-                Regex("""(?i)[-–—]\s*CANARA\b""")
-            ),
-            senderTokens = listOf("CANBNK", "CANARA")
-        ),
-        BankDefinition(
-            id = "ippb",
-            canonicalName = "IPPB",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:India\s+Post(?:\s*Payments\s*Bank)?|IPPB)\b"""),
-                Regex("""(?i)[-–—]\s*IPPB\b""")
-            ),
-            senderTokens = listOf("IPPB", "IPPBMS", "IPBMSG")
-        ),
-        BankDefinition(
-            id = "apgb",
-            canonicalName = "APGBank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:APGBank|APGB)\b"""),
-                Regex("""(?i)[-–—]\s*APGB(?:ank)?\b""")
-            ),
-            senderTokens = listOf("APGB", "APGBANK")
-        ),
-        BankDefinition(
-            id = "union",
-            canonicalName = "Union Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:Union\s*Bank(?:\s*of\s*India)?|UNIONB)\b"""),
-                Regex("""(?i)[-–—]\s*UNIONB?\b""")
-            ),
-            senderTokens = listOf("UNIONB", "UNION", "UBIN")
-        ),
-        BankDefinition(
-            id = "indusind",
-            canonicalName = "IndusInd Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:IndusInd(?:\s*Bank)?|INDUSB)\b"""),
-                Regex("""(?i)[-–—]\s*INDUS(?:IND)?\b""")
-            ),
-            senderTokens = listOf("INDUSB", "INDUSIND")
-        ),
-        BankDefinition(
-            id = "yesbank",
-            canonicalName = "Yes Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:Yes\s*Bank|YESBNK)\b"""),
-                Regex("""(?i)[-–—]\s*YESBANK?\b""")
-            ),
-            senderTokens = listOf("YESBNK", "YESBANK")
-        ),
-        BankDefinition(
-            id = "idfc",
-            canonicalName = "IDFC FIRST Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:IDFC\s*(?:FIRST)?(?:\s*Bank)?|IDFCFB)\b"""),
-                Regex("""(?i)[-–—]\s*IDFC(?:FIRST)?\b""")
-            ),
-            senderTokens = listOf("IDFCFB", "IDFC")
-        ),
-        BankDefinition(
-            id = "federal",
-            canonicalName = "Federal Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:Federal\s*Bank|FEDBNK)\b"""),
-                Regex("""(?i)[-–—]\s*FEDERAL\b""")
-            ),
-            senderTokens = listOf("FEDBNK", "FEDERAL")
-        ),
-        BankDefinition(
-            id = "boi",
-            canonicalName = "Bank of India",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:Bank\s+of\s+India|BOISMS|BOI)\b"""),
-                Regex("""(?i)[-–—]\s*BOI\b""")
-            ),
-            senderTokens = listOf("BOISMS", "BOIIND", "BOI")
-        ),
-        BankDefinition(
-            id = "cbin",
-            canonicalName = "Central Bank of India",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:Central\s+Bank(?:\s*of\s*India)?|CBIN)\b"""),
-                Regex("""(?i)[-–—]\s*CBIN\b""")
-            ),
-            senderTokens = listOf("CBIN", "CENTRAL")
-        ),
-        BankDefinition(
-            id = "indianbank",
-            canonicalName = "Indian Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:Indian\s*Bank|INDBNK)\b"""),
-                Regex("""(?i)[-–—]\s*INDIANB\b""")
-            ),
-            senderTokens = listOf("INDBNK", "INDIANB")
-        ),
-        BankDefinition(
-            id = "rbl",
-            canonicalName = "RBL Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:RBL\s*Bank|RBLBNK|RBL)\b"""),
-                Regex("""(?i)[-–—]\s*RBL\b""")
-            ),
-            senderTokens = listOf("RBLBNK", "RBL")
-        ),
-        BankDefinition(
-            id = "jiopay",
-            canonicalName = "Jio Payments Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:Jio\s*Payments?\s*Bank|JioPay)\b"""),
-                Regex("""(?i)[-–—]\s*JioPay\b""")
-            ),
-            senderTokens = listOf("JIOPAY", "JIOBNK")
-        ),
-        BankDefinition(
-            id = "idbi",
-            canonicalName = "IDBI Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:IDBI\s*Bank|IDBIBK|IDBI)\b"""),
-                Regex("""(?i)[-–—]\s*IDBI(?:BK)?\b""")
-            ),
-            senderTokens = listOf("IDBIBK", "IDBI")
-        ),
-        BankDefinition(
-            id = "airtelpb",
-            canonicalName = "Airtel Payments Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:Airtel\s*Payments?\s*Bank|AIRTELPB)\b"""),
-                Regex("""(?i)[-–—]\s*Airtel\s*Payments?\s*Bank\b""")
-            ),
-            senderTokens = listOf("AIRTELPB")
-        ),
-        BankDefinition(
-            id = "paytmpb",
-            canonicalName = "Paytm Payments Bank",
-            bodyPatterns = listOf(
-                Regex("""(?i)\b(?:Paytm\s*Payments?\s*Bank|PAYTMB)\b"""),
-                Regex("""(?i)[-–—]\s*PAYTMB\b""")
-            ),
-            senderTokens = listOf("PAYTMB")
-        )
-    )
+    internal val BANK_DEFINITIONS: List<CanonicalInstitutionRegistry.InstitutionDefinition>
+        get() = CanonicalInstitutionRegistry.DEFINITIONS
 
     // Regex for card suffix in raw SMS body
     private val CARD_PATTERN = Regex(
@@ -268,10 +54,10 @@ object AccountIdentityExtractor {
         val struct = candidate.candidate
 
         // 0. Priority Zero: Digital Wallet Identification (Zero Suffix).
-        // EXT-018: Never misclassify Paytm Payments Bank (PAYTMB) SMS mentioning "balance" as Paytm Wallet!
-        val isPaymentsBankSender = sender?.uppercase()?.contains("PAYTMB") == true ||
-            sender?.uppercase()?.contains("AIRTELPB") == true
-        val walletProvider = if (isPaymentsBankSender) null else WalletProviderRegistry.findProviderFromText(rawBody, sender)
+        // AID-003: Require confirmed stored-value wallet transaction evidence and never assign
+        // auto-HIGH confidence from SMS text alone (must stay MEDIUM until user-confirmed).
+        // EXT-018: Never misclassify payments banks (PAYTMB, AIRTELPB, IPPB, JIOPAY) as wallets.
+        val walletProvider = WalletProviderRegistry.findConfirmedWalletTransaction(rawBody, sender)
         if (walletProvider != null && struct.cardSuffix.isNullOrBlank() && struct.accountSuffix.isNullOrBlank()) {
             val hasCardOrAccPattern = CARD_PATTERN.containsMatchIn(rawBody) || ACCOUNT_PATTERN.containsMatchIn(rawBody)
             if (!hasCardOrAccPattern) {
@@ -281,8 +67,8 @@ object AccountIdentityExtractor {
                     accountSuffix = null,
                     cardSuffix = null,
                     instrumentType = InstrumentType.WALLET,
-                    confidence = IdentityConfidence.HIGH,
-                    evidenceSource = "wallet=${walletProvider.id};body_explicit"
+                    confidence = IdentityConfidence.MEDIUM,
+                    evidenceSource = "wallet=${walletProvider.id};body_tx_inferred"
                 )
             }
         }
@@ -317,26 +103,33 @@ object AccountIdentityExtractor {
             }
         }
 
-        // If not a card, check for bank account
+        // If not a card, check for bank account (AID-004: owner-side suffix binding on multi-suffix SMS)
+        var isSuffixAmbiguous = false
         if (instrumentType == InstrumentType.UNKNOWN) {
-            // Priority C: Candidate already captured an account suffix
-            if (!struct.accountSuffix.isNullOrBlank()) {
-                instrumentType = InstrumentType.BANK_ACCOUNT
-                accountSuffix = safeSuffix(struct.accountSuffix)
-                suffixSource = "CANDIDATE_ACCOUNT"
-            }
-            // Priority D: Body explicitly indicates an account
-            else {
-                val accMatch = ACCOUNT_PATTERN.find(rawBody)
-                if (accMatch != null) {
-                    val rawSuffix = accMatch.groupValues[1]
-                    val safe = safeSuffix(rawSuffix)
-                    if (safe != null) {
-                        instrumentType = InstrumentType.BANK_ACCOUNT
-                        accountSuffix = safe
-                        suffixSource = "BODY_ACCOUNT"
-                    }
-                } else {
+            val resolvedOwnerSuffix = resolveOwnerAccountSuffix(rawBody, struct.direction)
+            when {
+                resolvedOwnerSuffix.isAmbiguous -> {
+                    instrumentType = InstrumentType.BANK_ACCOUNT
+                    accountSuffix = null
+                    suffixSource = "SUFFIX_AMBIGUOUS"
+                    isSuffixAmbiguous = true
+                }
+                resolvedOwnerSuffix.suffix != null && resolvedOwnerSuffix.fromMultiSuffixClause -> {
+                    instrumentType = InstrumentType.BANK_ACCOUNT
+                    accountSuffix = resolvedOwnerSuffix.suffix
+                    suffixSource = "OWNER_ACCOUNT_CLAUSE"
+                }
+                !struct.accountSuffix.isNullOrBlank() -> {
+                    instrumentType = InstrumentType.BANK_ACCOUNT
+                    accountSuffix = safeSuffix(struct.accountSuffix)
+                    suffixSource = "CANDIDATE_ACCOUNT"
+                }
+                resolvedOwnerSuffix.suffix != null -> {
+                    instrumentType = InstrumentType.BANK_ACCOUNT
+                    accountSuffix = resolvedOwnerSuffix.suffix
+                    suffixSource = "BODY_ACCOUNT"
+                }
+                else -> {
                     val maskedMatch = MASKED_ACCOUNT_PATTERN.findAll(rawBody).firstOrNull { m ->
                         val prefix = rawBody.substring(maxOf(0, m.range.first - 25), m.range.first + 1)
                         !NON_ACCOUNT_MASK_PREFIX.containsMatchIn(prefix)
@@ -353,30 +146,22 @@ object AccountIdentityExtractor {
             }
         }
 
-        // 2. Institution / Bank Extraction
-        var institutionId: String? = null
-        var institutionName: String? = null
-        var bankSource = "NONE"
-
+        // 2. Institution / Bank Extraction (AID-001, AID-002: unified, role-scoped, order-independent)
         val institutionText = if (funding) CardRepayment.fundingText(struct.rawContent ?: rawBody) else rawBody
+        val resolution = CanonicalInstitutionRegistry.resolve(
+            text = institutionText,
+            sender = sender,
+            direction = struct.direction
+        )
 
-        // Priority 1: Explicit bank match in SMS body
-        for (bank in BANK_DEFINITIONS) {
-            if (bank.bodyPatterns.any { it.containsMatchIn(institutionText) }) {
-                institutionId = bank.id
-                institutionName = bank.canonicalName
-                bankSource = "BODY_EXPLICIT"
-                break
-            }
-        }
+        var institutionId: String? = resolution.institutionId
+        var institutionName: String? = resolution.institutionName
+        var bankSource: String = resolution.evidenceSource
+        val hasConflict = resolution.hasConflict
 
-        // Priority 2: Pre-extracted bank from candidate if not found in body
-        if (institutionName == null && !struct.bank.isNullOrBlank()) {
-            val matchedBank = BANK_DEFINITIONS.firstOrNull { bank ->
-                bank.canonicalName.equals(struct.bank, ignoreCase = true) ||
-                        bank.id.equals(struct.bank, ignoreCase = true) ||
-                        bank.senderTokens.any { it.equals(struct.bank, ignoreCase = true) }
-            }
+        // Fallback to candidate.bank ONLY when no conflict occurred and canonical resolver found nothing
+        if (!hasConflict && institutionName == null && !struct.bank.isNullOrBlank()) {
+            val matchedBank = CanonicalInstitutionRegistry.findByNameOrToken(struct.bank)
             if (matchedBank != null) {
                 institutionId = matchedBank.id
                 institutionName = matchedBank.canonicalName
@@ -388,24 +173,12 @@ object AccountIdentityExtractor {
             }
         }
 
-        // Priority 3: Recognized Bank Sender as supporting evidence
-        if (institutionName == null && !sender.isNullOrBlank()) {
-            val cleanSender = sender.substringAfter("-").trim().uppercase()
-            val matchedBank = BANK_DEFINITIONS.firstOrNull { bank ->
-                bank.senderTokens.any { token -> cleanSender.contains(token) }
-            }
-            if (matchedBank != null) {
-                institutionId = matchedBank.id
-                institutionName = matchedBank.canonicalName
-                bankSource = "SENDER_HEADER"
-            }
-        }
-
         // 3. Identity Confidence Assessment
         val hasInst = !institutionName.isNullOrBlank()
         val hasSuffix = !accountSuffix.isNullOrBlank() || !cardSuffix.isNullOrBlank()
 
         val confidence = when {
+            hasConflict || isSuffixAmbiguous -> IdentityConfidence.LOW
             hasInst && hasSuffix -> IdentityConfidence.HIGH
             hasInst || hasSuffix -> IdentityConfidence.MEDIUM
             else -> IdentityConfidence.UNKNOWN
@@ -439,18 +212,85 @@ object AccountIdentityExtractor {
         }
     }
 
+    private data class OwnerSuffixResolution(
+        val suffix: String? = null,
+        val isAmbiguous: Boolean = false,
+        val fromMultiSuffixClause: Boolean = false
+    )
+
+    private fun resolveOwnerAccountSuffix(
+        rawBody: String,
+        direction: TransactionDirection
+    ): OwnerSuffixResolution {
+        data class FoundSuffix(val suffix: String, val start: Int)
+        val matches = ACCOUNT_PATTERN.findAll(rawBody).mapNotNull { m ->
+            val prefix = rawBody.substring(maxOf(0, m.range.first - 25), m.range.first)
+            if (NON_ACCOUNT_MASK_PREFIX.containsMatchIn(prefix)) return@mapNotNull null
+            val safe = safeSuffix(m.groupValues[1]) ?: return@mapNotNull null
+            FoundSuffix(safe, m.range.first)
+        }.toList()
+
+        if (matches.isEmpty()) return OwnerSuffixResolution()
+        val distinct = matches.map { it.suffix }.distinct()
+        if (distinct.size == 1) return OwnerSuffixResolution(suffix = distinct.first())
+
+        // Multiple distinct account suffixes: bind strictly to the owner-side clause (AID-004)
+        val ownerMatches = matches.filter { found ->
+            val rawBefore = rawBody.substring(maxOf(0, found.start - 60), found.start)
+            val rawAfter = rawBody.substring(found.start, minOf(rawBody.length, found.start + 45))
+            val boundary = rawBefore.indexOfLast { it == '.' || it == '\n' || it == ';' }
+            val clause = if (boundary >= 0) rawBefore.substring(boundary + 1) else rawBefore
+            val pivot = Regex("""(?i)\b(?:beneficiary|payee|recipient|remitter|sender|transferred\s+to|sent\s+to|paid\s+to|credited\s+to|received\s+from|from\s+your|into\s+your|to\s+your|in\s+your|debited\s+from|from|to|between)\b""")
+                .findAll(clause).lastOrNull()
+            val roleCue = if (pivot != null) pivot.value.lowercase() else ""
+            when (direction) {
+                TransactionDirection.DEBIT -> {
+                    val hasExplicitOwnerPrefix = roleCue == "from your" || roleCue == "debited from" || roleCue == "from"
+                    val isSubjectOwner = roleCue.isEmpty() &&
+                        Regex("""(?i)\b(?:debited|withdrawn|deducted|charged|spent|paid)\b""").containsMatchIn(rawAfter)
+                    val isYourSubject = roleCue.isEmpty() &&
+                        Regex("""(?i)\byour\s*$""").containsMatchIn(clause)
+                    hasExplicitOwnerPrefix || isSubjectOwner || isYourSubject
+                }
+                TransactionDirection.CREDIT -> {
+                    val hasExplicitOwnerPrefix = roleCue == "credited to" || roleCue == "into your" || roleCue == "to your" || roleCue == "in your"
+                    val isSubjectOwner = roleCue.isEmpty() &&
+                        Regex("""(?i)\b(?:credited|deposited|received)\b""").containsMatchIn(rawAfter)
+                    val isYourSubject = roleCue.isEmpty() &&
+                        Regex("""(?i)\byour\s*$""").containsMatchIn(clause)
+                    hasExplicitOwnerPrefix || isSubjectOwner || isYourSubject
+                }
+                TransactionDirection.UNKNOWN -> false
+            }
+        }.map { it.suffix }.distinct()
+
+        return when (ownerMatches.size) {
+            1 -> OwnerSuffixResolution(suffix = ownerMatches.first(), fromMultiSuffixClause = true)
+            else -> OwnerSuffixResolution(suffix = null, isAmbiguous = true, fromMultiSuffixClause = true)
+        }
+    }
+
     /**
-     * Deterministically extracts canonical bank name from free-form text snippets (e.g. note or rawText).
+     * Deterministically resolves canonical institution name from free-form text using role-scoped
+     * evidence via [CanonicalInstitutionRegistry].
      */
     fun extractBankFromText(vararg texts: String?): String? {
         val combined = texts.filterNotNull().joinToString(" ")
         if (combined.isBlank()) return null
-        for (bank in BANK_DEFINITIONS) {
-            if (bank.bodyPatterns.any { it.containsMatchIn(combined) }) {
-                return bank.canonicalName
-            }
-        }
-        return null
+        return CanonicalInstitutionRegistry.resolve(combined, sender = null).institutionName
+    }
+
+    /**
+     * Exposes order-independent canonical resolution for verification and diagnostics.
+     */
+    internal fun resolveInstitutionFromText(
+        text: String?,
+        sender: String? = null,
+        reverseRegistry: Boolean = false
+    ): InstitutionResolution {
+        val defs = if (reverseRegistry) CanonicalInstitutionRegistry.DEFINITIONS.reversed()
+        else CanonicalInstitutionRegistry.DEFINITIONS
+        return CanonicalInstitutionRegistry.resolve(text, sender, definitions = defs)
     }
 
     const val UNIDENTIFIED_GROUP_ID = "unidentified_account"

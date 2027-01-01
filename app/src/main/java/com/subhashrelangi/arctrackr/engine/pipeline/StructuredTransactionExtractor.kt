@@ -2023,65 +2023,20 @@ object StructuredTransactionExtractor {
         userAccounts: List<UserAccountContext> = emptyList(),
         accountSuffix: String? = null
     ): String? {
-        // 1. User Account Context
+        // 1. User Account Context (explicit owner mapping)
         if (accountSuffix != null && userAccounts.isNotEmpty()) {
             val matched = userAccounts.firstOrNull { it.matchesAccountSuffix(accountSuffix) }
             if (!matched?.bankName.isNullOrBlank()) {
-                return normalizeBankName(matched?.bankName!!)
+                return CanonicalInstitutionRegistry.findByNameOrToken(matched?.bankName)?.canonicalName
+                    ?: matched?.bankName
             }
         }
 
-        // 2. Trailing hyphen/dash suffix: e.g. "-IPPB", "-SBI", "-APGBank", ".-IPPB" (strip URLs first to prevent matching URL path slugs)
-        val textWithoutUrls = NotificationNormalizer.stripUrls(text)
-        val suffixMatch = Regex("""(?i)[-–—]\s*([A-Za-z0-9]{2,15}(?:Bank|BK)?)\s*[.]?\s*$""").find(textWithoutUrls)
-        if (suffixMatch != null) {
-            val raw = suffixMatch.groupValues[1].trim()
-            if (isValidBankToken(raw)) return normalizeBankName(raw)
-        }
-
-        // 3. "thru <Bank>" e.g. "thru IPPB"
-        val thruMatch = Regex("""(?i)\bthru\s+([A-Za-z0-9]{2,15})\b""").find(textWithoutUrls)
-        if (thruMatch != null) {
-            val raw = thruMatch.groupValues[1].trim()
-            if (isValidBankToken(raw)) return normalizeBankName(raw)
-        }
-
-        // 4. Any hyphenated bank code in text: e.g. "-IPPB", "-SBI", "-APGBank"
-        val anyHyphenMatch = Regex("""(?i)[-–—](IPPB|SBI|APGBank|APGB|HDFC|ICICI|AXIS|PNB|BOB|KOTAK|CANARA|UNIONB|UBIN|BOISMS|BOI|INDBNK|INDIANB|FEDBNK|IDBI|IDBIBK|AIRTELPB|PAYTMB)\b""").find(textWithoutUrls)
-        if (anyHyphenMatch != null) {
-            return normalizeBankName(anyHyphenMatch.groupValues[1])
-        }
-
-        // 5. Sender / Header (e.g. "AD-IPPB", "SBIUPI", "VK-SBI", "APGB", "APGBank")
-        if (!sender.isNullOrBlank()) {
-            val cleanSender = sender.substringAfter("-").trim()
-            for (candidate in listOf("IPPB", "IPBMSG", "SBI", "APGBank", "APGB", "HDFC", "ICICI", "AXIS", "PNB", "BOB", "KOTAK", "CANARA", "UNIONB", "UBIN", "BOISMS", "BOI", "INDBNK", "INDIANB", "FEDBNK", "IDBI", "AIRTELPB", "PAYTMB")) {
-                if (cleanSender.contains(candidate, ignoreCase = true)) {
-                    return normalizeBankName(candidate)
-                }
-            }
-        }
+        // 2. Unified role-scoped, order-independent institution resolution (AID-001, AID-002)
+        val resolution = CanonicalInstitutionRegistry.resolve(text = text, sender = sender)
+        if (resolution.hasConflict) return null
+        if (resolution.institutionName != null) return resolution.institutionName
 
         return null
-    }
-
-    private fun normalizeBankName(raw: String): String {
-        return when {
-            raw.equals("APGBank", ignoreCase = true) -> "APGBank"
-            raw.equals("APGB", ignoreCase = true) -> "APGB"
-            raw.equals("IPBMSG", ignoreCase = true) -> "IPPB"
-            else -> raw.uppercase()
-        }
-    }
-
-    private fun isValidBankToken(token: String): Boolean {
-        val lower = token.lowercase()
-        val noise = setOf(
-            "sms", "otp", "call", "info", "team", "app", "alert", "care", "help",
-            "bills", "bill", "recharge", "plan", "pack", "status", "order", "mobile",
-            "payment", "update", "track", "link", "click", "web", "online",
-            "upi", "imps", "neft", "rtgs", "atm", "pos", "card", "netbanking"
-        )
-        return token.length in 2..15 && lower !in noise
     }
 }
