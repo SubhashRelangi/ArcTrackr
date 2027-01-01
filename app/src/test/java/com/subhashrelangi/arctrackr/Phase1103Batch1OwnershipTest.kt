@@ -294,8 +294,12 @@ class Phase1103Batch1OwnershipTest {
         assertTrue(collPreview.isBlocked)
         assertEquals(AccountManagementErrorCode.IDENTITY_CONFLICT, collPreview.errorCode)
 
-        // Non-colliding correction succeeds and moves expense link cleanly.
-        val ok = service.correctAccountIdentity(src.id, "apgb", "APGBank", InstrumentType.BANK_ACCOUNT, "5050")
+        // Non-colliding correction succeeds and moves expense link cleanly (UI-SAFE-002: mandatory preview).
+        val okPreview = service.previewIdentityCorrection(src.id, "apgb", "APGBank", InstrumentType.BANK_ACCOUNT, "5050").getOrThrow()
+        val ok = service.correctAccountIdentity(
+            src.id, "apgb", "APGBank", InstrumentType.BANK_ACCOUNT, "5050",
+            expectedPreview = okPreview
+        )
         assertTrue(ok.isSuccess)
         assertEquals(ok.getOrThrow().id, expenseDao.getExpenseById(txId)!!.accountId)
         assertNull(accountRepo.getById(src.id))

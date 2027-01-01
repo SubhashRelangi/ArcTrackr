@@ -110,13 +110,21 @@ class Phase1103Batch11RedEvidenceDeviceTest {
             )
         )
 
+        val corrPreview = service.previewIdentityCorrection(
+            sourceAccountId = src.id,
+            newInstitutionId = "apgb",
+            newInstitutionName = "APGBank",
+            newInstrumentType = InstrumentType.BANK_ACCOUNT,
+            newAccountSuffix = "5050"
+        ).getOrThrow()
         val res = service.correctAccountIdentity(
             sourceAccountId = src.id,
             newInstitutionId = "apgb",
             newInstitutionName = "APGBank",
             newInstrumentType = InstrumentType.BANK_ACCOUNT,
             newAccountSuffix = "5050",
-            confirmManualDataImpact = true
+            confirmManualDataImpact = true,
+            expectedPreview = corrPreview
         )
         assertTrue(res.isSuccess)
         val correctedId = res.getOrThrow().id

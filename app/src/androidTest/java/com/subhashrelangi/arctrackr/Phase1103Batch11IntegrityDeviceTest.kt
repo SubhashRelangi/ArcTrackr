@@ -117,7 +117,12 @@ class Phase1103Batch11IntegrityDeviceTest {
         val recon = AccountReconciliationManager(db.expenseDao(), repo, database = db, accountBalanceDao = badBalDao)
         val service = AccountOwnershipService(db.expenseDao(), repo, recon, badBalDao, db)
 
-        val res = service.correctAccountIdentity(src.id, "apgb", "APGBank", InstrumentType.BANK_ACCOUNT, "5050", confirmManualDataImpact = true)
+        val corrPreview = service.previewIdentityCorrection(src.id, "apgb", "APGBank", InstrumentType.BANK_ACCOUNT, "5050").getOrThrow()
+        val res = service.correctAccountIdentity(
+            src.id, "apgb", "APGBank", InstrumentType.BANK_ACCOUNT, "5050",
+            confirmManualDataImpact = true,
+            expectedPreview = corrPreview
+        )
         assertTrue(res.isFailure)
         db.close()
 
@@ -152,7 +157,12 @@ class Phase1103Batch11IntegrityDeviceTest {
         val recon = AccountReconciliationManager(db.expenseDao(), repo, database = db, accountBalanceDao = db.accountBalanceDao())
         val service = AccountOwnershipService(db.expenseDao(), repo, recon, db.accountBalanceDao(), db)
 
-        val res = service.correctAccountIdentity(src.id, "apgb", "APGBank", InstrumentType.BANK_ACCOUNT, "6060", confirmManualDataImpact = true)
+        val corrPreview = service.previewIdentityCorrection(src.id, "apgb", "APGBank", InstrumentType.BANK_ACCOUNT, "6060").getOrThrow()
+        val res = service.correctAccountIdentity(
+            src.id, "apgb", "APGBank", InstrumentType.BANK_ACCOUNT, "6060",
+            confirmManualDataImpact = true,
+            expectedPreview = corrPreview
+        )
         assertTrue(res.isFailure)
         db.close()
 
@@ -189,19 +199,26 @@ class Phase1103Batch11IntegrityDeviceTest {
         ).toInt()
 
         // Zero eligible selection must NOT upgrade a2 to USER_CONFIRMED!
-        val zeroRes = service.bulkReassignTransactions(listOf(txAlready), a2.id, eligibleOnly = true)
+        val zeroPrev = service.previewBulkReassignment(listOf(txAlready), a2.id, eligibleOnly = true).getOrThrow()
+        val zeroRes = service.bulkReassignTransactions(listOf(txAlready), a2.id, expectedPreview = zeroPrev, eligibleOnly = true)
         assertEquals(0, zeroRes.getOrThrow())
         assertEquals(AccountSource.HISTORICAL_SMS, repo.getById(a2.id)!!.source)
 
         // Default all-or-nothing rejects mixed (txOk + txConflict + txAlready)
-        val prevMixed = service.previewBulkReassignment(listOf(txOk, txConflict, txAlready), a2.id).getOrThrow()
+        val prevMixed = service.previewBulkReassignment(listOf(txOk, txConflict, txAlready), a2.id, eligibleOnly = false).getOrThrow()
         assertEquals(listOf(txOk), prevMixed.eligibleExpenseIds)
         assertTrue(txConflict in prevMixed.conflictingExpenseIds)
         assertTrue(service.bulkReassignTransactions(listOf(txOk, txConflict, txAlready), a2.id, prevMixed, eligibleOnly = false).isFailure)
         assertEquals(a1.id, db.expenseDao().getExpenseById(txOk)!!.accountId)
 
-        // Explicit eligibleOnly = true moves ONLY txOk and leaves txConflict untouched!
-        val okPartial = service.bulkReassignTransactions(listOf(txOk, txConflict, txAlready), a2.id, prevMixed, eligibleOnly = true)
+        // UI-SAFE-001: Switching eligibleOnly from false -> true without a fresh preview MUST fail with STALE_PREVIEW!
+        val policyMismatch = service.bulkReassignTransactions(listOf(txOk, txConflict, txAlready), a2.id, prevMixed, eligibleOnly = true)
+        assertTrue(policyMismatch.isFailure)
+        assertEquals(AccountManagementErrorCode.STALE_PREVIEW, (policyMismatch.exceptionOrNull() as AccountManagementException).code)
+
+        // Explicit refreshed preview with eligibleOnly = true moves ONLY txOk and leaves txConflict untouched!
+        val prevEligibleOnly = service.previewBulkReassignment(listOf(txOk, txConflict, txAlready), a2.id, eligibleOnly = true).getOrThrow()
+        val okPartial = service.bulkReassignTransactions(listOf(txOk, txConflict, txAlready), a2.id, prevEligibleOnly, eligibleOnly = true)
         assertEquals(1, okPartial.getOrThrow())
         assertEquals(a2.id, db.expenseDao().getExpenseById(txOk)!!.accountId)
         assertEquals(a1.id, db.expenseDao().getExpenseById(txConflict)!!.accountId)
@@ -216,7 +233,8 @@ class Phase1103Batch11IntegrityDeviceTest {
             Expense(amount = 75.0, merchant = "Ex", type = "Debit", dateMillis = decMillis + 3000L,
                 notificationKey = "k_ex", accountId = a1.id, accountSuffix = "1111", source = "SMS_HISTORY")
         ).toInt()
-        assertTrue(badSvc.bulkReassignTransactions(listOf(txExtra), a2.id).isFailure)
+        val extraPrev = badSvc.previewBulkReassignment(listOf(txExtra), a2.id).getOrThrow()
+        assertTrue(badSvc.bulkReassignTransactions(listOf(txExtra), a2.id, expectedPreview = extraPrev).isFailure)
         assertEquals(a1.id, db.expenseDao().getExpenseById(txExtra)!!.accountId)
         db.close()
     }
