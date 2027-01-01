@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -150,9 +152,14 @@ fun ArcConfirmationBottomSheet(
     confirmText: String = "Confirm",
     cancelText: String = "Cancel",
     icon: ImageVector = Icons.Outlined.DeleteOutline,
-    iconColor: Color = Color(0xFFDC2626),
+    iconColor: Color = ArcColors.Danger,
     confirmColor: Color? = null,
     isDestructive: Boolean = true,
+    isSubmitting: Boolean = false,
+    errorMessage: String? = null,
+    dismissOnConfirm: Boolean = true,
+    retryText: String? = null,
+    onRetry: (() -> Unit)? = null,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit = {},
     onDismissRequest: () -> Unit = onDismiss
@@ -160,9 +167,10 @@ fun ArcConfirmationBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val effectiveDismiss = if (onDismissRequest != onDismiss && onDismiss == {}) onDismissRequest else onDismiss
     val effectiveMessage = if (message.isNotBlank()) message else description
+    val resolvedConfirmColor = confirmColor ?: (if (isDestructive) ArcColors.Danger else ArcColors.Primary)
 
     ModalBottomSheet(
-        onDismissRequest = effectiveDismiss,
+        onDismissRequest = { if (!isSubmitting) effectiveDismiss() },
         sheetState = sheetState,
         containerColor = ArcColors.SurfaceElevated,
         windowInsets = WindowInsets(0, 0, 0, 0),
@@ -221,18 +229,37 @@ fun ArcConfirmationBottomSheet(
                 lineHeight = 19.sp
             )
 
+            if (!errorMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = ArcColors.DangerContainer,
+                    border = BorderStroke(1.dp, ArcColors.DangerBorder)
+                ) {
+                    Text(
+                        text = errorMessage,
+                        color = ArcColors.Danger,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(22.dp))
 
-            // Action Buttons (Cancel / Confirm)
+            // Action Buttons (Cancel / Confirm or Retry)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
                     onClick = effectiveDismiss,
+                    enabled = !isSubmitting,
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, ArcColors.Border)
                 ) {
@@ -246,23 +273,44 @@ fun ArcConfirmationBottomSheet(
 
                 Button(
                     onClick = {
-                        onConfirm()
-                        effectiveDismiss()
+                        if (isSubmitting) return@Button
+                        if (onRetry != null && !retryText.isNullOrBlank() && !errorMessage.isNullOrBlank()) {
+                            onRetry()
+                        } else {
+                            onConfirm()
+                            if (dismissOnConfirm) {
+                                effectiveDismiss()
+                            }
+                        }
                     },
+                    enabled = !isSubmitting,
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = confirmColor ?: (if (isDestructive) Color(0xFFDC2626) else ArcColors.Primary)
+                        containerColor = resolvedConfirmColor
                     )
                 ) {
-                    Text(
-                        text = confirmText,
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    if (isSubmitting) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .semantics { contentDescription = "Processing" }
+                        )
+                    } else {
+                        val buttonLabel = if (onRetry != null && !retryText.isNullOrBlank() && !errorMessage.isNullOrBlank()) {
+                            retryText
+                        } else confirmText
+                        Text(
+                            text = buttonLabel,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }

@@ -65,8 +65,8 @@ fun ArcTrackrHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(52.dp)
-            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+            .heightIn(min = 52.dp)
+            .padding(horizontal = horizontalPadding, vertical = if (verticalPadding > 0.dp) verticalPadding else 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
