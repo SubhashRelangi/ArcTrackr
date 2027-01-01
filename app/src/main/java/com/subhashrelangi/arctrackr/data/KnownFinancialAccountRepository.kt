@@ -1,23 +1,22 @@
 package com.subhashrelangi.arctrackr.data
 
+import android.database.sqlite.SQLiteConstraintException
 import com.subhashrelangi.arctrackr.engine.account.AccountIdentityExtractor
 import com.subhashrelangi.arctrackr.engine.account.IdentityConfidence
 import com.subhashrelangi.arctrackr.engine.account.InstrumentType
 
 /**
  * Repository providing persistent management and deterministic merging
- * for known financial accounts (Milestone 2).
+ * for known financial accounts (Milestone 2 / Phase 1.10.2 Batch 1.1).
  */
 class KnownFinancialAccountRepository(
     private val dao: KnownFinancialAccountDao
 ) {
 
-    private val writeLock = Any()
-
     /**
      * Upserts a known financial account.
      *
-     * Thread-safe and atomic for concurrent ingestion paths.
+     * Thread-safe and atomic across ALL repository instances in the process (RCS-004).
      * If an account with the same canonical ID exists:
      * - Preserves stable ID.
      * - Preserves createdAt timestamp.
@@ -28,11 +27,23 @@ class KnownFinancialAccountRepository(
      * - Does NOT overwrite good metadata with null/unknown.
      * - Preserves instrument type (never converts BANK_ACCOUNT to CARD or vice versa).
      */
-    fun upsert(incoming: KnownFinancialAccount): KnownFinancialAccount = synchronized(writeLock) {
+    fun upsert(incoming: KnownFinancialAccount): KnownFinancialAccount = synchronized(PROCESS_WRITE_LOCK) {
         val existing = dao.getById(incoming.id)
         if (existing == null) {
-            dao.insert(incoming)
-            return@synchronized incoming
+            return@synchronized try {
+                dao.insert(incoming)
+                incoming
+            } catch (_: SQLiteConstraintException) {
+                // Concurrent cross-process or direct DAO insert beat us: re-read and merge safely.
+                val raced = dao.getById(incoming.id) ?: throw IllegalStateException("Concurrent constraint conflict without existing row for ${incoming.id}")
+                if (raced.source == AccountSource.USER_CONFIRMED && incoming.source != AccountSource.USER_CONFIRMED) {
+                    raced
+                } else {
+                    val merged = mergeAccounts(raced, incoming)
+                    dao.update(merged)
+                    merged
+                }
+            }
         }
 
         // Never let inferred evidence overwrite, downgrade, or mutate a USER_CONFIRMED account.
@@ -43,6 +54,11 @@ class KnownFinancialAccountRepository(
         val merged = mergeAccounts(existing, incoming)
         dao.update(merged)
         merged
+    }
+
+    companion object {
+        // RCS-004: Process-wide lock shared across all repository instances.
+        private val PROCESS_WRITE_LOCK = Any()
     }
 
     private fun mergeAccounts(
