@@ -401,6 +401,50 @@ interface ExpenseDao {
     @Query("UPDATE expenses SET accountId = :accountId, accountSuffix = :accountSuffix WHERE id = :id")
     suspend fun updateAccountMetadata(id: Int, accountId: String?, accountSuffix: String?): Int
 
+    /**
+     * Atomic conditional backfill link (Phase 1.10.2 Batch 2 / RCS-005).
+     * Never overwrites an intervening manual assignment, never links a nonexistent account,
+     * and never links an explicitly rejected account.
+     */
+    @Query("""
+        UPDATE expenses
+        SET accountId = :accountId,
+            accountSuffix = :accountSuffix
+        WHERE id = :id
+          AND accountId IS NULL
+          AND EXISTS (
+              SELECT 1
+              FROM known_financial_accounts
+              WHERE id = :accountId
+          )
+          AND NOT EXISTS (
+              SELECT 1
+              FROM rejected_financial_accounts
+              WHERE id = :accountId
+          )
+    """)
+    suspend fun linkAccountIfUnassignedAndEligible(
+        id: Int,
+        accountId: String,
+        accountSuffix: String?
+    ): Int
+
+    /**
+     * Atomic conditional suffix-only metadata backfill (Phase 1.10.2 Batch 2 / RCS-005).
+     * Never clears an intervening manual account assignment or overwrites a newer suffix.
+     */
+    @Query("""
+        UPDATE expenses
+        SET accountSuffix = :accountSuffix
+        WHERE id = :id
+          AND accountId IS NULL
+          AND accountSuffix IS NULL
+    """)
+    suspend fun updateAccountSuffixIfUnassigned(
+        id: Int,
+        accountSuffix: String
+    ): Int
+
     @Query("UPDATE expenses SET accountId = :newAccountId WHERE accountId = :oldAccountId")
     suspend fun reassignAccountId(oldAccountId: String, newAccountId: String): Int
 

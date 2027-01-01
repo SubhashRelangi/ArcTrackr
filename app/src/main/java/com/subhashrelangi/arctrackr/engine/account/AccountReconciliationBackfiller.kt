@@ -104,6 +104,10 @@ class AccountReconciliationBackfiller(
         account: KnownFinancialAccount,
         balDao: AccountBalanceDao
     ): Int {
+        // AID-006 / RCS-005: Never recover balance observations for deleted or rejected accounts.
+        if (accountRepository.isRejected(account.id) || accountRepository.getById(account.id) == null) {
+            return 0
+        }
         val linkedExpenses = expenseDao.getExpensesByAccountId(account.id)
         if (linkedExpenses.isEmpty()) return 0
         val existingTxIds = balDao.getObservationsForAccount(account.id)
@@ -135,12 +139,14 @@ class AccountReconciliationBackfiller(
         // 2. Determine instrument type signal if present
         val detectedInstrument = detectInstrumentType(expense)
 
-        // 3. Query known accounts with this suffix
+        // 3. Query active (non-rejected) known accounts with this suffix
         val candidateAccounts = accountRepository.findBySuffix(safeSuffix)
+            .filterNot { accountRepository.isRejected(it.id) }
         if (candidateAccounts.isEmpty()) {
-            // Suffix is present, but registry contains no compatible account
+            // Suffix is present, but registry contains no compatible active account.
+            // RCS-005: Conditional suffix-only update never clears an intervening manual assignment.
             if (expense.accountSuffix == null) {
-                expenseDao.updateAccountMetadata(expense.id, null, safeSuffix)
+                expenseDao.updateAccountSuffixIfUnassigned(expense.id, safeSuffix)
             }
             return Outcome.UNMATCHED
         }
@@ -168,33 +174,34 @@ class AccountReconciliationBackfiller(
         return when {
             finalCandidates.size == 1 -> {
                 val matched = finalCandidates.first()
-                // RCS-003: Re-verify account still exists immediately before linking.
-                if (accountRepository.getById(matched.id) == null) {
-                    if (expense.accountSuffix == null) {
-                        expenseDao.updateAccountMetadata(expense.id, null, safeSuffix)
-                    }
-                    return Outcome.UNMATCHED
+                // RCS-005: Atomic conditional link checks accountId IS NULL, account exists,
+                // AND account is NOT in rejected_financial_accounts inside SQLite.
+                val updatedRows = expenseDao.linkAccountIfUnassignedAndEligible(expense.id, matched.id, safeSuffix)
+                if (updatedRows <= 0) {
+                    SecureLogger.d(TAG, "Skipped conditional backfill for expense id=${expense.id} (assigned, deleted, or rejected)")
+                    return Outcome.SKIPPED
                 }
-                expenseDao.updateAccountMetadata(expense.id, matched.id, safeSuffix)
-                // Phase 1.9.7: Recover any previously skipped balance observations now that the account is linked.
+                // Phase 1.9.7: Recover any previously skipped balance observations ONLY after verified linkage.
                 accountBalanceDao?.let { balDao ->
-                    val linked = expense.copy(accountId = matched.id, accountSuffix = safeSuffix)
-                    AccountBalanceObservationRecorder.recoverFromExpense(balDao, matched, linked)
+                    if (!accountRepository.isRejected(matched.id) && accountRepository.getById(matched.id) != null) {
+                        val linked = expense.copy(accountId = matched.id, accountSuffix = safeSuffix)
+                        AccountBalanceObservationRecorder.recoverFromExpense(balDao, matched, linked)
+                    }
                 }
-                SecureLogger.d(TAG, "Reconciled expense id=${expense.id} to accountId=${matched.id}")
+                SecureLogger.d(TAG, "Reconciled expense id=${expense.id} to eligible account")
                 Outcome.RECONCILED
             }
             finalCandidates.size > 1 -> {
                 // Ambiguity: Multiple compatible accounts exist; never guess!
                 if (expense.accountSuffix == null) {
-                    expenseDao.updateAccountMetadata(expense.id, null, safeSuffix)
+                    expenseDao.updateAccountSuffixIfUnassigned(expense.id, safeSuffix)
                 }
                 SecureLogger.d(TAG, "Ambiguous account for expense id=${expense.id} (${finalCandidates.size} candidates). Left null.")
                 Outcome.AMBIGUOUS
             }
             else -> {
                 if (expense.accountSuffix == null) {
-                    expenseDao.updateAccountMetadata(expense.id, null, safeSuffix)
+                    expenseDao.updateAccountSuffixIfUnassigned(expense.id, safeSuffix)
                 }
                 Outcome.UNMATCHED
             }
