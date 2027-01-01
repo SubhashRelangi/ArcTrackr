@@ -73,6 +73,16 @@ class AccountReconciliationBackfiller(
             }
         }
 
+        // Phase 1.9.12 (Stage 6): Also recover missing eligible balance observations for
+        // already-assigned expenses whose account was registered AFTER ingestion (bounded, idempotent,
+        // never overwrites valid existing accountId links).
+        accountBalanceDao?.let { balDao ->
+            val knownAccounts = accountRepository.getAll()
+            for (acct in knownAccounts) {
+                recoverMissingObservationsForAccount(acct, balDao)
+            }
+        }
+
         val result = BackfillResult(
             processedCount = unresolvedExpenses.size,
             reconciledCount = reconciledCount,
@@ -83,6 +93,27 @@ class AccountReconciliationBackfiller(
         )
         SecureLogger.i(TAG, "Backfill complete: processed=${result.processedCount}, reconciled=${result.reconciledCount}, ambiguous=${result.ambiguousCount}, unmatched=${result.unmatchedCount}")
         return result
+    }
+
+    /**
+     * Bounded, idempotent recovery of missing eligible balance/limit observations for an already-linked
+     * [account]. Skips transactions that already have any observation attached by `transactionId` so
+     * repeated runs avoid redundant parsing.
+     */
+    suspend fun recoverMissingObservationsForAccount(
+        account: KnownFinancialAccount,
+        balDao: AccountBalanceDao
+    ): Int {
+        val linkedExpenses = expenseDao.getExpensesByAccountId(account.id)
+        if (linkedExpenses.isEmpty()) return 0
+        val existingTxIds = balDao.getObservationsForAccount(account.id)
+            .mapNotNull { it.transactionId }
+            .toSet()
+        val missing = linkedExpenses.filter { exp ->
+            !exp.isPending && exp.id !in existingTxIds && !exp.rawText.isNullOrBlank()
+        }
+        if (missing.isEmpty()) return 0
+        return AccountBalanceObservationRecorder.recoverFromExpenses(balDao, account, missing)
     }
 
     /**
