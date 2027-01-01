@@ -14,12 +14,10 @@ import com.subhashrelangi.arctrackr.data.HistoricalImportItem
 import com.subhashrelangi.arctrackr.data.HistoricalImportItemOutcome
 import com.subhashrelangi.arctrackr.data.HistoricalImportSession
 import com.subhashrelangi.arctrackr.data.HistoricalImportState
-import com.subhashrelangi.arctrackr.data.KnownFinancialAccount
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository
-import com.subhashrelangi.arctrackr.engine.account.AccountEnrichment
 import com.subhashrelangi.arctrackr.engine.account.AccountIdentityExtractor
+import com.subhashrelangi.arctrackr.engine.account.AccountRegistrationPolicy
 import com.subhashrelangi.arctrackr.engine.account.FinancialAccountIdentity
-import com.subhashrelangi.arctrackr.engine.account.InstrumentType
 import com.subhashrelangi.arctrackr.engine.account.ScannedTransactionItem
 import com.subhashrelangi.arctrackr.engine.persistence.ExpensePersistenceResult
 import com.subhashrelangi.arctrackr.engine.persistence.TransactionPersistenceManager
@@ -558,7 +556,6 @@ class HistoricalImportEngine(
             }
 
             val claimedRecordIds = mutableSetOf<String>()
-            val syncedIdentities = mutableSetOf<String>()
             var consecutiveDbErrors = 0
             var systemicErrorCategory: String? = null
 
@@ -591,7 +588,9 @@ class HistoricalImportEngine(
                 }
 
                 val candidateToProcess = enrichCandidateWithAccount(scannedItem)
-                val bankNameForNote = scannedItem.accountIdentity.institutionName?.takeIf { it.isNotBlank() }
+                val bankNameForNote = scannedItem.accountIdentity.institutionName?.takeIf {
+                    AccountRegistrationPolicy.isReliableInstitutionForNote(scannedItem.accountIdentity)
+                }
 
                 val result: ExpensePersistenceResult = try {
                     persistenceManager.processValidatedCandidate(
@@ -599,6 +598,8 @@ class HistoricalImportEngine(
                         dao = expenseDao,
                         claimedRecordIds = claimedRecordIds,
                         bankNoteName = bankNameForNote,
+                        accountSynchronizer = synchronizer,
+                        candidateAccountIdentity = scannedItem.accountIdentity,
                         onCommitted = { outcome ->
                             val (mappedOutcome, expenseId, errCat) = mapPersistenceOutcome(outcome)
                             val updatedSession = importDao.recordItemAndRecompute(
@@ -669,26 +670,6 @@ class HistoricalImportEngine(
                     }
                 } else {
                     consecutiveDbErrors = 0
-                    // Synchronize account identity safely ONLY after an expense commits/matches.
-                    if (synchronizer != null &&
-                        (result is ExpensePersistenceResult.Inserted ||
-                            result is ExpensePersistenceResult.ReviewPending ||
-                            result is ExpensePersistenceResult.Enriched ||
-                            result is ExpensePersistenceResult.Updated)
-                    ) {
-                        val identity = scannedItem.accountIdentity
-                        val identityKey = AccountIdentityExtractor.generateGroupId(identity)
-                        if (syncedIdentities.add(identityKey)) {
-                            try {
-                                synchronizer.synchronize(identity)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                // Account registry sync must not abort committed ledger rows.
-                                SecureLogger.w(TAG, "session=${shortId(sessionId)} account_sync_deferred")
-                            }
-                        }
-                    }
                 }
 
                 // Emit concise periodic progress diagnostics (never sensitive data).
@@ -877,54 +858,35 @@ class HistoricalImportEngine(
     }
 
     private fun enrichCandidateWithAccount(item: ScannedTransactionItem): ValidatedTransactionCandidate {
-        val identityEvidence = item.accountIdentity.evidenceSource ?: ""
-        val isUnsafeSuffix = identityEvidence.contains("COUNTERPARTY_ONLY") ||
-            identityEvidence.contains("SUFFIX_AMBIGUOUS") ||
-            identityEvidence.contains("CONFLICT")
-        val isUnconfirmedWallet = item.accountIdentity.instrumentType == InstrumentType.WALLET &&
-            (item.accountIdentity.confidence != com.subhashrelangi.arctrackr.engine.account.IdentityConfidence.HIGH || identityEvidence.contains("body_tx_inferred"))
+        // Never synthesize an unregistered accountId before persistence; eligible registration
+        // and linkage happen atomically inside TransactionPersistenceManager.withLedgerTransaction.
+        val identity = item.accountIdentity
+        val isUnsafeSuffix = identity.hasCounterpartyOnlyFlag() ||
+            identity.hasAmbiguousSuffixFlag() ||
+            identity.hasConflictFlag()
+        val isReliableInst = AccountRegistrationPolicy.isReliableInstitutionForNote(identity)
 
-        if (isUnconfirmedWallet) return item.candidate
-        if (!item.accountIdentity.isPartiallyIdentified) {
-            return if (isUnsafeSuffix) {
-                item.candidate.copy(candidate = item.candidate.candidate.copy(accountSuffix = null, accountEnrichment = null))
-            } else item.candidate
-        }
-        val rawSuffix = item.accountIdentity.accountSuffix ?: item.accountIdentity.cardSuffix
-        val safeSuffix = rawSuffix?.let { AccountIdentityExtractor.safeSuffix(it) }
-        val instrumentType = when {
-            item.accountIdentity.instrumentType != InstrumentType.UNKNOWN -> item.accountIdentity.instrumentType
-            !item.accountIdentity.cardSuffix.isNullOrBlank() -> InstrumentType.CARD
-            else -> InstrumentType.BANK_ACCOUNT
-        }
-        val accountId = when (instrumentType) {
-            InstrumentType.WALLET -> item.accountIdentity.institutionId?.let { "${it}_wallet" } ?: "unknown_wallet"
-            InstrumentType.CASH -> "cash_liquid"
-            else -> if (safeSuffix != null && !isUnsafeSuffix) {
-                KnownFinancialAccount.generateId(
-                    item.accountIdentity.institutionId,
-                    instrumentType,
-                    safeSuffix
+        return if (isUnsafeSuffix) {
+            item.candidate.copy(
+                candidate = item.candidate.candidate.copy(
+                    bank = if (isReliableInst) identity.institutionName else null,
+                    accountSuffix = null,
+                    accountEnrichment = null
                 )
-            } else null
-        }
-        val enrichment = if (accountId != null) {
-            AccountEnrichment(
-                accountId = accountId,
-                institutionId = item.accountIdentity.institutionId,
-                institutionName = item.accountIdentity.institutionName,
-                instrumentType = instrumentType
             )
-        } else null
-        val resolvedAccountSuffix = if (isUnsafeSuffix) null
-            else item.accountIdentity.accountSuffix ?: item.candidate.candidate.accountSuffix
-        val updatedCand = item.candidate.candidate.copy(
-            bank = item.accountIdentity.institutionName ?: item.candidate.candidate.bank,
-            accountSuffix = resolvedAccountSuffix,
-            cardSuffix = item.accountIdentity.cardSuffix ?: item.candidate.candidate.cardSuffix,
-            accountEnrichment = enrichment
-        )
-        return item.candidate.copy(candidate = updatedCand)
+        } else {
+            val resolvedAccountSuffix = identity.accountSuffix ?: item.candidate.candidate.accountSuffix
+            val resolvedCardSuffix = identity.cardSuffix ?: item.candidate.candidate.cardSuffix
+            val resolvedBank = if (isReliableInst) identity.institutionName else null
+            item.candidate.copy(
+                candidate = item.candidate.candidate.copy(
+                    bank = resolvedBank,
+                    accountSuffix = resolvedAccountSuffix,
+                    cardSuffix = resolvedCardSuffix,
+                    accountEnrichment = null
+                )
+            )
+        }
     }
 
     private fun isSystemicDbError(t: Throwable): Boolean =

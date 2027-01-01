@@ -458,11 +458,6 @@ class HistoricalSmsImportManager(
         val persistenceResults = mutableListOf<ExpensePersistenceResult>()
         val claimedRecordIds = mutableSetOf<String>()
         var isCancelled = false
-        // Milestone 3/5: Synchronize selected account identities into KnownFinancialAccount registry
-        if (synchronizer != null && items.isNotEmpty()) {
-            val selectedIdentities = items.map { it.accountIdentity }.distinct()
-            synchronizer.synchronizeAll(selectedIdentities)
-        }
 
         // The inbox is normally newest first. Commit purchases before returns in the same selection.
         val ordered = items.sortedBy { it.candidate.candidate.returnType != null }
@@ -484,63 +479,43 @@ class HistoricalSmsImportManager(
                 }
             }
 
-            // Ensure bank / account metadata is attached to candidate before persistence
-            val identityEvidence = item.accountIdentity.evidenceSource ?: ""
-            val isUnsafeSuffix = identityEvidence.contains("COUNTERPARTY_ONLY") ||
-                identityEvidence.contains("SUFFIX_AMBIGUOUS") ||
-                identityEvidence.contains("CONFLICT")
-            val isUnconfirmedWallet = item.accountIdentity.instrumentType == InstrumentType.WALLET &&
-                (item.accountIdentity.confidence != IdentityConfidence.HIGH || identityEvidence.contains("body_tx_inferred"))
+            // Attach strictly non-dangling metadata before persistence; eligible new account registration
+            // and expense linkage execute atomically inside TransactionPersistenceManager.withLedgerTransaction.
+            val identity = item.accountIdentity
+            val isUnsafeSuffix = identity.hasCounterpartyOnlyFlag() ||
+                identity.hasAmbiguousSuffixFlag() ||
+                identity.hasConflictFlag()
+            val isReliableInst = AccountRegistrationPolicy.isReliableInstitutionForNote(identity)
 
-            val candidateToProcess = if (item.accountIdentity.isPartiallyIdentified && !isUnconfirmedWallet) {
-                val rawSuffix = item.accountIdentity.accountSuffix ?: item.accountIdentity.cardSuffix
-                val safeSuffix = rawSuffix?.let { AccountIdentityExtractor.safeSuffix(it) }
-                val instrumentType = when {
-                    item.accountIdentity.instrumentType != InstrumentType.UNKNOWN -> item.accountIdentity.instrumentType
-                    !item.accountIdentity.cardSuffix.isNullOrBlank() -> InstrumentType.CARD
-                    else -> InstrumentType.BANK_ACCOUNT
-                }
-                val accountId = when (instrumentType) {
-                    InstrumentType.WALLET -> item.accountIdentity.institutionId?.let { "${it}_wallet" } ?: "unknown_wallet"
-                    InstrumentType.CASH -> "cash_liquid"
-                    else -> if (safeSuffix != null && !isUnsafeSuffix) {
-                        com.subhashrelangi.arctrackr.data.KnownFinancialAccount.generateId(
-                            item.accountIdentity.institutionId,
-                            instrumentType,
-                            safeSuffix
-                        )
-                    } else null
-                }
-
-                val enrichment = if (accountId != null) {
-                    AccountEnrichment(
-                        accountId = accountId,
-                        institutionId = item.accountIdentity.institutionId,
-                        institutionName = item.accountIdentity.institutionName,
-                        instrumentType = instrumentType
+            val candidateToProcess = if (isUnsafeSuffix) {
+                item.candidate.copy(
+                    candidate = item.candidate.candidate.copy(
+                        bank = if (isReliableInst) identity.institutionName else null,
+                        accountSuffix = null,
+                        accountEnrichment = null
                     )
-                } else null
-
-                val resolvedAccountSuffix = if (isUnsafeSuffix) null
-                    else item.accountIdentity.accountSuffix ?: item.candidate.candidate.accountSuffix
-
+                )
+            } else {
+                val resolvedAccountSuffix = identity.accountSuffix ?: item.candidate.candidate.accountSuffix
+                val resolvedCardSuffix = identity.cardSuffix ?: item.candidate.candidate.cardSuffix
+                val resolvedBank = if (isReliableInst) identity.institutionName else null
                 val updatedCand = item.candidate.candidate.copy(
-                    bank = item.accountIdentity.institutionName ?: item.candidate.candidate.bank,
+                    bank = resolvedBank,
                     accountSuffix = resolvedAccountSuffix,
-                    cardSuffix = item.accountIdentity.cardSuffix ?: item.candidate.candidate.cardSuffix,
-                    accountEnrichment = enrichment
+                    cardSuffix = resolvedCardSuffix,
+                    accountEnrichment = null
                 )
                 item.candidate.copy(candidate = updatedCand)
-            } else if (isUnsafeSuffix) {
-                item.candidate.copy(candidate = item.candidate.candidate.copy(accountSuffix = null, accountEnrichment = null))
-            } else {
-                item.candidate
             }
 
+            val reliableBankNoteName = if (isReliableInst) identity.institutionName else null
             val result = persistenceManager.processValidatedCandidate(
                 validated = candidateToProcess,
                 dao = dao,
-                claimedRecordIds = claimedRecordIds
+                claimedRecordIds = claimedRecordIds,
+                bankNoteName = reliableBankNoteName,
+                accountSynchronizer = synchronizer,
+                candidateAccountIdentity = identity
             )
             persistenceResults.add(result)
             val inserted = when (result) {
@@ -561,18 +536,6 @@ class HistoricalSmsImportManager(
             when (result) {
                 is ExpensePersistenceResult.Inserted -> {
                     insertedCount++
-
-                    // Preserve bank institution in Expense.note if not already present
-                    val instName = item.accountIdentity.institutionName
-                    if (!instName.isNullOrBlank()) {
-                        val currentNote = result.expense.note
-                        val bankToken = "Bank: $instName"
-                        if (currentNote == null || !currentNote.contains(bankToken)) {
-                            val enrichedNote = if (currentNote.isNullOrBlank()) bankToken else "$bankToken | $currentNote"
-                            val enriched = result.expense.copy(note = enrichedNote)
-                            dao.update(enriched)
-                        }
-                    }
                 }
 
                 is ExpensePersistenceResult.Updated -> {
@@ -589,18 +552,6 @@ class HistoricalSmsImportManager(
 
                 is ExpensePersistenceResult.ReviewPending -> {
                     reviewPendingCount++
-
-                    // Preserve bank institution in Expense.note if not already present
-                    val instName = item.accountIdentity.institutionName
-                    if (!instName.isNullOrBlank()) {
-                        val currentNote = result.expense.note
-                        val bankToken = "Bank: $instName"
-                        if (currentNote == null || !currentNote.contains(bankToken)) {
-                            val enrichedNote = if (currentNote.isNullOrBlank()) bankToken else "$bankToken | $currentNote"
-                            val enriched = result.expense.copy(note = enrichedNote)
-                            dao.update(enriched)
-                        }
-                    }
                 }
 
                 is ExpensePersistenceResult.Rejected -> {
@@ -639,12 +590,6 @@ class HistoricalSmsImportManager(
             persistenceResults = persistenceResults,
             selectedGroupIds = selectedGroupIds
         )
-
-        // Milestone 3: Synchronize selected account identities into KnownFinancialAccount registry
-        if (synchronizer != null && items.isNotEmpty()) {
-            val selectedIdentities = items.map { it.accountIdentity }.distinct()
-            synchronizer.synchronizeAll(selectedIdentities)
-        }
 
         SecureLogger.i(TAG, "Import complete: $insertedCount inserted, $enrichedCount enriched, $duplicatesSkippedCount duplicates skipped, $reviewPendingCount review pending")
         _state.value = HistoricalSmsImportState.ImportComplete(importResult)

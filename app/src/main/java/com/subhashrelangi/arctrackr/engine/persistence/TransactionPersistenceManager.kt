@@ -441,6 +441,8 @@ object TransactionPersistenceManager {
         availableCategoryIds: Set<String>? = null,
         mayPersist: () -> Boolean = { true },
         bankNoteName: String? = null,
+        accountSynchronizer: com.subhashrelangi.arctrackr.engine.ingestion.HistoricalSmsAccountRegistrySynchronizer? = null,
+        candidateAccountIdentity: FinancialAccountIdentity? = null,
         onCommitted: (suspend (ExpensePersistenceResult) -> Unit)? = null
     ): ExpensePersistenceResult {
         if (validated.isRejected) {
@@ -519,10 +521,17 @@ object TransactionPersistenceManager {
                     matchedId = decision.matchedRecordId
                     val original = if (candidate.returnType != null && !decision.needsReview)
                         PaymentReturnLinker.original(candidate, expenses, records) else null
-                    val rawOutcome = applyDecision(decision, dao, expenses, rules, aliases, activeCategoryIds, original)
-                    val outcome = if (!bankNoteName.isNullOrBlank()) {
+                    val rawOutcome = applyDecision(decision, dao, expenses, rules, aliases, activeCategoryIds, original, accountSynchronizer?.repository ?: matcher?.repository)
+                    val noteOutcome = if (!bankNoteName.isNullOrBlank()) {
                         attachBankNoteIfMissing(rawOutcome, bankNoteName, dao)
                     } else rawOutcome
+                    val outcome = synchronizeAndLinkIfEligible(
+                        result = noteOutcome,
+                        candidate = candidate,
+                        dao = dao,
+                        accountSynchronizer = accountSynchronizer,
+                        candidateAccountIdentity = candidateAccountIdentity
+                    )
                     onCommitted?.invoke(outcome)
                     outcome
                 }
@@ -542,6 +551,100 @@ object TransactionPersistenceManager {
         }
         persistenceListener?.invoke(result)
         return result
+    }
+
+    private suspend fun synchronizeAndLinkIfEligible(
+        result: ExpensePersistenceResult,
+        candidate: StructuredTransactionCandidate,
+        dao: ExpenseDao,
+        accountSynchronizer: com.subhashrelangi.arctrackr.engine.ingestion.HistoricalSmsAccountRegistrySynchronizer?,
+        candidateAccountIdentity: FinancialAccountIdentity?
+    ): ExpensePersistenceResult {
+        if (accountSynchronizer == null || candidateAccountIdentity == null) return result
+        val lifecycle = AccountRegistrationLifecycleOutcome.fromPersistenceResult(result)
+        val syncedAccount = try {
+            val (_, account) = accountSynchronizer.evaluateAndSynchronize(
+                identity = candidateAccountIdentity,
+                lifecycleOutcome = lifecycle
+            )
+            account
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Preserve committed expense safely; never leave a dangling accountId.
+            DiagnosticEventManager.logReasonCode(
+                DiagnosticCategory.PERSISTENCE_FAILED,
+                DiagnosticReasonCode.ACCOUNT_SYNC_DEFERRED,
+                candidate.packageName
+            )
+            SecureLogger.w(TAG, "Account registry sync deferred; valid expense preserved without dangling account link")
+            null
+        } ?: return result
+
+        // Verify persisted account actually exists before linking Expense.accountId.
+        val repo = accountSynchronizer.repository ?: return result
+        if (repo.getById(syncedAccount.id) == null) return result
+
+        return when (result) {
+            is ExpensePersistenceResult.Inserted -> {
+                val exp = result.expense
+                val suffixCompat = exp.accountSuffix.isNullOrBlank() ||
+                    syncedAccount.accountSuffix.isBlank() ||
+                    exp.accountSuffix == syncedAccount.accountSuffix
+                if (exp.id > 0 && exp.accountId == null && suffixCompat) {
+                    val newSuffix = exp.accountSuffix ?: syncedAccount.accountSuffix.ifBlank { null }
+                    dao.updateAccountMetadata(exp.id, syncedAccount.id, newSuffix)
+                    val linked = exp.copy(accountId = syncedAccount.id, accountSuffix = newSuffix)
+                    if (!linked.isPending) {
+                        recordBalanceObservationsIfEligible(candidate, linked)
+                    }
+                    result.copy(expense = linked)
+                } else result
+            }
+            is ExpensePersistenceResult.Updated -> {
+                val exp = result.updatedExpense
+                val suffixCompat = exp.accountSuffix.isNullOrBlank() ||
+                    syncedAccount.accountSuffix.isBlank() ||
+                    exp.accountSuffix == syncedAccount.accountSuffix
+                if (exp.id > 0 && exp.accountId == null && suffixCompat) {
+                    val newSuffix = exp.accountSuffix ?: syncedAccount.accountSuffix.ifBlank { null }
+                    dao.updateAccountMetadata(exp.id, syncedAccount.id, newSuffix)
+                    val linked = exp.copy(accountId = syncedAccount.id, accountSuffix = newSuffix)
+                    if (!linked.isPending) {
+                        recordBalanceObservationsIfEligible(candidate, linked)
+                    }
+                    result.copy(updatedExpense = linked)
+                } else result
+            }
+            is ExpensePersistenceResult.Enriched -> {
+                val exp = result.enrichedExpense
+                val suffixCompat = exp.accountSuffix.isNullOrBlank() ||
+                    syncedAccount.accountSuffix.isBlank() ||
+                    exp.accountSuffix == syncedAccount.accountSuffix
+                if (exp.id > 0 && exp.accountId == null && suffixCompat) {
+                    val newSuffix = exp.accountSuffix ?: syncedAccount.accountSuffix.ifBlank { null }
+                    dao.updateAccountMetadata(exp.id, syncedAccount.id, newSuffix)
+                    val linked = exp.copy(accountId = syncedAccount.id, accountSuffix = newSuffix)
+                    if (!linked.isPending) {
+                        recordBalanceObservationsIfEligible(candidate, linked)
+                    }
+                    result.copy(enrichedExpense = linked)
+                } else result
+            }
+            is ExpensePersistenceResult.ReviewPending -> {
+                // Only link to an ALREADY existing account (policy returns MATCH_EXISTING_ONLY).
+                val exp = result.expense
+                val suffixCompat = exp.accountSuffix.isNullOrBlank() ||
+                    syncedAccount.accountSuffix.isBlank() ||
+                    exp.accountSuffix == syncedAccount.accountSuffix
+                if (exp.id > 0 && exp.accountId == null && suffixCompat) {
+                    val newSuffix = exp.accountSuffix ?: syncedAccount.accountSuffix.ifBlank { null }
+                    dao.updateAccountMetadata(exp.id, syncedAccount.id, newSuffix)
+                    result.copy(expense = exp.copy(accountId = syncedAccount.id, accountSuffix = newSuffix))
+                } else result
+            }
+            else -> result
+        }
     }
 
     private suspend fun attachBankNoteIfMissing(
@@ -646,7 +749,8 @@ object TransactionPersistenceManager {
         userRules: List<com.subhashrelangi.arctrackr.data.UserCategoryRule>?,
         merchantAliases: List<com.subhashrelangi.arctrackr.data.MerchantAlias>?,
         availableCategoryIds: Set<String>?,
-        originalPurchase: Expense?
+        originalPurchase: Expense?,
+        accountRepository: com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository? = null
     ): ExpensePersistenceResult {
         val candidate = result.candidate.candidate
         val key = candidate.sourceNotificationKey
@@ -663,11 +767,22 @@ object TransactionPersistenceManager {
             if (base !in occupied) base else generateSequence(1) { it + 1 }
                 .map { "$base:$it" }.first { it !in occupied }
         } else key
-        val candidateAccountId = candidate.accountEnrichment?.accountId
+        val rawCandidateAccountId = candidate.accountEnrichment?.accountId
             ?: (candidate.accountMatchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.id
-        val rawSuffix = CardRepayment.ledgerSuffix(candidate)
+        // Dangling-account guard: never persist an accountId that does not exist in the known registry.
+        val candidateAccountId = if (rawCandidateAccountId != null && accountRepository != null) {
+            if (accountRepository.getById(rawCandidateAccountId) != null) rawCandidateAccountId else null
+        } else {
+            rawCandidateAccountId
+        }
+        val safeCandidate = if (rawCandidateAccountId != null && candidateAccountId == null) {
+            candidate.copy(accountEnrichment = null)
+        } else {
+            candidate
+        }
+        val rawSuffix = CardRepayment.ledgerSuffix(safeCandidate)
         val candidateAccountSuffix = rawSuffix?.let { AccountIdentityExtractor.safeSuffix(it) }
-            ?: (candidate.accountMatchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.accountSuffix
+            ?: (safeCandidate.accountMatchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.accountSuffix
 
         // A bank may send a plain credit before the app supplies the original payment reference.
         // Reuse the credit row and preserve user edits, including its merchant and category.
@@ -727,7 +842,7 @@ object TransactionPersistenceManager {
 
                 if (existing == null) {
                     // Fallback: insert as new if previous record not located
-                    insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases, availableCategoryIds, originalPurchase)
+                    insertNewCandidate(safeCandidate, result, dao, storageKey, userRules, merchantAliases, availableCategoryIds, originalPurchase)
                 } else if (existing.source == "MANUAL") {
                     // Protect user's manual expense: never overwrite manual expense
                     SecureLogger.i(TAG, "Protecting manual expense id=${existing.id}; skipping overwrite by notification")
@@ -774,7 +889,7 @@ object TransactionPersistenceManager {
                 val existing = matched
 
                 if (existing == null) {
-                    insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases, availableCategoryIds, originalPurchase)
+                    insertNewCandidate(safeCandidate, result, dao, storageKey, userRules, merchantAliases, availableCategoryIds, originalPurchase)
                 } else if (existing.source == "MANUAL") {
                     // Protect user's manual expense: never overwrite or modify manual expense fields
                     SecureLogger.i(TAG, "Protecting manual expense id=${existing.id}; preserving all user manual fields")
@@ -821,7 +936,7 @@ object TransactionPersistenceManager {
                 }
 
                 val reviewExpense = mapToExpense(
-                    candidate = candidate,
+                    candidate = safeCandidate,
                     isPending = true,
                     extraNote = "Needs Review: ${result.reason}",
                     relationshipType = result.relationshipType,
@@ -830,14 +945,14 @@ object TransactionPersistenceManager {
                     merchantAliases = merchantAliases,
                     availableCategoryIds = availableCategoryIds
                 )
-                val saved = dao.insertCaptured(reviewExpense.copy(notificationKey = storageKey), TransactionEvidence.from(candidate))
+                val saved = dao.insertCaptured(reviewExpense.copy(notificationKey = storageKey), TransactionEvidence.from(safeCandidate))
                 SecureLogger.d(TAG, "Inserted pending review expense id=${saved.id}, reason=${result.reason}")
-                ExpensePersistenceResult.ReviewPending(saved, result.reason, matchResult = candidate.accountMatchResult)
+                ExpensePersistenceResult.ReviewPending(saved, result.reason, matchResult = safeCandidate.accountMatchResult)
             }
 
             DedupDecision.NEW_TRANSACTION -> {
 
-                insertNewCandidate(candidate, result, dao, storageKey, userRules, merchantAliases, availableCategoryIds, originalPurchase)
+                insertNewCandidate(safeCandidate, result, dao, storageKey, userRules, merchantAliases, availableCategoryIds, originalPurchase)
             }
         }
     }

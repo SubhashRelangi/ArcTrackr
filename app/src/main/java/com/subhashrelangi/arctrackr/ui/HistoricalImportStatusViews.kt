@@ -488,6 +488,7 @@ private fun formatReasonCodeLabel(code: DiagnosticReasonCode): String = when (co
     DiagnosticReasonCode.CONFLICTING_DIRECTION -> "Conflicting direction (review)"
     DiagnosticReasonCode.ACCOUNT_UNKNOWN -> "Unrecognized account"
     DiagnosticReasonCode.ACCOUNT_EXCLUDED -> "Excluded account"
+    DiagnosticReasonCode.ACCOUNT_SYNC_DEFERRED -> "Account link deferred"
     DiagnosticReasonCode.INSUFFICIENT_EVIDENCE -> "Insufficient banking evidence"
     DiagnosticReasonCode.EXTRACTION_FAILED -> "Extraction failure"
     DiagnosticReasonCode.VALIDATION_FAILED -> "Validation check failed"

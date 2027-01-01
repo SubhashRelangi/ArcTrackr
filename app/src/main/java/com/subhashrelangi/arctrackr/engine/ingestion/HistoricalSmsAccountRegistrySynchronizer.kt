@@ -4,119 +4,143 @@ import com.subhashrelangi.arctrackr.data.AccountSource
 import com.subhashrelangi.arctrackr.data.ExpenseDao
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccount
 import com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository
-import com.subhashrelangi.arctrackr.engine.account.*
+import com.subhashrelangi.arctrackr.engine.account.AccountIdentityExtractor
+import com.subhashrelangi.arctrackr.engine.account.AccountRegistrationEvaluation
+import com.subhashrelangi.arctrackr.engine.account.AccountRegistrationLifecycleOutcome
+import com.subhashrelangi.arctrackr.engine.account.AccountRegistrationPolicy
+import com.subhashrelangi.arctrackr.engine.account.FinancialAccountIdentity
+import com.subhashrelangi.arctrackr.engine.account.InstrumentType
+import com.subhashrelangi.arctrackr.engine.account.RegistrationDecision
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
- * Synchronizes financial account identities discovered from historical SMS into the
- * persistent [KnownFinancialAccount] registry (Milestone 3).
+ * Synchronizes eligible financial account identities discovered from committed transactions
+ * into the persistent [KnownFinancialAccount] registry (Milestone 3 / Phase 1.10.2 Batch 1).
  *
  * Guarantees:
- * 1. Only synchronizes identities with a valid safe account suffix (never creates records without a suffix).
- * 2. Never stores or logs full account numbers, full card numbers, or credentials.
- * 3. Evidence-based: Bank identity comes strictly from AccountIdentityExtractor, never inferred from package names.
- * 4. Deterministic upsert: multiple messages for the same account update the existing record without duplicates.
- * 5. Unknown -> Known reconciliation: when definitive institution evidence arrives for an account previously
- *    recorded as unknown, safely upgrades to the canonical institution record and removes the provisional unknown record,
- *    provided there is no ambiguity across multiple known institutions.
- * 6. Same suffix across different institutions (e.g. HDFC 9020 and APGB 9020) remain separate.
- * 7. Bank accounts vs cards with the same suffix remain separate.
+ * 1. Single eligibility gate: ALL registrations pass through [AccountRegistrationPolicy].
+ * 2. Only registers after an eligible committed transaction outcome (never on preview, scan,
+ *    ReviewPending, Inserted(isPending=true), Duplicate, Rejected, Failed, or Cancelled).
+ * 3. Rejects weak/neutral (`BODY_EXPLICIT`), counterparty-only, ambiguous-suffix, conflicting,
+ *    unknown-institution, and SMS-inferred wallet identities.
+ * 4. Never stores or logs full account numbers, full card numbers, or credentials.
+ * 5. Deterministic, serialized upsert: concurrent ingestion never creates duplicate records.
+ * 6. Protects [AccountSource.USER_CONFIRMED] accounts from overwrite or downgrade.
+ * 7. Unknown -> Known reconciliation: safely upgrades an existing provisional unknown record
+ *    only when unambiguous across competing known institutions.
+ * 8. Same suffix across different institutions or instrument types remain strictly separate.
  */
 class HistoricalSmsAccountRegistrySynchronizer(
-    private val repository: KnownFinancialAccountRepository?,
+    internal val repository: KnownFinancialAccountRepository?,
     private val expenseDao: ExpenseDao? = null
 ) {
 
+    private val syncMutex = Mutex()
+
     /**
-     * Synchronizes a single [FinancialAccountIdentity] into the account registry.
+     * Evaluates and synchronizes a single [FinancialAccountIdentity] according to
+     * [AccountRegistrationPolicy] and the committed [lifecycleOutcome].
      *
-     * @param identity The extracted financial account identity.
-     * @return The persisted or updated [KnownFinancialAccount], or null if invalid or repository unavailable.
+     * @return The persisted/matched [KnownFinancialAccount], or null if denied or unavailable.
      */
     suspend fun synchronize(
         identity: FinancialAccountIdentity,
-        suppressedReconciliationSuffixes: Set<String> = emptySet()
-    ): KnownFinancialAccount? {
-        val repo = repository ?: return null
-
-        // AID-004: Never auto-register contradictory or ambiguous-suffix identities
-        val evidence = identity.evidenceSource ?: ""
-        if (evidence.contains("CONFLICT") || evidence.contains("SUFFIX_AMBIGUOUS")) {
-            return null
-        }
-
-        // Digital Wallet & Cash do not require a numeric account suffix
-        if (identity.instrumentType == InstrumentType.WALLET) {
-            // AID-003: Never auto-register SMS-inferred / non-HIGH digital wallets without user confirmation
-            if (identity.confidence != IdentityConfidence.HIGH || evidence.contains("body_tx_inferred")) {
-                return null
-            }
-            val instId = identity.institutionId?.trim()?.lowercase().takeUnless { it.isNullOrBlank() } ?: return null
-            val candidate = KnownFinancialAccount.create(
-                institutionId = instId,
-                institutionName = identity.institutionName ?: "Digital Wallet",
-                accountSuffix = "",
-                instrumentType = InstrumentType.WALLET,
-                confidence = identity.confidence,
-                source = AccountSource.HISTORICAL_SMS
-            )
-            return repo.upsert(candidate)
-        }
-
-        if (identity.instrumentType == InstrumentType.CASH) {
-            val candidate = KnownFinancialAccount.create(
-                institutionId = "cash",
-                institutionName = identity.institutionName ?: "Liquid Cash",
-                accountSuffix = "",
-                instrumentType = InstrumentType.CASH,
-                confidence = identity.confidence,
-                source = AccountSource.HISTORICAL_SMS
-            )
-            return repo.upsert(candidate)
-        }
-
-        // 1. Validate account suffix
-        val rawSuffix = identity.accountSuffix ?: identity.cardSuffix
-        if (rawSuffix.isNullOrBlank()) {
-            return null
-        }
-
-        val safeSuffix = AccountIdentityExtractor.safeSuffix(rawSuffix)
-            ?: rawSuffix.filter { it.isDigit() }.takeIf { it.length >= 3 }
-            ?: return null
-
-        // 2. Validate instrument type
-        val instrumentType = when {
-            identity.instrumentType != InstrumentType.UNKNOWN -> identity.instrumentType
-            !identity.cardSuffix.isNullOrBlank() -> InstrumentType.CARD
-            else -> InstrumentType.BANK_ACCOUNT
-        }
-
-        // 3. Create the canonical KnownFinancialAccount
-        val candidate = KnownFinancialAccount.create(
-            institutionId = identity.institutionId,
-            institutionName = identity.institutionName,
-            accountSuffix = safeSuffix,
-            instrumentType = instrumentType,
-            confidence = identity.confidence,
-            source = AccountSource.HISTORICAL_SMS
-        )
-
-        // 4. Perform Unknown -> Known Reconciliation if applicable
-        if (candidate.institutionId != null) {
-            reconcileUnknownIfApplicable(repo, candidate, suppressedReconciliationSuffixes)
-        }
-
-        // 5. Upsert the canonical account
-        return repo.upsert(candidate)
+        suppressedReconciliationSuffixes: Set<String> = emptySet(),
+        lifecycleOutcome: AccountRegistrationLifecycleOutcome = AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED
+    ): KnownFinancialAccount? = syncMutex.withLock {
+        val repo = repository ?: return@withLock null
+        val evaluation = AccountRegistrationPolicy.evaluate(identity, lifecycleOutcome, repo)
+        applyEvaluation(repo, identity, evaluation, suppressedReconciliationSuffixes)
     }
 
     /**
-     * Synchronizes a collection of distinct [FinancialAccountIdentity] items.
+     * Evaluates without mutating state and applies eligible changes, returning both the
+     * policy evaluation and resulting persisted/matched account (if any).
+     */
+    suspend fun evaluateAndSynchronize(
+        identity: FinancialAccountIdentity,
+        lifecycleOutcome: AccountRegistrationLifecycleOutcome,
+        suppressedReconciliationSuffixes: Set<String> = emptySet()
+    ): Pair<AccountRegistrationEvaluation, KnownFinancialAccount?> = syncMutex.withLock {
+        val repo = repository
+        val evaluation = AccountRegistrationPolicy.evaluate(identity, lifecycleOutcome, repo)
+        if (repo == null) return@withLock evaluation to null
+        val account = applyEvaluation(repo, identity, evaluation, suppressedReconciliationSuffixes)
+        evaluation to account
+    }
+
+    private suspend fun applyEvaluation(
+        repo: KnownFinancialAccountRepository,
+        identity: FinancialAccountIdentity,
+        evaluation: AccountRegistrationEvaluation,
+        suppressedReconciliationSuffixes: Set<String>
+    ): KnownFinancialAccount? {
+        return when (evaluation.registrationDecision) {
+            RegistrationDecision.DENY -> null
+            RegistrationDecision.MATCH_EXISTING_ONLY -> evaluation.existingMatchedAccount
+            RegistrationDecision.REGISTER_NEW,
+            RegistrationDecision.ENRICH_EXISTING -> {
+                val effectiveInstrument = when {
+                    identity.instrumentType != InstrumentType.UNKNOWN -> identity.instrumentType
+                    !identity.cardSuffix.isNullOrBlank() -> InstrumentType.CARD
+                    else -> InstrumentType.BANK_ACCOUNT
+                }
+                val candidate = when (effectiveInstrument) {
+                    InstrumentType.WALLET -> {
+                        val instId = identity.institutionId?.trim()?.lowercase()
+                            ?.takeUnless { it.isBlank() } ?: return null
+                        KnownFinancialAccount.create(
+                            institutionId = instId,
+                            institutionName = identity.institutionName ?: "Digital Wallet",
+                            accountSuffix = "",
+                            instrumentType = InstrumentType.WALLET,
+                            confidence = identity.confidence,
+                            source = AccountSource.HISTORICAL_SMS
+                        )
+                    }
+                    InstrumentType.CASH -> {
+                        KnownFinancialAccount.create(
+                            institutionId = "cash",
+                            institutionName = identity.institutionName ?: "Liquid Cash",
+                            accountSuffix = "",
+                            instrumentType = InstrumentType.CASH,
+                            confidence = identity.confidence,
+                            source = AccountSource.HISTORICAL_SMS
+                        )
+                    }
+                    else -> {
+                        val rawSuffix = identity.accountSuffix ?: identity.cardSuffix ?: return null
+                        val safeSuffix = AccountIdentityExtractor.safeSuffix(rawSuffix)
+                            ?: rawSuffix.filter { it.isDigit() }.takeIf { it.length >= 3 }
+                            ?: return null
+                        val acct = KnownFinancialAccount.create(
+                            institutionId = identity.institutionId,
+                            institutionName = identity.institutionName,
+                            accountSuffix = safeSuffix,
+                            instrumentType = effectiveInstrument,
+                            confidence = identity.confidence,
+                            source = AccountSource.HISTORICAL_SMS
+                        )
+                        if (acct.institutionId != null) {
+                            reconcileUnknownIfApplicable(repo, acct, suppressedReconciliationSuffixes)
+                        }
+                        acct
+                    }
+                }
+                repo.upsert(candidate)
+            }
+        }
+    }
+
+    /**
+     * Synchronizes a collection of distinct [FinancialAccountIdentity] items for a given
+     * [lifecycleOutcome].
      */
     suspend fun synchronizeAll(
-        identities: Collection<FinancialAccountIdentity>
+        identities: Collection<FinancialAccountIdentity>,
+        lifecycleOutcome: AccountRegistrationLifecycleOutcome = AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED
     ): List<KnownFinancialAccount> {
-        // Pre-scan batch for suffixes that have multiple distinct known institutions in this batch
         val ambiguousBatchSuffixes = identities
             .filter { !it.institutionId.isNullOrBlank() }
             .groupBy { it.accountSuffix ?: it.cardSuffix }
@@ -129,7 +153,7 @@ class HistoricalSmsAccountRegistrySynchronizer(
 
         val results = mutableListOf<KnownFinancialAccount>()
         for (identity in identities) {
-            val synced = synchronize(identity, ambiguousBatchSuffixes)
+            val synced = synchronize(identity, ambiguousBatchSuffixes, lifecycleOutcome)
             if (synced != null) {
                 results.add(synced)
             }
@@ -138,12 +162,12 @@ class HistoricalSmsAccountRegistrySynchronizer(
     }
 
     /**
-     * Reconciles a provisional "unknown" record (e.g. "unknown_bank_account_9020")
+     * Reconciles a pre-existing provisional "unknown" record (e.g. "unknown_bank_account_9020")
      * into a definitively identified known account (e.g. "hdfc_bank_account_9020").
      *
      * Safe Ambiguity Rule:
      * Reconciliation is ONLY performed if there are NO OTHER known institutions in the registry
-     * sharing this account suffix. If multiple known institutions exist with this suffix (e.g. both HDFC and APGB),
+     * sharing this account suffix. If multiple known institutions exist with this suffix,
      * merging the unknown record would be ambiguous and is intentionally NOT performed.
      */
     private suspend fun reconcileUnknownIfApplicable(
@@ -152,29 +176,22 @@ class HistoricalSmsAccountRegistrySynchronizer(
         suppressedSuffixes: Set<String> = emptySet()
     ) {
         if (suppressedSuffixes.contains(incoming.accountSuffix)) {
-            // Ambiguity detected across current synchronization batch: do NOT delete unknown record
             return
         }
 
         val unknownId = KnownFinancialAccount.generateId(null, incoming.instrumentType, incoming.accountSuffix)
-        val provisionalUnknown = repo.getById(unknownId) ?: return
+        repo.getById(unknownId) ?: return
 
-        // Check for ambiguity across known institutions with this suffix
         val existingWithSuffix = repo.findBySuffix(incoming.accountSuffix)
         val competingKnownInstitutions = existingWithSuffix.filter {
             it.institutionId != null && !it.institutionId.equals(incoming.institutionId, ignoreCase = true)
         }
 
         if (competingKnownInstitutions.isNotEmpty()) {
-            // Ambiguity detected: Suffix is shared by multiple distinct institutions.
-            // Do NOT delete the unknown record.
             return
         }
 
-        // Before deleting the provisional unknown record, reassign all Expense references to the incoming definitive account ID!
         expenseDao?.reassignAccountId(unknownId, incoming.id)
-
-        // Unambiguous: Remove the provisional unknown record so the definitive institution record survives.
         repo.deleteById(unknownId)
     }
 }
