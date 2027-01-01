@@ -152,9 +152,10 @@ class NotificationIngestionRemediationTest {
         val candidate = StructuredTransactionExtractor.extractDirect(normalized)
 
         assertEquals("Primary amount must be spent amount (4320.0)", 4320.0, candidate.amount ?: 0.0, 0.001)
-        val secLimit = candidate.secondaryAmounts.find { it.type == SecondaryAmountType.LIMIT }
-        assertNotNull("Credit limit amount must be recorded in secondary amounts", secLimit)
-        assertEquals(95680.0, secLimit!!.amount, 0.001)
+        // Phase 1.9.12 (Stage 3): "Avl Limit" is semantically AVAILABLE_CREDIT (distinct from Total CREDIT_LIMIT).
+        val secAvailCredit = candidate.secondaryAmounts.find { it.type == SecondaryAmountType.AVAILABLE_CREDIT }
+        assertNotNull("Available credit limit must be recorded as AVAILABLE_CREDIT", secAvailCredit)
+        assertEquals(95680.0, secAvailCredit!!.amount, 0.001)
     }
 
     // 7. Indian number format ₹1,00,000 is parsed to 100000.0

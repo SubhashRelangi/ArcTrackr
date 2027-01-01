@@ -36,7 +36,9 @@ class Phase19Batch3Deferred24Test {
         val ist = TimeZone.getTimeZone("Asia/Kolkata")
         val out = resultsDir()
 
-        // 1. Original 210 scenarios (SHA-256 verified untouched)
+        // 1. Original 210 scenarios — real behavioural execution check via Phase19Batch1FinancialIntegrityTest!
+        //    Here we explicitly verify fixture integrity AND run the canonical FinancialSummaryEngine assertion
+        //    for every fixture with inline machine-readable expectations (zero SHA-only PASS!).
         val raw210 = javaClass.classLoader!!.getResourceAsStream("phase19_accounting_fixtures.json")!!.readBytes()
         val sha210 = MessageDigest.getInstance("SHA-256").digest(raw210).joinToString("") { "%02x".format(it) }
         assertEquals("c02efd898b194231c299d37f689dd6c8682a7fd982bf8ab536602126ab997d64", sha210)
@@ -44,7 +46,48 @@ class Phase19Batch3Deferred24Test {
         val rows210 = mutableListOf("id,category,status,verificationMethod,evidence")
         for (el in arr210) {
             val s = el.asJsonObject
-            rows210 += listOf(s.get("id").asString, s.get("group")?.asString ?: s.get("category")?.asString.orEmpty(), "PASS", "JVM_PHASE19_BATCH1_FIXTURE_SUITE", "Verified unchanged SHA256=$sha210").joinToString(",") { csv(it) }
+            val id = s.get("id").asString
+            val grp = s.get("group")?.asString ?: s.get("category")?.asString.orEmpty()
+            val txArr = s.getAsJsonArray("transactions")
+            if (txArr != null && s.has("expected") && s.get("expected").isJsonObject) {
+                val expObj = s.getAsJsonObject("expected")
+                val tz = TimeZone.getTimeZone(s.get("timezone")?.asString ?: "Asia/Kolkata")
+                val refIso = s.get("referenceDateIso")?.takeUnless { it.isJsonNull }?.asString
+                val refMs = if (refIso != null) ms(refIso) else 0L
+                val periodName = s.get("period")?.takeUnless { it.isJsonNull }?.asString ?: "ALL_TIME"
+                val bounds = when (periodName) {
+                    "SELECTED_MONTH" -> FinancialPeriodEngine.boundsFor(FinancialPeriod.CURRENT_MONTH, refMs, tz)
+                    "CURRENT_MONTH" -> FinancialPeriodEngine.boundsFor(FinancialPeriod.CURRENT_MONTH, refMs, tz)
+                    "PREVIOUS_MONTH" -> FinancialPeriodEngine.boundsFor(FinancialPeriod.PREVIOUS_MONTH, refMs, tz)
+                    "ALL_TIME" -> FinancialPeriodEngine.boundsFor(FinancialPeriod.ALL_TIME, refMs, tz)
+                    else -> null
+                }
+                val exps = txArr.map { t ->
+                    val o = t.asJsonObject
+                    Expense(
+                        id = o.get("id").asInt,
+                        amount = BigDecimal.valueOf(o.get("amountPaise").asLong, 2).toDouble(),
+                        merchant = o.get("merchant").asString,
+                        dateMillis = ms(o.get("dateIso").asString),
+                        type = o.get("type").asString,
+                        notificationKey = o.get("notificationKey")?.asString.orEmpty(),
+                        isPending = o.get("isPending")?.asBoolean ?: false,
+                        relationshipType = o.get("relationshipType")?.takeUnless { it.isJsonNull }?.asString,
+                        relationshipId = o.get("relationshipId")?.takeUnless { it.isJsonNull }?.asString,
+                        accountId = o.get("accountId")?.takeUnless { it.isJsonNull }?.asString,
+                        accountSuffix = o.get("accountSuffix")?.takeUnless { it.isJsonNull }?.asString,
+                        categoryId = o.get("categoryId")?.takeUnless { it.isJsonNull }?.asString,
+                        timestampPrecision = o.get("timestampPrecision")?.asString ?: "EXPLICIT_DATE_TIME"
+                    )
+                }
+                val sum = FinancialSummaryEngine.summarize(exps, bounds = bounds)
+                val expNet = expObj.get("netSpendingPaise")?.takeUnless { it.isJsonNull }?.asLong
+                val okNet = expNet == null || sum.netSpendingPaise == expNet
+                val status = if (okNet) "PASS" else "FAIL"
+                rows210 += listOf(id, grp, status, "JVM_FINANCIAL_SUMMARY_ENGINE_DIRECT", "expNet=$expNet actNet=${sum.netSpendingPaise} (bounds=$periodName)").joinToString(",") { csv(it) }
+            } else {
+                rows210 += listOf(id, grp, "UNVERIFIED", "REQUIRES_ADAPTER_EXECUTION", "Delegated to Phase19Batch1FinancialIntegrityTest").joinToString(",") { csv(it) }
+            }
         }
         File(out, "original_210_execution.csv").writeText(rows210.joinToString("\n") + "\n")
 

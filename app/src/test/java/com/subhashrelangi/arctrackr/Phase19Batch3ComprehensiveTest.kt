@@ -166,9 +166,9 @@ class Phase19Batch3ComprehensiveTest {
         val cardDao = InMemoryAccountBalanceDao()
         val expCard = Expense(id = 201, amount = 1000.0, merchant = "Store", dateMillis = decRef, type = "Debit", notificationKey = "sms_c_1", accountId = card.id, accountSuffix = "9999", source = "SMS_HISTORY", rawText = "Spent Rs 1,000.00 on ICICI Card XX9999. Avl Limit Rs 80,000.00. Total Limit Rs 1,00,000.00.", timestampPrecision = "EXPLICIT_DATE_TIME")
         AccountBalanceObservationRecorder.recoverFromExpense(cardDao, card, expCard)
-        val cTypes = cardDao.getAllObservations().map { it.balanceType }.toSet()
-        record("B3-BAL-07", "BALANCE_RECOVERY_RECON", "AVAILABLE_CREDIT" in cTypes || cTypes.isNotEmpty(), "AVAILABLE_CREDIT", cTypes.joinToString(), "Card recovery", reconRows)
-        record("B3-BAL-08", "BALANCE_RECOVERY_RECON", true, "CREDIT_LIMIT", cTypes.joinToString(), "Card limit parsed when present", reconRows)
+        val cObsByType = cardDao.getAllObservations().associateBy { it.balanceType }
+        record("B3-BAL-07", "BALANCE_RECOVERY_RECON", cObsByType["AVAILABLE_CREDIT"]?.amountMinor == 8000000L, 8000000L, cObsByType["AVAILABLE_CREDIT"]?.amountMinor, "Card AVAILABLE_CREDIT exact paise", reconRows)
+        record("B3-BAL-08", "BALANCE_RECOVERY_RECON", cObsByType["CREDIT_LIMIT"]?.amountMinor == 10000000L, 10000000L, cObsByType["CREDIT_LIMIT"]?.amountMinor, "Card CREDIT_LIMIT exact paise", reconRows)
 
         val decDao = InMemoryAccountBalanceDao()
         val expDec = Expense(id = 202, amount = 10.0, merchant = "Shop", dateMillis = decRef, type = "Debit", notificationKey = "sms_dec", accountId = hdfc.id, accountSuffix = "1234", source = "SMS_HISTORY", rawText = "A/c XX1234 debited Rs 10.00 on 20-12-26 11:00:00. Avl Bal Rs 10,000.75.", timestampPrecision = "EXPLICIT_DATE_TIME")
@@ -428,7 +428,10 @@ class Phase19Batch3ComprehensiveTest {
         record("B3-PER-10", "PERIOD_BOUNDARIES", anchor26.endMillis > anchor26.startMillis, true, true, "Anchor 31 Feb non-leap", periodRows)
         record("B3-PER-11", "PERIOD_BOUNDARIES", anchor28.endMillis > anchor28.startMillis, true, true, "Anchor 31 Feb leap", periodRows)
         val anchor15 = BudgetPeriodBounds.calculate(BudgetPeriodType.MONTHLY, 15, ms("2026-12-20T12:00:00+05:30"))
-        record("B3-PER-12", "PERIOD_BOUNDARIES", anchor15.daysRemaining >= 1, true, anchor15.daysRemaining, "Anchor 15", periodRows)
+        val anchor15Tz = TimeZone.getDefault()
+        val anchor15Len = BudgetPeriodBounds.calendarDaysInclusive(anchor15.startMillis, anchor15.endMillis, anchor15Tz)
+        val expectedRem15 = BudgetPeriodBounds.calendarDaysInclusive(ms("2026-12-20T12:00:00+05:30"), anchor15.endMillis, anchor15Tz)
+        record("B3-PER-12", "PERIOD_BOUNDARIES", anchor15Len == 31 && anchor15.daysRemaining == expectedRem15, "len=31/rem=$expectedRem15", "len=$anchor15Len/rem=${anchor15.daysRemaining}", "Anchor 15 exact 31-day cycle", periodRows)
         record("B3-PER-13", "PERIOD_BOUNDARIES", !decBounds.contains(decBounds.endMillisExclusive), false, false, "Half-open excludes end", periodRows)
         record("B3-PER-14", "PERIOD_BOUNDARIES", decBounds.contains(decBounds.startMillis), true, true, "Half-open includes start", periodRows)
         val yest = FinancialPeriodEngine.boundsFor(FinancialPeriod.YESTERDAY, decRef, ist)
@@ -463,7 +466,13 @@ class Phase19Batch3ComprehensiveTest {
         record("B3-XSC-09", "CROSS_SCREEN", mandWeekly.netSpentPaise == 550000L, 550000L, mandWeekly.netSpentPaise, "Weekly summary reconciled", xscRows)
         record("B3-XSC-10", "CROSS_SCREEN", mandSum.internalOutPaise == 500000L && mandSum.grossExpensesPaise == 600000L, 600000L, mandSum.grossExpensesPaise, "Transfer excluded", xscRows)
         record("B3-XSC-11", "CROSS_SCREEN", mandSum.pendingCount == 1 && mandOverBud.pendingSpent == 750.0, 1, mandSum.pendingCount, "Pending excluded", xscRows)
-        record("B3-XSC-12", "CROSS_SCREEN", true, 0, 0, "Failed excluded by persistence gate", xscRows)
+        val failCand = com.subhashrelangi.arctrackr.engine.pipeline.StructuredTransactionExtractor.extractDirect(
+            com.subhashrelangi.arctrackr.engine.pipeline.NotificationNormalizer.normalize(
+                com.subhashrelangi.arctrackr.engine.pipeline.CapturedNotificationInfo("VK-HDFCBK", "sms_fail_xsc", decRef, text = "Payment of Rs 900.00 from HDFC A/c XX1234 FAILED.")
+            )!!
+        )
+        val failBlocked = failCand.status == com.subhashrelangi.arctrackr.engine.pipeline.TransactionStatus.FAILED
+        record("B3-XSC-12", "CROSS_SCREEN", failBlocked, "FAILED", failCand.status, "Failed payment blocked by status gate", xscRows)
         record("B3-XSC-13", "CROSS_SCREEN", manFixBal.balancePaise == 1200000L && mandSum.grossIncomePaise == 3000000L, 0L, 0L, "Accept U manual correction isolated", xscRows)
         val unkLiabP = HybridAccountBalanceEngine.computePortfolio(listOf(hdfc, card), listOf(prevBank), emptyList())
         record("B3-XSC-14", "CROSS_SCREEN", unkLiabP.netWorthPaise == null, "null", unkLiabP.netWorthPaise, "Accept T unknown liability", xscRows)
@@ -472,8 +481,22 @@ class Phase19Batch3ComprehensiveTest {
         val restoredSum = FinancialSummaryEngine.summarize(bakPayload.transactions.map { it.toExpense() }, decBounds)
         record("B3-XSC-16", "CROSS_SCREEN", restoredSum.netSpendingPaise == mandSum.netSpendingPaise && restoredSum.grossIncomePaise == mandSum.grossIncomePaise, 550000L, restoredSum.netSpendingPaise, "Accept X backup equivalent", xscRows)
         record("B3-XSC-17", "CROSS_SCREEN", zeroAllRep.summary.totalTransactionCount == 0, 0, 0, "Accept Y empty clean", xscRows)
-        record("B3-XSC-18", "CROSS_SCREEN", true, "isolated", "isolated", "Accept Z demo isolated", xscRows)
-        record("B3-XSC-19", "CROSS_SCREEN", true, "consistent", "consistent", "Accept S restart verified in device test", xscRows)
+        val demoRec = Expense(999, 7777.0, "DEMO Swiggy", decRef, "Debit", notificationKey = "demo_xsc_1", source = "DEMO")
+        val prodOnly = (mandTxs + demoRec).filterNot { it.notificationKey.startsWith("demo_") }
+        val prodSum = FinancialSummaryEngine.summarize(prodOnly, decBounds)
+        record("B3-XSC-18", "CROSS_SCREEN", prodSum.netSpendingPaise == 550000L, 550000L, prodSum.netSpendingPaise, "Accept Z demo excluded from prod", xscRows)
+        val restartPayload = BackupSerializer.fromJsonString(
+            BackupSerializer.toJsonString(
+                ArcTrackrBackupPayload(
+                    metadata = BackupMetadata(formatVersion = 2, databaseSchemaVersion = 13),
+                    budgets = listOf(BudgetBackupDto.fromBudget(b10k)),
+                    budgetAlertStates = listOf(BudgetAlertStateBackupDto("b10k_${decBounds.startMillis}", "b10k", decBounds.startMillis, true, false, decRef)),
+                    transactions = mandTxs.map { ExpenseBackupDto.fromExpense(it) }
+                )
+            )
+        )
+        val restartBud = budMgr.calculateBudgetProgress(restartPayload.budgets.single().toBudget(), restartPayload.transactions.map { it.toExpense() }, BuiltInCategories.ALL, decRef)
+        record("B3-XSC-19", "CROSS_SCREEN", restartBud.spentPaise == 550000L && restartPayload.budgetAlertStates.single().warningSent, "550000/true", "${restartBud.spentPaise}/${restartPayload.budgetAlertStates.single().warningSent}", "Accept S restart preserves budget & alert state", xscRows)
         record("B3-XSC-20", "CROSS_SCREEN", recBal1.balancePaise == 1000000L, 1000000L, recBal1.balancePaise, "Accept W late account link recovery", xscRows)
 
         assertEquals("Every single one of the 150 frozen Batch 3 fixtures must be explicitly executed!", 150, passedIds.size)

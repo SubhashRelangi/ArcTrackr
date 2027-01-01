@@ -29,7 +29,8 @@ class Stage7ParserTest {
         val item = candidates(event("INR 899.50 spent on ICICI Bank Card XX4321 at Croma Available Limit INR 41,100.50", "VM-ICICIB-T")).single()
         assertEquals(899.50, item.amount)
         assertEquals("Croma", item.merchant)
-        assertEquals(41100.50, item.secondaryAmounts.single { it.type == SecondaryAmountType.LIMIT }.amount, 0.0)
+        // Phase 1.9.12 (Stage 3): "Available Limit" is semantically AVAILABLE_CREDIT (distinct from Total CREDIT_LIMIT).
+        assertEquals(41100.50, item.secondaryAmounts.single { it.type == SecondaryAmountType.AVAILABLE_CREDIT }.amount, 0.0)
         assertEquals(TransactionDirection.DEBIT, item.direction)
     }
 
