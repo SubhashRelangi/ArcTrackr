@@ -1,0 +1,278 @@
+{
+  "suite": "phase19_batch2_1_remediation",
+  "version": 1,
+  "frozen": true,
+  "scenarioCount": 45,
+  "scenarios": [
+    {
+      "id": "B21-01",
+      "category": "INGESTION",
+      "description": "Recorder persists AVAILABLE_BALANCE for liquid SUCCESS",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-02",
+      "category": "INGESTION",
+      "description": "Recorder persists AVAILABLE_CREDIT for card SUCCESS",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-03",
+      "category": "INGESTION",
+      "description": "Recorder persists CREDIT_LIMIT",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-04",
+      "category": "INGESTION",
+      "description": "Recorder ignores DECLINED payment balance",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-05",
+      "category": "INGESTION",
+      "description": "Recorder ignores NaN secondary amount",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-06",
+      "category": "PORTFOLIO",
+      "description": "All unknown -> liquidAssets=null",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-07",
+      "category": "PORTFOLIO",
+      "description": "All unknown -> netWorth=null",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-08",
+      "category": "PORTFOLIO",
+      "description": "All unknown -> partialAsset=true",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-09",
+      "category": "PORTFOLIO",
+      "description": "All unknown -> partialLiability=true",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-10",
+      "category": "PORTFOLIO",
+      "description": "Full portfolio liquidAssets=73,000",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-11",
+      "category": "PORTFOLIO",
+      "description": "Full portfolio liabilities=15,000",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-12",
+      "category": "PORTFOLIO",
+      "description": "Full portfolio netWorth=58,000",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-13",
+      "category": "PORTFOLIO",
+      "description": "Full portfolio not partial",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-14",
+      "category": "PORTFOLIO",
+      "description": "Card-only netWorth = -2,000",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-15",
+      "category": "OVERFLOW",
+      "description": "Available credit overflow returns null",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-16",
+      "category": "ANCHOR",
+      "description": "Generating tx excluded even if ts slightly > anchor",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-17",
+      "category": "ANCHOR",
+      "description": "Generating tx keeps VERIFIED reliability",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-18",
+      "category": "BALANCE",
+      "description": "Negative observed balance preserved as VERIFIED",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-19",
+      "category": "OVERFLOW",
+      "description": "Balance addition overflow downgrades to UNKNOWN",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-20",
+      "category": "DEDUP",
+      "description": "Duplicate sourceKey observations collapse to 1",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-21",
+      "category": "DEDUP",
+      "description": "Distinct manual corrections with null sourceKey both retained",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-22",
+      "category": "METADATA",
+      "description": "Archived unknown account excluded from partial coverage",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-23",
+      "category": "METADATA",
+      "description": "Untracked unknown account excluded from partial coverage",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-24",
+      "category": "METADATA",
+      "description": "DEBIT_CARD subtype treated as liquid account not liability",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-25",
+      "category": "LIABILITY",
+      "description": "Zero CARD_OUTSTANDING is VERIFIED (distinct from UNKNOWN)",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-26",
+      "category": "BACKUP",
+      "description": "Valid v2 backup passes checksum",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-27",
+      "category": "BACKUP",
+      "description": "Tamper isPending fails v2 checksum",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-28",
+      "category": "BACKUP",
+      "description": "Tamper categoryId fails v2 checksum",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-29",
+      "category": "BACKUP",
+      "description": "Tamper relationshipType fails v2 checksum",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-30",
+      "category": "BACKUP",
+      "description": "Tamper amountMinor fails v2 checksum",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-31",
+      "category": "BACKUP",
+      "description": "Tamper balanceObservation fails v2 checksum",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-32",
+      "category": "BACKUP",
+      "description": "Tamper budget threshold fails v2 checksum",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-33",
+      "category": "BACKUP",
+      "description": "Tamper tombstone fails v2 checksum",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-34",
+      "category": "BACKUP",
+      "description": "Validator rejects invalid balanceType",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-35",
+      "category": "BACKUP",
+      "description": "Validator rejects negative creditLimitMinor",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-36",
+      "category": "RELATIONSHIP",
+      "description": "CASHBACK_LINKED not earned income",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-37",
+      "category": "RELATIONSHIP",
+      "description": "REWARD_INCOME counts as income",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-38",
+      "category": "RELATIONSHIP",
+      "description": "FEE counts as gross expense",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-39",
+      "category": "RELATIONSHIP",
+      "description": "Unlinked Transfer excluded from spend & income",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-40",
+      "category": "RELATIONSHIP",
+      "description": "Non-pending Unknown excluded from spend & income",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-41",
+      "category": "MONEY",
+      "description": "Negative net spending formatted cleanly",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-42",
+      "category": "MONEY",
+      "description": "Indian grouping 10,00,000.50",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-43",
+      "category": "PERIOD",
+      "description": "FinancialPeriod FY 2026-27 starts Apr 1",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-44",
+      "category": "DISAMBIGUATION",
+      "description": "Same-suffix disambiguation isolates balances",
+      "expectedStatus": "PASS"
+    },
+    {
+      "id": "B21-45",
+      "category": "RELATIONSHIP",
+      "description": "All valid relationship types accepted",
+      "expectedStatus": "PASS"
+    }
+  ]
+}
