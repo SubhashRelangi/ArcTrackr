@@ -1,0 +1,1247 @@
+{
+  "suite": "phase19_batch3_financial_integrity",
+  "version": 1,
+  "frozen": true,
+  "scenarioCount": 150,
+  "scenarios": [
+    {
+      "id": "B3-BAL-01",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Unregistered acct Rs 500 debit + Rs 10,000 Avl Bal skipped then recovered",
+      "expected": {
+        "balancePaise": 1000000,
+        "reliability": "ESTIMATED"
+      }
+    },
+    {
+      "id": "B3-BAL-02",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Repeated recovery on same linked expense creates 0 duplicates",
+      "expected": {
+        "obsCount": 1
+      }
+    },
+    {
+      "id": "B3-BAL-03",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Recovery skips pending transaction",
+      "expected": {
+        "obsCount": 0
+      }
+    },
+    {
+      "id": "B3-BAL-04",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Recovery skips mismatched accountId",
+      "expected": {
+        "obsCount": 0
+      }
+    },
+    {
+      "id": "B3-BAL-05",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Recovery skips blank rawText",
+      "expected": {
+        "obsCount": 0
+      }
+    },
+    {
+      "id": "B3-BAL-06",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Recovery links transactionId=expense.id (no double subtraction)",
+      "expected": {
+        "balancePaise": 1000000
+      }
+    },
+    {
+      "id": "B3-BAL-07",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Recovery detects credit card AVAILABLE_CREDIT",
+      "expected": {
+        "balanceType": "AVAILABLE_CREDIT"
+      }
+    },
+    {
+      "id": "B3-BAL-08",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Recovery detects credit card CREDIT_LIMIT",
+      "expected": {
+        "balanceType": "CREDIT_LIMIT"
+      }
+    },
+    {
+      "id": "B3-BAL-09",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Recovery uses exact paise (10000.75 -> 1000075)",
+      "expected": {
+        "balancePaise": 1000075
+      }
+    },
+    {
+      "id": "B3-BAL-10",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Recovery ignores NaN/non-balance phrases",
+      "expected": {
+        "obsCount": 0
+      }
+    },
+    {
+      "id": "B3-BAL-11",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Manual opening balance Rs 5,000",
+      "expected": {
+        "balancePaise": 500000,
+        "reliability": "MANUAL"
+      }
+    },
+    {
+      "id": "B3-BAL-12",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Manual correction Rs 10k -> Rs 12k with RECONCILED stays resolved",
+      "expected": {
+        "balancePaise": 1200000,
+        "reconState": "RECONCILED",
+        "discrepancyPaise": null
+      }
+    },
+    {
+      "id": "B3-BAL-13",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Manual correction creates zero fictional income",
+      "expected": {
+        "grossIncomePaise": 0
+      }
+    },
+    {
+      "id": "B3-BAL-14",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Manual correction creates zero fictional expense",
+      "expected": {
+        "grossExpensesPaise": 0
+      }
+    },
+    {
+      "id": "B3-BAL-15",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Repeated manual correction Rs 12k -> Rs 11,500",
+      "expected": {
+        "balancePaise": 1150000,
+        "reconState": "RECONCILED"
+      }
+    },
+    {
+      "id": "B3-BAL-16",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Manual correction followed by Rs 500 debit -> Rs 11,500 ESTIMATED",
+      "expected": {
+        "balancePaise": 1150000,
+        "reliability": "ESTIMATED"
+      }
+    },
+    {
+      "id": "B3-BAL-17",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Manual correction followed by conflicting bank obs -> DISCREPANCY",
+      "expected": {
+        "reconState": "DISCREPANCY"
+      }
+    },
+    {
+      "id": "B3-BAL-18",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Manual negative balance -Rs 250.50",
+      "expected": {
+        "balancePaise": -25050,
+        "reliability": "MANUAL"
+      }
+    },
+    {
+      "id": "B3-BAL-19",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Manual zero balance Rs 0.00",
+      "expected": {
+        "balancePaise": 0,
+        "reliability": "MANUAL"
+      }
+    },
+    {
+      "id": "B3-BAL-20",
+      "category": "BALANCE_RECOVERY_RECON",
+      "description": "Manual decimal balance Rs 9,999.99",
+      "expected": {
+        "balancePaise": 999999,
+        "reliability": "MANUAL"
+      }
+    },
+    {
+      "id": "B3-BUD-01",
+      "category": "BUDGET_CALC",
+      "description": "Budget Rs 10,000 spent Rs 0 -> WITHIN_LIMIT",
+      "expected": {
+        "limitState": "WITHIN_LIMIT",
+        "spentPaise": 0,
+        "remainingPaise": 1000000
+      }
+    },
+    {
+      "id": "B3-BUD-02",
+      "category": "BUDGET_CALC",
+      "description": "Budget Rs 10,000 spent Rs 7,999.99 -> remaining Rs 2,000.01",
+      "expected": {
+        "limitState": "WITHIN_LIMIT",
+        "remainingPaise": 200001,
+        "status": "UNDER_BUDGET"
+      }
+    },
+    {
+      "id": "B3-BUD-03",
+      "category": "BUDGET_CALC",
+      "description": "Budget Rs 10,000 spent Rs 8,000 -> WARNING (80%)",
+      "expected": {
+        "limitState": "WITHIN_LIMIT",
+        "status": "WARNING",
+        "pct": 80.0
+      }
+    },
+    {
+      "id": "B3-BUD-04",
+      "category": "BUDGET_CALC",
+      "description": "Budget Rs 10,000 spent Rs 10,000 -> LIMIT_REACHED",
+      "expected": {
+        "limitState": "LIMIT_REACHED",
+        "remainingPaise": 0,
+        "overspentPaise": 0
+      }
+    },
+    {
+      "id": "B3-BUD-05",
+      "category": "BUDGET_CALC",
+      "description": "Budget Rs 10,000 spent Rs 10,000.01 -> OVER_LIMIT by 1 paise",
+      "expected": {
+        "limitState": "OVER_LIMIT",
+        "overspentPaise": 1,
+        "remainingPaise": -1
+      }
+    },
+    {
+      "id": "B3-BUD-06",
+      "category": "BUDGET_CALC",
+      "description": "Budget Rs 10,000 spent Rs 12,000 -> OVER_LIMIT by Rs 2,000",
+      "expected": {
+        "limitState": "OVER_LIMIT",
+        "overspentPaise": 200000
+      }
+    },
+    {
+      "id": "B3-BUD-07",
+      "category": "BUDGET_CALC",
+      "description": "Budget Rs 1,000 spent Rs 1,000 exact equality (Accept A)",
+      "expected": {
+        "limitState": "LIMIT_REACHED",
+        "remainingPaise": 0
+      }
+    },
+    {
+      "id": "B3-BUD-08",
+      "category": "BUDGET_CALC",
+      "description": "Budget Rs 1,000 spent Rs 1,000.01 overrun by 1 paise (Accept B)",
+      "expected": {
+        "limitState": "OVER_LIMIT",
+        "overspentPaise": 1
+      }
+    },
+    {
+      "id": "B3-BUD-09",
+      "category": "BUDGET_CALC",
+      "description": "Refund Rs 700 > expense Rs 500 -> signed net -Rs 200 (Accept C)",
+      "expected": {
+        "spentPaise": -20000,
+        "refundsPaise": 70000
+      }
+    },
+    {
+      "id": "B3-BUD-10",
+      "category": "BUDGET_CALC",
+      "description": "Pending expense Rs 750 excluded from budget usage",
+      "expected": {
+        "spentPaise": 0,
+        "pendingPaise": 75000
+      }
+    },
+    {
+      "id": "B3-BUD-11",
+      "category": "BUDGET_CALC",
+      "description": "Self-transfer Rs 5,000 excluded from budget usage",
+      "expected": {
+        "spentPaise": 0
+      }
+    },
+    {
+      "id": "B3-BUD-12",
+      "category": "BUDGET_CALC",
+      "description": "Credit card repayment excluded from budget usage (Accept F)",
+      "expected": {
+        "spentPaise": 200000
+      }
+    },
+    {
+      "id": "B3-BUD-13",
+      "category": "BUDGET_CALC",
+      "description": "Unknown-direction tx excluded from budget usage",
+      "expected": {
+        "spentPaise": 0
+      }
+    },
+    {
+      "id": "B3-BUD-14",
+      "category": "BUDGET_CALC",
+      "description": "Small decimals 0.10 + 0.20 = exact 0.30 (Accept V)",
+      "expected": {
+        "spentPaise": 30
+      }
+    },
+    {
+      "id": "B3-BUD-15",
+      "category": "BUDGET_CALC",
+      "description": "Shopping category budget excludes Food expense",
+      "expected": {
+        "spentPaise": 300000
+      }
+    },
+    {
+      "id": "B3-BUD-16",
+      "category": "BUDGET_CALC",
+      "description": "Shopping category budget includes linked Shopping refund",
+      "expected": {
+        "spentPaise": 250000,
+        "refundsPaise": 50000
+      }
+    },
+    {
+      "id": "B3-BUD-17",
+      "category": "BUDGET_CALC",
+      "description": "Uncategorized expense excluded from category budget",
+      "expected": {
+        "spentPaise": 0
+      }
+    },
+    {
+      "id": "B3-BUD-18",
+      "category": "BUDGET_CALC",
+      "description": "Uncategorized expense included in overall budget",
+      "expected": {
+        "spentPaise": 50000
+      }
+    },
+    {
+      "id": "B3-BUD-19",
+      "category": "BUDGET_CALC",
+      "description": "Custom category budget tracks custom categoryId",
+      "expected": {
+        "spentPaise": 120000
+      }
+    },
+    {
+      "id": "B3-BUD-20",
+      "category": "BUDGET_CALC",
+      "description": "Deleted category flagged isCategoryDeleted=true",
+      "expected": {
+        "isCategoryDeleted": true
+      }
+    },
+    {
+      "id": "B3-BUD-21",
+      "category": "BUDGET_CALC",
+      "description": "Archived category flagged isCategoryArchived=true",
+      "expected": {
+        "isCategoryArchived": true
+      }
+    },
+    {
+      "id": "B3-BUD-22",
+      "category": "BUDGET_CALC",
+      "description": "Zero-amount budget limit rejected on creation",
+      "expected": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "B3-BUD-23",
+      "category": "BUDGET_CALC",
+      "description": "Negative budget limit rejected on creation",
+      "expected": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "B3-BUD-24",
+      "category": "BUDGET_CALC",
+      "description": "Invalid warning > exceeded rejected on creation",
+      "expected": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "B3-BUD-25",
+      "category": "BUDGET_CALC",
+      "description": "Blank budget name rejected on creation",
+      "expected": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "B3-BUD-26",
+      "category": "BUDGET_CALC",
+      "description": "Cross-month refund posts to January, not December (Accept G)",
+      "expected": {
+        "decNet": 100000,
+        "janNet": -100000
+      }
+    },
+    {
+      "id": "B3-BUD-27",
+      "category": "BUDGET_CALC",
+      "description": "FEE counts toward budget spending",
+      "expected": {
+        "spentPaise": 5900
+      }
+    },
+    {
+      "id": "B3-BUD-28",
+      "category": "BUDGET_CALC",
+      "description": "CASHBACK_LINKED does not reduce spending as earned income",
+      "expected": {
+        "grossIncomePaise": 0
+      }
+    },
+    {
+      "id": "B3-BUD-29",
+      "category": "BUDGET_CALC",
+      "description": "Manual correction never consumes budget",
+      "expected": {
+        "spentPaise": 0
+      }
+    },
+    {
+      "id": "B3-BUD-30",
+      "category": "BUDGET_CALC",
+      "description": "Transaction deletion updates budget usage (Accept H)",
+      "expected": {
+        "spentPaise": 50000
+      }
+    },
+    {
+      "id": "B3-BUD-31",
+      "category": "BUDGET_CALC",
+      "description": "Category reassignment shifts spend between budgets (Accept I)",
+      "expected": {
+        "foodPaise": 0,
+        "shopPaise": 100000
+      }
+    },
+    {
+      "id": "B3-BUD-32",
+      "category": "BUDGET_CALC",
+      "description": "Pending approval adds to budget once (Accept J)",
+      "expected": {
+        "spentPaise": 75000
+      }
+    },
+    {
+      "id": "B3-BUD-33",
+      "category": "BUDGET_CALC",
+      "description": "Review dismissal adds Rs 0 to budget (Accept K)",
+      "expected": {
+        "spentPaise": 0
+      }
+    },
+    {
+      "id": "B3-BUD-34",
+      "category": "BUDGET_CALC",
+      "description": "Final-day budget daysRemaining=1, zero NaN/Infinity",
+      "expected": {
+        "daysRemaining": 1
+      }
+    },
+    {
+      "id": "B3-BUD-35",
+      "category": "BUDGET_CALC",
+      "description": "Leap-year Feb 29 included in Feb 2028 monthly budget",
+      "expected": {
+        "spentPaise": 30000
+      }
+    },
+    {
+      "id": "B3-ANA-01",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Mandatory scenario gross income Rs 30,000",
+      "expected": {
+        "grossIncomePaise": 3000000
+      }
+    },
+    {
+      "id": "B3-ANA-02",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Mandatory scenario gross expense Rs 6,000",
+      "expected": {
+        "grossExpensesPaise": 600000
+      }
+    },
+    {
+      "id": "B3-ANA-03",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Mandatory scenario refunds Rs 500",
+      "expected": {
+        "refundsPaise": 50000
+      }
+    },
+    {
+      "id": "B3-ANA-04",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Mandatory scenario net spending Rs 5,500",
+      "expected": {
+        "netSpendingPaise": 550000
+      }
+    },
+    {
+      "id": "B3-ANA-05",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Mandatory scenario economic savings Rs 24,500",
+      "expected": {
+        "economicSavingsPaise": 2450000
+      }
+    },
+    {
+      "id": "B3-ANA-06",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Mandatory scenario savings rate 81.67%",
+      "expected": {
+        "savingsRatePercent": 81.67
+      }
+    },
+    {
+      "id": "B3-ANA-07",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Zero income + Rs 5,000 spend -> savings -5000, rate=null (Accept D)",
+      "expected": {
+        "economicSavingsPaise": -500000,
+        "savingsRatePercent": null
+      }
+    },
+    {
+      "id": "B3-ANA-08",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Zero income + Rs 0 spend -> savings 0, rate=null",
+      "expected": {
+        "economicSavingsPaise": 0,
+        "savingsRatePercent": null
+      }
+    },
+    {
+      "id": "B3-ANA-09",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Empty DB yields zero fabricated totals (Accept Y)",
+      "expected": {
+        "totalCount": 0,
+        "savingsRatePercent": null
+      }
+    },
+    {
+      "id": "B3-ANA-10",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Internal transfer excluded from spend & income (Accept E)",
+      "expected": {
+        "grossExpensesPaise": 0,
+        "grossIncomePaise": 0
+      }
+    },
+    {
+      "id": "B3-ANA-11",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Refund-only period yields negative net spending",
+      "expected": {
+        "netSpendingPaise": -50000
+      }
+    },
+    {
+      "id": "B3-ANA-12",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Spending > income yields negative savings & negative rate",
+      "expected": {
+        "economicSavingsPaise": -100000,
+        "savingsRatePercent": -25.0
+      }
+    },
+    {
+      "id": "B3-ANA-13",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Category breakdown sums reconcile with gross/net spending",
+      "expected": {
+        "reconciles": true
+      }
+    },
+    {
+      "id": "B3-ANA-14",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Uncategorized spend preserved distinctly",
+      "expected": {
+        "uncategorizedPaise": 45000
+      }
+    },
+    {
+      "id": "B3-ANA-15",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Custom category preserved without collapsing to Other",
+      "expected": {
+        "customPreserved": true
+      }
+    },
+    {
+      "id": "B3-ANA-16",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Merchant grouping aggregates repeated visits",
+      "expected": {
+        "merchantTotalPaise": 150000
+      }
+    },
+    {
+      "id": "B3-ANA-17",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Pending tx excluded from settled analytics summary",
+      "expected": {
+        "pendingCount": 1,
+        "grossExpensesPaise": 0
+      }
+    },
+    {
+      "id": "B3-ANA-18",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Unknown-direction tx excluded from analytics totals",
+      "expected": {
+        "grossExpensesPaise": 0,
+        "grossIncomePaise": 0
+      }
+    },
+    {
+      "id": "B3-ANA-19",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Previous spending 0 -> no infinite growth percentage",
+      "expected": {
+        "noInfinity": true
+      }
+    },
+    {
+      "id": "B3-ANA-20",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Insights savingsStatus is Unavailable (No Income) when income=0",
+      "expected": {
+        "status": "Unavailable (No Income)"
+      }
+    },
+    {
+      "id": "B3-ANA-21",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Insights savingsStatus is No Activity when empty",
+      "expected": {
+        "status": "No Activity"
+      }
+    },
+    {
+      "id": "B3-ANA-22",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Insights dailyRunRate uses calendar days not 86400s division",
+      "expected": {
+        "finite": true
+      }
+    },
+    {
+      "id": "B3-ANA-23",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Decimal aggregation 0.10+0.20=0.30 exact in Analytics",
+      "expected": {
+        "netSpendingPaise": 30
+      }
+    },
+    {
+      "id": "B3-ANA-24",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Monthly trend separates Dec 2026 and Jan 2027",
+      "expected": {
+        "months": 2
+      }
+    },
+    {
+      "id": "B3-ANA-25",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Account filter isolates single account activity",
+      "expected": {
+        "accountScoped": true
+      }
+    },
+    {
+      "id": "B3-ANA-26",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "CC purchase Rs 2,000 + repayment Rs 2,000 -> spend Rs 2,000",
+      "expected": {
+        "netSpendingPaise": 200000
+      }
+    },
+    {
+      "id": "B3-ANA-27",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Legacy tag maps to BuiltInCategories canonical id",
+      "expected": {
+        "mapped": true
+      }
+    },
+    {
+      "id": "B3-ANA-28",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Zero-spend period has 0% empty categories list",
+      "expected": {
+        "empty": true
+      }
+    },
+    {
+      "id": "B3-ANA-29",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "Insights excludes internal transfers from primary driver",
+      "expected": {
+        "excluded": true
+      }
+    },
+    {
+      "id": "B3-ANA-30",
+      "category": "ANALYTICS_INSIGHTS",
+      "description": "No hardcoded target/percentage emitted in production Insights",
+      "expected": {
+        "clean": true
+      }
+    },
+    {
+      "id": "B3-NTF-01",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Warning alert fires once when crossing 80%",
+      "expected": {
+        "triggered": true
+      }
+    },
+    {
+      "id": "B3-NTF-02",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Repeated evaluation at 85% suppresses duplicate warning (Accept P)",
+      "expected": {
+        "triggered": false
+      }
+    },
+    {
+      "id": "B3-NTF-03",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Exceeded alert fires once when crossing 100%",
+      "expected": {
+        "triggered": true
+      }
+    },
+    {
+      "id": "B3-NTF-04",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Repeated evaluation at 110% suppresses duplicate exceeded",
+      "expected": {
+        "triggered": false
+      }
+    },
+    {
+      "id": "B3-NTF-05",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Failed alert post (permission denied) does NOT mark sent (Accept Q)",
+      "expected": {
+        "warningSent": false
+      }
+    },
+    {
+      "id": "B3-NTF-06",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Retry succeeds once permission restored (Accept R)",
+      "expected": {
+        "triggered": true,
+        "warningSent": true
+      }
+    },
+    {
+      "id": "B3-NTF-07",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Refund drops below 80% -> re-arms warning & exceeded",
+      "expected": {
+        "warningSent": false,
+        "exceededSent": false
+      }
+    },
+    {
+      "id": "B3-NTF-08",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Recrossing 80% after refund fires alert again once",
+      "expected": {
+        "triggered": true
+      }
+    },
+    {
+      "id": "B3-NTF-09",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Refund drops from EXCEEDED to WARNING -> re-arms exceeded only",
+      "expected": {
+        "warningSent": true,
+        "exceededSent": false
+      }
+    },
+    {
+      "id": "B3-NTF-10",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Disabled budget never fires alerts",
+      "expected": {
+        "triggered": false
+      }
+    },
+    {
+      "id": "B3-NTF-11",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "New month period gets fresh alert state",
+      "expected": {
+        "triggered": true
+      }
+    },
+    {
+      "id": "B3-NTF-12",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Daily digest computes exact net spending (gross - refunds)",
+      "expected": {
+        "netSpentPaise": 550000
+      }
+    },
+    {
+      "id": "B3-NTF-13",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Daily digest excludes pending transactions",
+      "expected": {
+        "txCount": 0
+      }
+    },
+    {
+      "id": "B3-NTF-14",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Daily digest excludes self-transfers",
+      "expected": {
+        "txCount": 0
+      }
+    },
+    {
+      "id": "B3-NTF-15",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Daily digest zero-spend day payload",
+      "expected": {
+        "isZeroSpend": true
+      }
+    },
+    {
+      "id": "B3-NTF-16",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Daily digest refund-only day not zero-activity",
+      "expected": {
+        "isZeroSpend": false,
+        "netSpentPaise": -20000
+      }
+    },
+    {
+      "id": "B3-NTF-17",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Daily digest midnight boundary excludes next day 00:00:00.000",
+      "expected": {
+        "netSpentPaise": 50000
+      }
+    },
+    {
+      "id": "B3-NTF-18",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Daily digest formats Indian grouping cleanly",
+      "expected": {
+        "formatted": "\u20b91,00,000"
+      }
+    },
+    {
+      "id": "B3-NTF-19",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Weekly summary computes gross, refunds, net, income",
+      "expected": {
+        "netSpentPaise": 550000,
+        "refundsPaise": 50000
+      }
+    },
+    {
+      "id": "B3-NTF-20",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Weekly summary excludes self-transfers",
+      "expected": {
+        "txCount": 0
+      }
+    },
+    {
+      "id": "B3-NTF-21",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Weekly summary excludes pending",
+      "expected": {
+        "txCount": 0
+      }
+    },
+    {
+      "id": "B3-NTF-22",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Weekly summary empty week yields 0 tx count",
+      "expected": {
+        "txCount": 0
+      }
+    },
+    {
+      "id": "B3-NTF-23",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Instant daily limit alert triggers only when crossing threshold",
+      "expected": {
+        "alerts": 1
+      }
+    },
+    {
+      "id": "B3-NTF-24",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "Instant daily limit alert ignores zero/negative limit",
+      "expected": {
+        "alerts": 0
+      }
+    },
+    {
+      "id": "B3-NTF-25",
+      "category": "NOTIFICATIONS_ALERTS",
+      "description": "BudgetAlertNotifier uses exact FinancialMoney Indian grouping",
+      "expected": {
+        "formatted": "\u20b910,00,000.50"
+      }
+    },
+    {
+      "id": "B3-PER-01",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Dec 31 23:59:59.999 stays in Dec 2026 (Accept M)",
+      "expected": {
+        "month": "2026-12"
+      }
+    },
+    {
+      "id": "B3-PER-02",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Jan 1 00:00:00.000 stays in Jan 2027 (Accept M)",
+      "expected": {
+        "month": "2027-01"
+      }
+    },
+    {
+      "id": "B3-PER-03",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Mar 31 23:59:59.999 stays in FY 2026-27 (Accept N)",
+      "expected": {
+        "fyStart": "2026-04-01"
+      }
+    },
+    {
+      "id": "B3-PER-04",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Apr 1 00:00:00.000 starts FY 2027-28 (Accept N)",
+      "expected": {
+        "fyStart": "2027-04-01"
+      }
+    },
+    {
+      "id": "B3-PER-05",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Feb 29 2028 leap day valid (Accept O)",
+      "expected": {
+        "month": "2028-02"
+      }
+    },
+    {
+      "id": "B3-PER-06",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Feb 2026 non-leap has 28 calendar days",
+      "expected": {
+        "days": 28
+      }
+    },
+    {
+      "id": "B3-PER-07",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Feb 2028 leap year has 29 calendar days",
+      "expected": {
+        "days": 29
+      }
+    },
+    {
+      "id": "B3-PER-08",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Apr 2026 has 30 calendar days",
+      "expected": {
+        "days": 30
+      }
+    },
+    {
+      "id": "B3-PER-09",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Jan 2027 has 31 calendar days",
+      "expected": {
+        "days": 31
+      }
+    },
+    {
+      "id": "B3-PER-10",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Monthly budget anchor=31 clamps to Feb 28",
+      "expected": {
+        "clamped": true
+      }
+    },
+    {
+      "id": "B3-PER-11",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Monthly budget anchor=31 clamps to Feb 29 in leap year",
+      "expected": {
+        "clamped": true
+      }
+    },
+    {
+      "id": "B3-PER-12",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Monthly budget anchor=15 spans 15th to next 14th",
+      "expected": {
+        "days": 31
+      }
+    },
+    {
+      "id": "B3-PER-13",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Half-open interval excludes endMillisExclusive",
+      "expected": {
+        "containsEnd": false
+      }
+    },
+    {
+      "id": "B3-PER-14",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Half-open interval includes startMillis",
+      "expected": {
+        "containsStart": true
+      }
+    },
+    {
+      "id": "B3-PER-15",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Yesterday boundary excludes today 00:00",
+      "expected": {
+        "excludesToday": true
+      }
+    },
+    {
+      "id": "B3-PER-16",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "CURRENT_WEEK uses explicit Monday start",
+      "expected": {
+        "days": 7
+      }
+    },
+    {
+      "id": "B3-PER-17",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "PREVIOUS_WEEK ends exactly where CURRENT_WEEK starts",
+      "expected": {
+        "contiguous": true
+      }
+    },
+    {
+      "id": "B3-PER-18",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "LAST_3_MONTHS spans exact 3 full calendar months",
+      "expected": {
+        "months": 3
+      }
+    },
+    {
+      "id": "B3-PER-19",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "DST transition calendarDaysInclusive returns exact day count",
+      "expected": {
+        "days": 2
+      }
+    },
+    {
+      "id": "B3-PER-20",
+      "category": "PERIOD_BOUNDARIES",
+      "description": "Malformed yearMonth key returns null safely",
+      "expected": {
+        "null": true
+      }
+    },
+    {
+      "id": "B3-XSC-01",
+      "category": "CROSS_SCREEN",
+      "description": "Home net spending == Ledger net spending == \u20b95,500",
+      "expected": {
+        "paise": 550000
+      }
+    },
+    {
+      "id": "B3-XSC-02",
+      "category": "CROSS_SCREEN",
+      "description": "Budget overall usage == FinancialSummary net spending == \u20b95,500",
+      "expected": {
+        "paise": 550000
+      }
+    },
+    {
+      "id": "B3-XSC-03",
+      "category": "CROSS_SCREEN",
+      "description": "Budget overall remaining == \u20b94,500 (55%)",
+      "expected": {
+        "remainingPaise": 450000
+      }
+    },
+    {
+      "id": "B3-XSC-04",
+      "category": "CROSS_SCREEN",
+      "description": "Shopping budget gross == \u20b93,000, refund == \u20b9500, net == \u20b92,500",
+      "expected": {
+        "netPaise": 250000
+      }
+    },
+    {
+      "id": "B3-XSC-05",
+      "category": "CROSS_SCREEN",
+      "description": "Analytics net spending == Budget overall usage == \u20b95,500",
+      "expected": {
+        "paise": 550000
+      }
+    },
+    {
+      "id": "B3-XSC-06",
+      "category": "CROSS_SCREEN",
+      "description": "Analytics gross income == Summary gross income == \u20b930,000",
+      "expected": {
+        "paise": 3000000
+      }
+    },
+    {
+      "id": "B3-XSC-07",
+      "category": "CROSS_SCREEN",
+      "description": "Analytics savings == \u20b924,500 == 81.67%",
+      "expected": {
+        "savingsPaise": 2450000
+      }
+    },
+    {
+      "id": "B3-XSC-08",
+      "category": "CROSS_SCREEN",
+      "description": "Daily digest net == Summary net == \u20b95,500",
+      "expected": {
+        "paise": 550000
+      }
+    },
+    {
+      "id": "B3-XSC-09",
+      "category": "CROSS_SCREEN",
+      "description": "Weekly summary net == Summary net == \u20b95,500",
+      "expected": {
+        "paise": 550000
+      }
+    },
+    {
+      "id": "B3-XSC-10",
+      "category": "CROSS_SCREEN",
+      "description": "Self-transfer \u20b95,000 excluded on all surfaces",
+      "expected": {
+        "spendContribution": 0
+      }
+    },
+    {
+      "id": "B3-XSC-11",
+      "category": "CROSS_SCREEN",
+      "description": "Pending \u20b9750 excluded from confirmed totals on all surfaces",
+      "expected": {
+        "spendContribution": 0
+      }
+    },
+    {
+      "id": "B3-XSC-12",
+      "category": "CROSS_SCREEN",
+      "description": "Failed \u20b9900 excluded on all surfaces",
+      "expected": {
+        "spendContribution": 0
+      }
+    },
+    {
+      "id": "B3-XSC-13",
+      "category": "CROSS_SCREEN",
+      "description": "Manual correction \u20b92,000 excluded from income & budgets (Accept U)",
+      "expected": {
+        "incomeContribution": 0
+      }
+    },
+    {
+      "id": "B3-XSC-14",
+      "category": "CROSS_SCREEN",
+      "description": "Unknown liability keeps portfolio netWorth=null (Accept T)",
+      "expected": {
+        "netWorthNull": true
+      }
+    },
+    {
+      "id": "B3-XSC-15",
+      "category": "CROSS_SCREEN",
+      "description": "Duplicate import idempotent across expenses, obs, alerts (Accept L)",
+      "expected": {
+        "count": 1
+      }
+    },
+    {
+      "id": "B3-XSC-16",
+      "category": "CROSS_SCREEN",
+      "description": "Backup restore produces identical FinancialSummary (Accept X)",
+      "expected": {
+        "equal": true
+      }
+    },
+    {
+      "id": "B3-XSC-17",
+      "category": "CROSS_SCREEN",
+      "description": "Empty DB yields clean zero/unknown across all screens (Accept Y)",
+      "expected": {
+        "clean": true
+      }
+    },
+    {
+      "id": "B3-XSC-18",
+      "category": "CROSS_SCREEN",
+      "description": "Demo mode never contaminates production totals (Accept Z)",
+      "expected": {
+        "isolated": true
+      }
+    },
+    {
+      "id": "B3-XSC-19",
+      "category": "CROSS_SCREEN",
+      "description": "Restart preserves budgets, alerts, balances (Accept S)",
+      "expected": {
+        "consistent": true
+      }
+    },
+    {
+      "id": "B3-XSC-20",
+      "category": "CROSS_SCREEN",
+      "description": "Account linking after import recovers balance snapshot (Accept W)",
+      "expected": {
+        "balancePaise": 1000000
+      }
+    }
+  ]
+}
