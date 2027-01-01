@@ -100,12 +100,18 @@ fun FinancialAccountsScreen(
 
     val reconciliationManager = remember {
         manager ?: run {
-            val repo = KnownFinancialAccountRepository(database.knownFinancialAccountDao())
+            val repo = KnownFinancialAccountRepository(
+                database.knownFinancialAccountDao(),
+                database.rejectedFinancialAccountDao()
+            )
             AccountReconciliationManager(database.expenseDao(), repo, database)
         }
     }
 
     val dbAccounts by reconciliationManager.getAllKnownAccountsFlow().collectAsState(initial = emptyList())
+    val rejectedAccounts by reconciliationManager.getAllRejectedAccountsFlow().collectAsState(initial = emptyList())
+    var rejectedToRestore by remember { mutableStateOf<com.subhashrelangi.arctrackr.data.RejectedFinancialAccount?>(null) }
+    var showRejectedSection by remember { mutableStateOf(false) }
     val unresolvedExpenses by reconciliationManager.getUnresolvedTransactionsFlow().collectAsState(initial = emptyList())
     val allExpenses by database.expenseDao().getAllExpenses().collectAsState(initial = emptyList())
     val allObservations by database.accountBalanceDao().getAllObservationsFlow().collectAsState(initial = emptyList())
@@ -560,6 +566,82 @@ fun FinancialAccountsScreen(
                 }
             }
 
+            // 5b. Rejected Accounts (Only shown when explicit rejections exist — Phase 1.10.2 Batch 2)
+            if (rejectedAccounts.isNotEmpty() && !isDemoMode) {
+                item(key = "rejected_accounts_section") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = cardBg),
+                        border = BorderStroke(1.dp, cardBorder),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showRejectedSection = !showRejectedSection },
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Rejected Accounts (${rejectedAccounts.size})",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = slateTitle
+                                )
+                                Text(
+                                    text = if (showRejectedSection) "Hide" else "Manage",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = ArcColors.Primary
+                                )
+                            }
+                            if (showRejectedSection) {
+                                Text(
+                                    text = "These identities will not be auto-registered or auto-linked. Restore any account to track it again.",
+                                    fontSize = 11.5.sp,
+                                    color = slateSub
+                                )
+                                rejectedAccounts.forEach { rej ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        val label = rej.displayLabel?.takeIf { it.isNotBlank() }
+                                            ?: rej.institutionId?.uppercase()
+                                            ?: "Account"
+                                        val suffixText = if (rej.accountSuffix.isNotBlank()) " ••••${rej.accountSuffix}" else ""
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "$label$suffixText",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = slateTitle
+                                            )
+                                            Text(
+                                                text = rej.instrumentType.name.replace('_', ' '),
+                                                fontSize = 11.sp,
+                                                color = slateSub
+                                            )
+                                        }
+                                        TextButton(onClick = { rejectedToRestore = rej }) {
+                                            Text("Restore", fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // 6. Security & Privacy Footer
             item(key = "privacy_footer") {
                 Column(
@@ -732,45 +814,125 @@ fun FinancialAccountsScreen(
         )
     }
 
-    // ArcTrackr Bottom Sheet: Delete Account Confirmation
+    // ArcTrackr Bottom Sheet: Delete / Reject Account Confirmation
     accountToDelete?.let { account ->
         val targetTxnCount = getTxnCount(account, accountTxnCounts[account.id], isDemoMode)
-        ArcConfirmationBottomSheet(
-            title = "Delete ${account.institutionName ?: "Account"}?",
-            message = if (account.accountSuffix.isNotBlank()) {
-                "$targetTxnCount transaction(s) are currently mapped to ••••${account.accountSuffix}.\n\nDeleting this account removes it from the monitoring registry and safely returns its transactions to the unassigned triage list."
-            } else {
-                "$targetTxnCount transaction(s) are currently mapped to ${account.institutionName ?: "this wallet"}.\n\nDeleting this account removes it from the monitoring registry and safely returns its transactions to the unassigned triage list."
-            },
-            confirmText = "Delete Account",
-            cancelText = "Cancel",
+        val canExplicitlyReject = !account.institutionId.isNullOrBlank() || account.instrumentType == InstrumentType.CASH
+        var rejectPermanently by remember(account.id) { mutableStateOf(false) }
+
+        ArcModalBottomSheet(
+            onDismissRequest = { accountToDelete = null },
+            title = "Remove ${account.institutionName ?: "Account"}?",
             icon = Icons.Outlined.DeleteOutline,
             iconColor = ArcColors.Danger,
-            isDestructive = true,
-            onConfirm = {
-                val target = account
-                accountToDelete = null
-                if (selectedAccountId == target.id) {
-                    selectedAccountId = null
+            maxHeight = 420.dp
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = if (account.accountSuffix.isNotBlank()) {
+                        "$targetTxnCount transaction(s) are currently mapped to ••••${account.accountSuffix}. Removing this account keeps all transactions intact and returns them to unassigned triage."
+                    } else {
+                        "$targetTxnCount transaction(s) are currently mapped to ${account.institutionName ?: "this wallet"}. Removing this account keeps all transactions intact and returns them to unassigned triage."
+                    },
+                    fontSize = 13.sp,
+                    color = slateSub
+                )
+                if (canExplicitlyReject) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { rejectPermanently = !rejectPermanently },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Checkbox(
+                            checked = rejectPermanently,
+                            onCheckedChange = { rejectPermanently = it }
+                        )
+                        Text(
+                            text = "Reject incorrect account — do not auto-add or auto-link it again",
+                            fontSize = 12.5.sp,
+                            color = slateTitle
+                        )
+                    }
                 }
-                scope.launch(Dispatchers.IO) {
-                    try {
-                        val res = reconciliationManager.deleteAccount(target.id)
-                        withContext(Dispatchers.Main) {
-                            if (res.isSuccess) {
-                                snackbarHostState.showSnackbar("Removed ${target.institutionName ?: "account"} (${res.getOrDefault(0)} transactions unlinked)")
-                            } else {
-                                snackbarHostState.showSnackbar("Failed to remove account")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = { accountToDelete = null }) {
+                        Text("Cancel")
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = ArcColors.Danger),
+                        onClick = {
+                            val target = account
+                            val shouldReject = rejectPermanently && canExplicitlyReject
+                            accountToDelete = null
+                            if (selectedAccountId == target.id) {
+                                selectedAccountId = null
+                            }
+                            scope.launch(Dispatchers.IO) {
+                                try {
+                                    val res = if (shouldReject) {
+                                        reconciliationManager.rejectAccount(target.id)
+                                    } else {
+                                        reconciliationManager.deleteAccount(target.id)
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        if (res.isSuccess) {
+                                            val action = if (shouldReject) "Rejected" else "Removed"
+                                            snackbarHostState.showSnackbar("$action ${target.institutionName ?: "account"} (${res.getOrDefault(0)} transactions unlinked)")
+                                        } else {
+                                            snackbarHostState.showSnackbar("Failed to update account: ${res.exceptionOrNull()?.message ?: "error"}")
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    withContext(Dispatchers.Main) {
+                                        snackbarHostState.showSnackbar("Failed to update account: ${e.message}")
+                                    }
+                                }
                             }
                         }
-                    } catch (e: Exception) {
-                        withContext(Dispatchers.Main) {
-                            snackbarHostState.showSnackbar("Failed to remove account: ${e.message}")
+                    ) {
+                        Text(if (rejectPermanently && canExplicitlyReject) "Reject Account" else "Remove Account", color = Color.White)
+                    }
+                }
+            }
+        }
+    }
+
+    // ArcTrackr Bottom Sheet: Restore Rejected Account Confirmation
+    rejectedToRestore?.let { rejected ->
+        val label = rejected.displayLabel?.takeIf { it.isNotBlank() } ?: rejected.institutionId?.uppercase() ?: "Account"
+        val suffixDesc = if (rejected.accountSuffix.isNotBlank()) " ••••${rejected.accountSuffix}" else ""
+        ArcConfirmationBottomSheet(
+            title = "Restore $label$suffixDesc?",
+            message = "This removes the rejection preference and adds the account back as user-confirmed. Existing historical transactions will not be automatically reassigned.",
+            confirmText = "Restore Account",
+            cancelText = "Cancel",
+            icon = Icons.Outlined.Restore,
+            iconColor = ArcColors.Primary,
+            isDestructive = false,
+            onConfirm = {
+                val target = rejected
+                rejectedToRestore = null
+                scope.launch(Dispatchers.IO) {
+                    val res = reconciliationManager.restoreRejectedAccount(target.id)
+                    withContext(Dispatchers.Main) {
+                        if (res.isSuccess) {
+                            snackbarHostState.showSnackbar("Restored $label$suffixDesc")
+                        } else {
+                            snackbarHostState.showSnackbar("Failed to restore account: ${res.exceptionOrNull()?.message ?: "error"}")
                         }
                     }
                 }
             },
-            onDismiss = { accountToDelete = null }
+            onDismiss = { rejectedToRestore = null }
         )
     }
 
@@ -1364,7 +1526,10 @@ fun FinancialAccountsScreen(
                                         reconciliationManager.registerAccount(newAccount)
                                         val backfiller = com.subhashrelangi.arctrackr.engine.account.AccountReconciliationBackfiller(
                                             expenseDao = database.expenseDao(),
-                                            accountRepository = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(database.knownFinancialAccountDao()),
+                                            accountRepository = com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository(
+                                                database.knownFinancialAccountDao(),
+                                                database.rejectedFinancialAccountDao()
+                                            ),
                                             accountBalanceDao = database.accountBalanceDao()
                                         )
                                         val backfillRes = backfiller.backfill()
