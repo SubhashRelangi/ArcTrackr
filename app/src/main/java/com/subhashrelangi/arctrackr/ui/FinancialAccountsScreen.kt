@@ -108,6 +108,10 @@ fun FinancialAccountsScreen(
     val dbAccounts by reconciliationManager.getAllKnownAccountsFlow().collectAsState(initial = emptyList())
     val unresolvedExpenses by reconciliationManager.getUnresolvedTransactionsFlow().collectAsState(initial = emptyList())
     val allExpenses by database.expenseDao().getAllExpenses().collectAsState(initial = emptyList())
+    val allObservations by database.accountBalanceDao().getAllObservationsFlow().collectAsState(initial = emptyList())
+    val allAccountMetadata by database.accountBalanceDao().getAllMetadataFlow().collectAsState(initial = emptyList())
+    val metadataByAccount = remember(allAccountMetadata) { allAccountMetadata.associateBy { it.accountId } }
+    var accountForBalanceEdit by remember { mutableStateOf<KnownFinancialAccount?>(null) }
 
     val uniqueSuffixMap = remember(dbAccounts) {
         dbAccounts.filter { it.accountSuffix.isNotBlank() }
@@ -398,12 +402,27 @@ fun FinancialAccountsScreen(
                     val activeTxnCount = getTxnCount(activeInspectorAccount, accountTxnCounts[activeInspectorAccount.id], isDemoMode)
                     val activeOutflow = accountOutflows[activeInspectorAccount.id] ?: 0.0
                     val activeInflow = accountInflows[activeInspectorAccount.id] ?: 0.0
+                    val activeBalance = remember(activeInspectorAccount, allObservations, allExpenses, metadataByAccount, uniqueSuffixMap) {
+                        com.subhashrelangi.arctrackr.engine.finance.HybridAccountBalanceEngine.computeAccountBalance(
+                            account = activeInspectorAccount,
+                            allObservations = allObservations,
+                            allExpenses = allExpenses,
+                            metadata = metadataByAccount[activeInspectorAccount.id],
+                            uniqueSuffixToAccountId = uniqueSuffixMap
+                        )
+                    }
+                    val activeObsCount = remember(activeInspectorAccount, allObservations) {
+                        allObservations.count { it.accountId == activeInspectorAccount.id }
+                    }
 
                     ActiveInspectorThemedCard(
                         account = activeInspectorAccount,
                         txnCount = activeTxnCount,
                         outflow = activeOutflow,
                         inflow = activeInflow,
+                        computedBalance = activeBalance,
+                        observationCount = activeObsCount,
+                        onSetBalance = { accountForBalanceEdit = activeInspectorAccount },
                         onDeselect = { selectedAccountId = null },
                         onViewTransactions = { onViewAccountTransactions(activeInspectorAccount.id) },
                         onMergeAccount = { accountToMerge = activeInspectorAccount },
@@ -559,6 +578,158 @@ fun FinancialAccountsScreen(
                 }
             }
         }
+    }
+
+    // Manual Opening / Balance Correction Dialog (Phase 1.9 Batch 2.1 — Fix 7)
+    accountForBalanceEdit?.let { targetAccount ->
+        val existingObs = remember(targetAccount.id, allObservations) {
+            allObservations.filter { it.accountId == targetAccount.id }
+        }
+        val currentComputed = remember(targetAccount, allObservations, allExpenses, metadataByAccount, uniqueSuffixMap) {
+            com.subhashrelangi.arctrackr.engine.finance.HybridAccountBalanceEngine.computeAccountBalance(
+                account = targetAccount,
+                allObservations = allObservations,
+                allExpenses = allExpenses,
+                metadata = metadataByAccount[targetAccount.id],
+                uniqueSuffixToAccountId = uniqueSuffixMap
+            )
+        }
+        var balanceInput by remember(targetAccount.id) { mutableStateOf("") }
+        var noteInput by remember(targetAccount.id) { mutableStateOf("") }
+        var isOpening by remember(targetAccount.id, existingObs.isEmpty()) { mutableStateOf(existingObs.isEmpty()) }
+        var inputError by remember(targetAccount.id) { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { accountForBalanceEdit = null },
+            title = {
+                Text(
+                    text = if (isOpening) "Set Opening Balance" else "Correct Account Balance",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (currentComputed.isKnown) {
+                            val rel = com.subhashrelangi.arctrackr.engine.finance.HybridAccountBalanceEngine.formatReliabilityLabel(currentComputed.reliability)
+                            "Current: ${com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(currentComputed.balancePaise!!)} ($rel)"
+                        } else {
+                            "Current: Unknown (no reliable observation yet)"
+                        },
+                        fontSize = 12.5.sp,
+                        color = ArcColors.TextSecondary
+                    )
+                    if (currentComputed.discrepancyPaise != null && currentComputed.discrepancyPaise != 0L) {
+                        Text(
+                            text = "Discrepancy detected: ${com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(currentComputed.discrepancyPaise, showPlusSign = true)}",
+                            fontSize = 12.sp,
+                            color = Color(0xFFD97706),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = isOpening,
+                            onClick = { isOpening = true },
+                            label = { Text("Opening") }
+                        )
+                        FilterChip(
+                            selected = !isOpening,
+                            onClick = { isOpening = false },
+                            label = { Text("Correction") }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = balanceInput,
+                        onValueChange = {
+                            balanceInput = it
+                            inputError = null
+                        },
+                        label = {
+                            Text(if (currentComputed.isCreditCard) "Outstanding balance (₹)" else "Balance amount (₹)")
+                        },
+                        singleLine = true,
+                        isError = inputError != null,
+                        supportingText = inputError?.let { msg -> { Text(msg) } }
+                    )
+                    OutlinedTextField(
+                        value = noteInput,
+                        onValueChange = { noteInput = it },
+                        label = { Text("Reason / note (optional)") },
+                        singleLine = true
+                    )
+                    Text(
+                        text = "Manual adjustments never create income, expenses, or budget usage. History entries: ${existingObs.size}",
+                        fontSize = 11.sp,
+                        color = ArcColors.TextSecondary
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val cleaned = balanceInput.trim().replace(",", "")
+                        val parsed = try {
+                            java.math.BigDecimal(cleaned).movePointRight(2).longValueExact()
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (parsed == null) {
+                            inputError = "Enter a valid INR amount (up to 2 decimals)"
+                            return@TextButton
+                        }
+                        val now = System.currentTimeMillis()
+                        val obsType = if (isOpening) {
+                            com.subhashrelangi.arctrackr.data.BalanceObservationType.MANUAL_OPENING
+                        } else {
+                            com.subhashrelangi.arctrackr.data.BalanceObservationType.MANUAL_CORRECTION
+                        }
+                        val obs = com.subhashrelangi.arctrackr.data.AccountBalanceObservation(
+                            id = java.util.UUID.randomUUID().toString(),
+                            accountId = targetAccount.id,
+                            amountMinor = parsed,
+                            balanceType = obsType.name,
+                            reliability = com.subhashrelangi.arctrackr.data.BalanceReliabilityState.MANUAL.name,
+                            source = "USER_MANUAL",
+                            sourceKey = null,
+                            transactionId = null,
+                            effectiveAtMillis = now,
+                            observedAtMillis = now,
+                            timestampPrecision = com.subhashrelangi.arctrackr.engine.pipeline.TimestampPrecision.EXPLICIT_DATE_TIME.name,
+                            reconciliationState = if (currentComputed.discrepancyPaise != null && currentComputed.discrepancyPaise != 0L) {
+                                com.subhashrelangi.arctrackr.data.BalanceReconciliationState.RECONCILED.name
+                            } else {
+                                com.subhashrelangi.arctrackr.data.BalanceReconciliationState.NONE.name
+                            },
+                            discrepancyMinor = if (!isOpening && currentComputed.balancePaise != null) {
+                                parsed - currentComputed.balancePaise
+                            } else null,
+                            note = noteInput.trim().ifEmpty { null }
+                        )
+                        accountForBalanceEdit = null
+                        scope.launch(Dispatchers.IO) {
+                            try {
+                                database.accountBalanceDao().upsertObservation(obs)
+                                withContext(Dispatchers.Main) {
+                                    snackbarHostState.showSnackbar("Saved ${obsType.name.replace('_', ' ').lowercase()} without affecting income/spending")
+                                }
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    snackbarHostState.showSnackbar("Failed to save balance: ${e.message}")
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Text("Save Balance", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { accountForBalanceEdit = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     // ArcTrackr Bottom Sheet: Delete Account Confirmation
@@ -1672,6 +1843,9 @@ private fun ActiveInspectorThemedCard(
     txnCount: Int,
     outflow: Double,
     inflow: Double,
+    computedBalance: com.subhashrelangi.arctrackr.engine.finance.ComputedAccountBalance? = null,
+    observationCount: Int = 0,
+    onSetBalance: () -> Unit = {},
     onDeselect: () -> Unit,
     onViewTransactions: () -> Unit,
     onMergeAccount: () -> Unit,
@@ -1832,6 +2006,37 @@ private fun ActiveInspectorThemedCard(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 DetailRow(label = "Parser Fingerprint", value = fingerprint, isHighlight = true)
                 DetailRow(label = "Confidence", value = account.confidence.name, isHighlight = false)
+                if (computedBalance != null) {
+                    val balText = if (computedBalance.isKnown) {
+                        com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(computedBalance.balancePaise!!)
+                    } else "Unknown"
+                    val relText = com.subhashrelangi.arctrackr.engine.finance.HybridAccountBalanceEngine.formatReliabilityLabel(computedBalance.reliability)
+                    DetailRow(
+                        label = if (computedBalance.isCreditCard) "Outstanding" else "Balance",
+                        value = "$balText ($relText)",
+                        isHighlight = computedBalance.isKnown
+                    )
+                    computedBalance.asOfMillis?.let { ts ->
+                        val asOfFmt = remember(ts) {
+                            SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.US).format(Date(ts))
+                        }
+                        DetailRow(label = "As Of", value = asOfFmt, isHighlight = false)
+                    }
+                    computedBalance.anchorObservation?.source?.let { src ->
+                        DetailRow(label = "Provenance", value = src.replace('_', ' '), isHighlight = false)
+                    }
+                    if (computedBalance.discrepancyPaise != null && computedBalance.discrepancyPaise != 0L) {
+                        DetailRow(
+                            label = "Discrepancy",
+                            value = com.subhashrelangi.arctrackr.engine.finance.FinancialMoney.formatPaise(
+                                computedBalance.discrepancyPaise,
+                                showPlusSign = true
+                            ),
+                            isHighlight = true
+                        )
+                    }
+                    DetailRow(label = "Balance History", value = "$observationCount observation(s)", isHighlight = false)
+                }
                 DetailRow(label = "Last Matched Activity", value = formattedTime, isHighlight = false)
 
                 if (outflow > 0.0 || inflow > 0.0) {
@@ -1856,6 +2061,34 @@ private fun ActiveInspectorThemedCard(
             }
 
             Spacer(modifier = Modifier.height(14.dp))
+
+            // Action 0: Set Opening / Correct Balance (Fix 7)
+            Surface(
+                onClick = onSetBalance,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = if (ArcColors.isDark) Color(0xFF064E3B) else Color(0xFFECFDF5),
+                border = BorderStroke(1.dp, Color(0xFF10B981))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = if (computedBalance?.isKnown == true) "Correct Balance / Resolve" else "Set Opening Balance",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (ArcColors.isDark) Color(0xFF34D399) else Color(0xFF047857)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             // Action 1: View Transactions
             Surface(

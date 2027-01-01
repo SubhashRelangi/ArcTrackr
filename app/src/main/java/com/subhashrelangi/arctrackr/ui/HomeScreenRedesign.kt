@@ -402,7 +402,8 @@ fun HomeScreenRedesign(
     } else if (hasTransactions || portfolioBalance.liquidAssetsPaise != null) {
         val liquidPaise = portfolioBalance.liquidAssetsPaise
         heroTitle = when {
-            liquidPaise != null && portfolioBalance.isPartialCoverage -> "LIQUID ASSETS (PARTIAL COVERAGE)"
+            liquidPaise != null && portfolioBalance.isPartialAssetCoverage -> "LIQUID ASSETS (PARTIAL COVERAGE)"
+            liquidPaise != null && portfolioBalance.isPartialLiabilityCoverage -> "LIQUID ASSETS (LIABILITIES UNKNOWN)"
             liquidPaise != null -> "LIQUID ASSETS"
             else -> "RECORDED NET MOVEMENT"
         }
