@@ -1,5 +1,7 @@
 package com.subhashrelangi.arctrackr.backup
 
+import com.subhashrelangi.arctrackr.engine.account.CanonicalInstitutionRegistry
+import com.subhashrelangi.arctrackr.engine.account.InstrumentType
 import com.subhashrelangi.arctrackr.engine.category.CategoryKnowledgeCache
 import com.subhashrelangi.arctrackr.engine.category.CategorySource
 import com.subhashrelangi.arctrackr.engine.pipeline.TimestampPrecision
@@ -296,11 +298,20 @@ class BackupManager(
         institutionId: String?,
         instrumentType: String,
         accountSuffix: String
-    ): Triple<String, String, String> = Triple(
-        institutionId?.trim()?.lowercase().orEmpty(),
-        instrumentType.trim().uppercase(),
-        accountSuffix.trim()
-    )
+    ): Triple<String, String, String> {
+        val parsedType = try {
+            InstrumentType.valueOf(instrumentType.trim().uppercase())
+        } catch (_: Exception) {
+            InstrumentType.BANK_ACCOUNT
+        }
+        val canonicalInst = CanonicalInstitutionRegistry.canonicalStorageId(institutionId, parsedType)
+            ?: institutionId?.trim()?.lowercase().orEmpty()
+        return Triple(
+            canonicalInst,
+            parsedType.name,
+            if (parsedType == InstrumentType.CASH) "" else accountSuffix.trim()
+        )
+    }
 
     private fun resolveAccountRef(
         rawAccountId: String?,
@@ -308,12 +319,14 @@ class BackupManager(
         accountIdRemap: Map<String, String>,
         validAccounts: List<KnownFinancialAccount>,
         uniqueSuffixToAccountId: Map<String, String>,
-        rejectedAccountIds: Set<String> = emptySet()
+        rejectedAccountIds: Set<String> = emptySet(),
+        rejectedRawIds: Set<String> = emptySet()
     ): String? {
         val validIds = validAccounts.map { it.id }.toSet()
         if (!rawAccountId.isNullOrBlank()) {
+            if (rawAccountId in rejectedRawIds || rawAccountId in rejectedAccountIds) return null
             val remapped = accountIdRemap[rawAccountId] ?: rawAccountId
-            if (remapped in rejectedAccountIds || rawAccountId in rejectedAccountIds) return null
+            if (remapped in rejectedAccountIds || remapped in rejectedRawIds) return null
             if (remapped in validIds) return remapped
         }
         val cleanSuffix = accountSuffix?.trim()
@@ -323,9 +336,12 @@ class BackupManager(
         return null
     }
 
-    private fun buildUniqueSuffixMap(accounts: List<KnownFinancialAccount>): Map<String, String> {
+    private fun buildUniqueSuffixMap(
+        accounts: List<KnownFinancialAccount>,
+        excludedSuffixes: Set<String> = emptySet()
+    ): Map<String, String> {
         return accounts
-            .filter { it.accountSuffix.isNotBlank() }
+            .filter { it.accountSuffix.isNotBlank() && it.accountSuffix.trim() !in excludedSuffixes }
             .groupBy { it.accountSuffix.trim() }
             .filterValues { it.size == 1 }
             .mapValues { it.value.single().id }
@@ -521,16 +537,64 @@ class BackupManager(
                 existingExpenses, existingEvidence, ::txFingerprint, ::extractRefs, ::amountsEqual, ::hasTypedRefConflict
             )
 
-            // Mirror performImport() account canonical remapping so preview matches restore parity.
+            // Mirror performImport() account canonical remapping & rejection policy so preview matches restore parity.
             val existingAccounts = accountDao.getAll()
-            val previewAccounts = existingAccounts.toMutableList()
-            val previewById = existingAccounts.associateBy { it.id }
-            val previewByCanonical = existingAccounts.associateBy {
+            val localRejected = database?.rejectedFinancialAccountDao()?.getAll().orEmpty()
+            val previewRejectedIds = mutableSetOf<String>()
+            val previewRejectedKeys = mutableSetOf<Triple<String, String, String>>()
+            val previewRejectedSuffixes = mutableSetOf<String>()
+            val previewWarnings = mutableListOf<String>()
+
+            if (mode == ImportMode.MERGE) {
+                for (r in localRejected) {
+                    previewRejectedIds.add(r.id)
+                    previewRejectedKeys.add(canonicalAccountKey(r.institutionId, r.instrumentType.name, r.accountSuffix))
+                    if (r.accountSuffix.isNotBlank()) previewRejectedSuffixes.add(r.accountSuffix.trim())
+                }
+            }
+            val localConfirmedKeys = if (mode == ImportMode.MERGE) {
+                existingAccounts.filter { it.source == AccountSource.USER_CONFIRMED }
+                    .map { canonicalAccountKey(it.institutionId, it.instrumentType.name, it.accountSuffix) }
+                    .toSet()
+            } else emptySet()
+
+            for (rejDto in payload.rejectedAccounts.orEmpty()) {
+                val rKey = canonicalAccountKey(rejDto.institutionId, rejDto.instrumentType, rejDto.accountSuffix)
+                if (mode == ImportMode.MERGE && rKey in localConfirmedKeys) {
+                    previewWarnings.add("Conflict: kept locally confirmed account over backup rejection (${rejDto.displayLabel ?: rejDto.id})")
+                    continue
+                }
+                previewRejectedIds.add(rejDto.id)
+                previewRejectedKeys.add(rKey)
+                if (rejDto.accountSuffix.isNotBlank()) previewRejectedSuffixes.add(rejDto.accountSuffix.trim())
+            }
+
+            val previewExcludedRawIds = mutableSetOf<String>()
+            val previewAccounts = if (mode == ImportMode.FULL_RESTORE) {
+                mutableListOf()
+            } else {
+                existingAccounts
+                    .filterNot {
+                        it.source != AccountSource.USER_CONFIRMED &&
+                            canonicalAccountKey(it.institutionId, it.instrumentType.name, it.accountSuffix) in previewRejectedKeys
+                    }
+                    .toMutableList()
+            }
+            val previewById = previewAccounts.associateBy { it.id }
+            val previewByCanonical = previewAccounts.associateBy {
                 canonicalAccountKey(it.institutionId, it.instrumentType.name, it.accountSuffix)
             }.toMutableMap()
             val previewAccountIdRemap = mutableMapOf<String, String>()
+            var newAccounts = 0
             for (accDto in payload.accounts) {
                 val canonicalKey = canonicalAccountKey(accDto.institutionId, accDto.instrumentType, accDto.accountSuffix)
+                if (accDto.id in previewRejectedIds || canonicalKey in previewRejectedKeys) {
+                    previewExcludedRawIds.add(accDto.id)
+                    if (mode == ImportMode.MERGE && canonicalKey !in localConfirmedKeys) {
+                        previewWarnings.add("Skipped rejected account in backup (${accDto.institutionName ?: accDto.id})")
+                    }
+                    continue
+                }
                 val matched = previewById[accDto.id] ?: previewByCanonical[canonicalKey]
                 if (matched != null) {
                     previewAccountIdRemap[accDto.id] = matched.id
@@ -538,9 +602,10 @@ class BackupManager(
                     val incoming = accDto.toAccount()
                     previewAccounts.add(incoming)
                     previewByCanonical[canonicalKey] = incoming
+                    newAccounts++
                 }
             }
-            val previewUniqueSuffixMap = buildUniqueSuffixMap(previewAccounts)
+            val previewUniqueSuffixMap = buildUniqueSuffixMap(previewAccounts, previewRejectedSuffixes)
 
             var newTransactions = 0
             var existingTransactions = 0
@@ -552,7 +617,9 @@ class BackupManager(
                     accountSuffix = tx.accountSuffix,
                     accountIdRemap = previewAccountIdRemap,
                     validAccounts = previewAccounts,
-                    uniqueSuffixToAccountId = previewUniqueSuffixMap
+                    uniqueSuffixToAccountId = previewUniqueSuffixMap,
+                    rejectedAccountIds = previewRejectedIds,
+                    rejectedRawIds = previewExcludedRawIds
                 )
                 when (previewIndex.match(tx, resolvedAccId)) {
                     is BackupMatchResult.Matched -> existingTransactions++
@@ -568,16 +635,7 @@ class BackupManager(
                 }
             }
 
-            val existingAccountCanonicalKeys = existingAccounts.map {
-                canonicalAccountKey(it.institutionId, it.instrumentType.name, it.accountSuffix)
-            }.toSet()
             val newCategories = payload.categories.count { !existingCategoryIds.contains(it.id) }
-            val newAccounts = payload.accounts.count {
-                !existingAccountIds.contains(it.id) &&
-                    !existingAccountCanonicalKeys.contains(
-                        canonicalAccountKey(it.institutionId, it.instrumentType, it.accountSuffix)
-                    )
-            }
 
             val preview = ImportPreview(
                 metadata = payload.metadata,
@@ -593,6 +651,7 @@ class BackupManager(
                 totalAliases = payload.aliases.size,
                 totalBudgets = payload.budgets.size,
                 totalAlertStates = payload.budgetAlertStates.size,
+                validationWarnings = previewWarnings,
                 conflictTransactions = conflictTransactions
             )
 
@@ -666,11 +725,17 @@ class BackupManager(
                         importedCatCount++
                     }
 
-                    // Step 2b: Restore Rejected Financial Accounts (Room v14 / AID-006)
+                    // Step 2b: Restore Rejected Financial Accounts (Room v14 / AID-006 / RCS-007)
                     // Conflict policy: if a backup contains BOTH an active account and a rejection record
-                    // for the same canonical identity, the explicit rejection record wins.
+                    // for the same canonical identity (even via legacy institution aliases), explicit rejection wins.
                     val rejectedEntities = payload.rejectedAccounts.orEmpty().map { it.toEntity() }
                     val restoredRejectedIds = rejectedEntities.map { it.id }.toSet()
+                    val restoredRejectedKeys = rejectedEntities.map {
+                        canonicalAccountKey(it.institutionId, it.instrumentType.name, it.accountSuffix)
+                    }.toSet()
+                    val restoredRejectedSuffixes = rejectedEntities
+                        .mapNotNull { it.accountSuffix.trim().takeIf { s -> s.isNotBlank() } }
+                        .toSet()
                     database?.rejectedFinancialAccountDao()?.let { rejDao ->
                         for (rej in rejectedEntities) {
                             rejDao.upsert(rej)
@@ -678,9 +743,15 @@ class BackupManager(
                     }
 
                     // Step 3: Restore Accounts (excluding any identity explicitly rejected in the backup)
+                    val excludedBackupAccountIds = mutableSetOf<String>()
                     val accountsToInsert = payload.accounts
                         .map { it.toAccount() }
-                        .filterNot { it.id in restoredRejectedIds }
+                        .filter { acct ->
+                            val cKey = canonicalAccountKey(acct.institutionId, acct.instrumentType.name, acct.accountSuffix)
+                            val blocked = acct.id in restoredRejectedIds || cKey in restoredRejectedKeys
+                            if (blocked) excludedBackupAccountIds.add(acct.id)
+                            !blocked
+                        }
                     if (accountsToInsert.isNotEmpty()) {
                         accountDao.insertAll(accountsToInsert)
                         importedAccCount = accountsToInsert.size
@@ -717,7 +788,7 @@ class BackupManager(
                     }
 
                     // Step 7: Restore Transactions (preserve exact account links & metadata; canonicalize legacy category IDs & tags)
-                    val restoredUniqueSuffixMap = buildUniqueSuffixMap(accountsToInsert)
+                    val restoredUniqueSuffixMap = buildUniqueSuffixMap(accountsToInsert, restoredRejectedSuffixes)
                     val expensesToInsert = payload.transactions.map { txDto ->
                         val (normCatId, normTag) = resolveCategoryRef(txDto.categoryId, txDto.tag, knownCategoryIds)
                         val resolvedAccId = resolveAccountRef(
@@ -726,7 +797,8 @@ class BackupManager(
                             accountIdRemap = emptyMap(),
                             validAccounts = accountsToInsert,
                             uniqueSuffixToAccountId = restoredUniqueSuffixMap,
-                            rejectedAccountIds = restoredRejectedIds
+                            rejectedAccountIds = restoredRejectedIds,
+                            rejectedRawIds = excludedBackupAccountIds
                         )
                         txDto.toExpense().copy(
                             categoryId = normCatId,
@@ -787,21 +859,54 @@ class BackupManager(
                         }
                     }
 
-                    // 1b. Merge Rejected Financial Accounts FIRST (explicit local or backup rejection always wins)
+                    // 1b. Merge Rejected Financial Accounts FIRST with strict mutual exclusion (RCS-007):
+                    // - No canonical identity may exist simultaneously as both active and rejected.
+                    // - Local USER_CONFIRMED active account is preserved over an incoming rejection.
+                    // - Local automatically inferred active account yields to an explicit rejection
+                    //   (expenses unlinked atomically, inferred account deleted, rejection recorded).
+                    val currentAccounts = accountDao.getAll().toMutableList()
                     val rejectedDao = database?.rejectedFinancialAccountDao()
                     val effectiveRejectedIds = mutableSetOf<String>()
+                    val effectiveRejectedKeys = mutableSetOf<Triple<String, String, String>>()
+                    val effectiveRejectedSuffixes = mutableSetOf<String>()
+                    val excludedIncomingAccountIds = mutableSetOf<String>()
+
                     rejectedDao?.let { rejDao ->
-                        effectiveRejectedIds.addAll(rejDao.getAllIds())
+                        val localRejections = rejDao.getAll()
+                        for (lr in localRejections) {
+                            effectiveRejectedIds.add(lr.id)
+                            effectiveRejectedKeys.add(canonicalAccountKey(lr.institutionId, lr.instrumentType.name, lr.accountSuffix))
+                            if (lr.accountSuffix.isNotBlank()) effectiveRejectedSuffixes.add(lr.accountSuffix.trim())
+                        }
                         for (rejDto in payload.rejectedAccounts.orEmpty()) {
                             val entity = rejDto.toEntity()
+                            val rejKey = canonicalAccountKey(entity.institutionId, entity.instrumentType.name, entity.accountSuffix)
+                            val matchingLocalAccounts = currentAccounts.filter { acct ->
+                                acct.id == entity.id ||
+                                    canonicalAccountKey(acct.institutionId, acct.instrumentType.name, acct.accountSuffix) == rejKey
+                            }
+                            if (matchingLocalAccounts.any { it.source == AccountSource.USER_CONFIRMED }) {
+                                // Preserve explicit local USER_CONFIRMED ownership decision during ordinary merge.
+                                continue
+                            }
+                            if (matchingLocalAccounts.isNotEmpty()) {
+                                // Explicit rejection overrides automatically inferred local account(s).
+                                for (localInferred in matchingLocalAccounts) {
+                                    expenseDao.clearAccountIdForAccount(localInferred.id)
+                                    accountDao.deleteById(localInferred.id)
+                                    currentAccounts.removeAll { it.id == localInferred.id }
+                                    excludedIncomingAccountIds.add(localInferred.id)
+                                }
+                            }
                             rejDao.insertIgnore(entity)
                             effectiveRejectedIds.add(entity.id)
+                            effectiveRejectedKeys.add(rejKey)
+                            if (entity.accountSuffix.isNotBlank()) effectiveRejectedSuffixes.add(entity.accountSuffix.trim())
                         }
                     }
 
                     // 2. Accounts: insert new accounts, or map canonical duplicates to existing IDs
-                    // Never resurrect an account whose canonical ID is rejected locally or in the backup!
-                    val currentAccounts = accountDao.getAll().toMutableList()
+                    // Never resurrect an account whose canonical ID or alias is rejected locally or in the backup!
                     val accountsByCanonical = currentAccounts.associateBy {
                         canonicalAccountKey(it.institutionId, it.instrumentType.name, it.accountSuffix)
                     }.toMutableMap()
@@ -809,15 +914,16 @@ class BackupManager(
 
                     for (accDto in payload.accounts) {
                         val incoming = accDto.toAccount()
-                        if (incoming.id in effectiveRejectedIds) {
-                            continue
-                        }
-                        val byId = accountDao.getById(accDto.id)
                         val canonicalKey = canonicalAccountKey(
                             accDto.institutionId,
                             accDto.instrumentType,
                             accDto.accountSuffix
                         )
+                        if (incoming.id in effectiveRejectedIds || canonicalKey in effectiveRejectedKeys) {
+                            excludedIncomingAccountIds.add(incoming.id)
+                            continue
+                        }
+                        val byId = accountDao.getById(accDto.id)
                         val byCanonical = accountsByCanonical[canonicalKey]
                         val matched = byId ?: byCanonical
                         if (matched != null) {
@@ -844,7 +950,7 @@ class BackupManager(
                         }
                     }
 
-                    val uniqueSuffixToAccountId = buildUniqueSuffixMap(currentAccounts)
+                    val uniqueSuffixToAccountId = buildUniqueSuffixMap(currentAccounts, effectiveRejectedSuffixes)
 
                     // 3. Rules: insert new rules
                     for (ruleDto in payload.rules) {
@@ -901,7 +1007,8 @@ class BackupManager(
                             accountIdRemap = accountIdRemap,
                             validAccounts = currentAccounts,
                             uniqueSuffixToAccountId = uniqueSuffixToAccountId,
-                            rejectedAccountIds = effectiveRejectedIds
+                            rejectedAccountIds = effectiveRejectedIds,
+                            rejectedRawIds = excludedIncomingAccountIds
                         )
 
                         val matchOutcome = index.match(txDto, resolvedAccountId)
@@ -993,14 +1100,16 @@ class BackupManager(
 
                     // Merge balance observations, metadata, and tombstones safely (idempotent)
                     database?.accountBalanceDao()?.let { balDao ->
-                        val knownIds = accountDao.getAll().map { it.id }.toSet()
+                        val knownIds = accountDao.getAll().map { it.id }.toSet() - effectiveRejectedIds
                         for (meta in payload.accountMetadata.orEmpty()) {
+                            if (meta.accountId in excludedIncomingAccountIds || meta.accountId in effectiveRejectedIds) continue
                             val mappedId = accountIdRemap[meta.accountId] ?: meta.accountId
                             if (mappedId in knownIds && balDao.getMetadata(mappedId) == null) {
                                 balDao.upsertMetadata(meta.toEntity().copy(accountId = mappedId))
                             }
                         }
                         for (obs in payload.balanceObservations.orEmpty()) {
+                            if (obs.accountId in excludedIncomingAccountIds || obs.accountId in effectiveRejectedIds) continue
                             val mappedId = accountIdRemap[obs.accountId] ?: obs.accountId
                             if (mappedId in knownIds) {
                                 // Fix 6: remap observation transactionId through mergeTxIdRemap; never trust source auto-increment IDs!

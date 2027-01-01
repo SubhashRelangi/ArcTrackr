@@ -281,8 +281,9 @@ object BackupValidator {
             }
         }
 
-        // 9. Validate Rejected Financial Accounts (Room v14 / Phase 1.10.2 Batch 2)
+        // 9. Validate Rejected Financial Accounts (Room v14 / Phase 1.10.2 Batch 2 / Batch 2.1)
         val seenRejectedIds = mutableSetOf<String>()
+        val seenRejectedCanonicalKeys = mutableSetOf<Triple<String, InstrumentType, String>>()
         for ((index, rej) in payload.rejectedAccounts.orEmpty().withIndex()) {
             if (rej.id.isBlank()) {
                 errors.add("Rejected account at index $index has a blank id")
@@ -310,6 +311,28 @@ object BackupValidator {
             }
             if (rej.rejectedAtMillis < 0L) {
                 errors.add("Rejected account '${rej.id}' has invalid rejectedAtMillis: ${rej.rejectedAtMillis}")
+            }
+            if (instType != InstrumentType.UNKNOWN && (instType == InstrumentType.CASH || !rej.institutionId.isNullOrBlank())) {
+                val canonicalInst = com.subhashrelangi.arctrackr.engine.account.CanonicalInstitutionRegistry
+                    .canonicalStorageId(rej.institutionId, instType)
+                if (canonicalInst != null) {
+                    val expectedId = com.subhashrelangi.arctrackr.data.KnownFinancialAccount.generateId(
+                        institutionId = canonicalInst,
+                        instrumentType = instType,
+                        accountSuffix = if (instType == InstrumentType.CASH) "" else rej.accountSuffix
+                    )
+                    if (rej.id != expectedId) {
+                        errors.add("Rejected account id '${rej.id}' does not match canonical identity '$expectedId'")
+                    }
+                    val canonicalKey = Triple(
+                        canonicalInst,
+                        instType,
+                        if (instType == InstrumentType.CASH) "" else rej.accountSuffix.trim()
+                    )
+                    if (!seenRejectedCanonicalKeys.add(canonicalKey)) {
+                        errors.add("Duplicate canonical rejected account identity in backup for '$expectedId'")
+                    }
+                }
             }
         }
 
