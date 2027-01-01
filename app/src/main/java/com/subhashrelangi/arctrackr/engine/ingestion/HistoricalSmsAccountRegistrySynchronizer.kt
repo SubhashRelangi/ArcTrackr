@@ -16,39 +16,41 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * Synchronizes eligible financial account identities discovered from committed transactions
- * into the persistent [KnownFinancialAccount] registry (Milestone 3 / Phase 1.10.2 Batch 1).
+ * into the persistent [KnownFinancialAccount] registry (Milestone 3 / Phase 1.10.2 Batch 1.1).
  *
  * Guarantees:
  * 1. Single eligibility gate: ALL registrations pass through [AccountRegistrationPolicy].
- * 2. Only registers after an eligible committed transaction outcome (never on preview, scan,
+ * 2. Explicit authorization required (RCS-002): callers MUST supply [AccountRegistrationLifecycleOutcome];
+ *    there is no implicit INSERTED_CONFIRMED default.
+ * 3. Only registers after an eligible committed transaction outcome (never on preview, scan,
  *    ReviewPending, Inserted(isPending=true), Duplicate, Rejected, Failed, or Cancelled).
- * 3. Rejects weak/neutral (`BODY_EXPLICIT`), counterparty-only, ambiguous-suffix, conflicting,
+ * 4. No unsafe bulk historical reassignment (RCS-001): a newly observed known institution sharing
+ *    an account suffix with a pre-existing `unknown_bank_account_<suffix>` record NEVER bulk-moves
+ *    historical expenses or deletes the unknown account. Each account owns only transactions
+ *    backed by independent ownership evidence or explicit user confirmation.
+ * 5. Rejects weak/neutral (`BODY_EXPLICIT`), counterparty-only, ambiguous-suffix, conflicting,
  *    unknown-institution, and SMS-inferred wallet identities.
- * 4. Never stores or logs full account numbers, full card numbers, or credentials.
- * 5. Deterministic, serialized upsert: concurrent ingestion never creates duplicate records.
- * 6. Protects [AccountSource.USER_CONFIRMED] accounts from overwrite or downgrade.
- * 7. Unknown -> Known reconciliation: safely upgrades an existing provisional unknown record
- *    only when unambiguous across competing known institutions.
- * 8. Same suffix across different institutions or instrument types remain strictly separate.
+ * 6. Never stores or logs full account numbers, full card numbers, or credentials.
+ * 7. Process-wide serialized upsert (RCS-004): safe across separate synchronizer/repository instances.
+ * 8. Protects [AccountSource.USER_CONFIRMED] accounts from overwrite or downgrade.
+ * 9. Same suffix across different institutions or instrument types remain strictly separate.
  */
 class HistoricalSmsAccountRegistrySynchronizer(
     internal val repository: KnownFinancialAccountRepository?,
-    private val expenseDao: ExpenseDao? = null
+    @Suppress("UNUSED_PARAMETER") private val expenseDao: ExpenseDao? = null
 ) {
-
-    private val syncMutex = Mutex()
 
     /**
      * Evaluates and synchronizes a single [FinancialAccountIdentity] according to
-     * [AccountRegistrationPolicy] and the committed [lifecycleOutcome].
+     * [AccountRegistrationPolicy] and the explicitly provided [lifecycleOutcome].
      *
      * @return The persisted/matched [KnownFinancialAccount], or null if denied or unavailable.
      */
     suspend fun synchronize(
         identity: FinancialAccountIdentity,
-        suppressedReconciliationSuffixes: Set<String> = emptySet(),
-        lifecycleOutcome: AccountRegistrationLifecycleOutcome = AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED
-    ): KnownFinancialAccount? = syncMutex.withLock {
+        lifecycleOutcome: AccountRegistrationLifecycleOutcome,
+        suppressedReconciliationSuffixes: Set<String> = emptySet()
+    ): KnownFinancialAccount? = PROCESS_SYNC_MUTEX.withLock {
         val repo = repository ?: return@withLock null
         val evaluation = AccountRegistrationPolicy.evaluate(identity, lifecycleOutcome, repo)
         applyEvaluation(repo, identity, evaluation, suppressedReconciliationSuffixes)
@@ -62,7 +64,7 @@ class HistoricalSmsAccountRegistrySynchronizer(
         identity: FinancialAccountIdentity,
         lifecycleOutcome: AccountRegistrationLifecycleOutcome,
         suppressedReconciliationSuffixes: Set<String> = emptySet()
-    ): Pair<AccountRegistrationEvaluation, KnownFinancialAccount?> = syncMutex.withLock {
+    ): Pair<AccountRegistrationEvaluation, KnownFinancialAccount?> = PROCESS_SYNC_MUTEX.withLock {
         val repo = repository
         val evaluation = AccountRegistrationPolicy.evaluate(identity, lifecycleOutcome, repo)
         if (repo == null) return@withLock evaluation to null
@@ -70,11 +72,11 @@ class HistoricalSmsAccountRegistrySynchronizer(
         evaluation to account
     }
 
-    private suspend fun applyEvaluation(
+    private fun applyEvaluation(
         repo: KnownFinancialAccountRepository,
         identity: FinancialAccountIdentity,
         evaluation: AccountRegistrationEvaluation,
-        suppressedReconciliationSuffixes: Set<String>
+        @Suppress("UNUSED_PARAMETER") suppressedReconciliationSuffixes: Set<String>
     ): KnownFinancialAccount? {
         return when (evaluation.registrationDecision) {
             RegistrationDecision.DENY -> null
@@ -114,7 +116,7 @@ class HistoricalSmsAccountRegistrySynchronizer(
                         val safeSuffix = AccountIdentityExtractor.safeSuffix(rawSuffix)
                             ?: rawSuffix.filter { it.isDigit() }.takeIf { it.length >= 3 }
                             ?: return null
-                        val acct = KnownFinancialAccount.create(
+                        KnownFinancialAccount.create(
                             institutionId = identity.institutionId,
                             institutionName = identity.institutionName,
                             accountSuffix = safeSuffix,
@@ -122,24 +124,23 @@ class HistoricalSmsAccountRegistrySynchronizer(
                             confidence = identity.confidence,
                             source = AccountSource.HISTORICAL_SMS
                         )
-                        if (acct.institutionId != null) {
-                            reconcileUnknownIfApplicable(repo, acct, suppressedReconciliationSuffixes)
-                        }
-                        acct
                     }
                 }
+                // RCS-001: Strictly create/update the destination account ONLY.
+                // Never bulk-reassign historical expenses from unknown_bank_account_<suffix>
+                // and never delete any existing account that may still own historical transactions.
                 repo.upsert(candidate)
             }
         }
     }
 
     /**
-     * Synchronizes a collection of distinct [FinancialAccountIdentity] items for a given
-     * [lifecycleOutcome].
+     * Synchronizes a collection of distinct [FinancialAccountIdentity] items for an explicitly
+     * provided [lifecycleOutcome].
      */
     suspend fun synchronizeAll(
         identities: Collection<FinancialAccountIdentity>,
-        lifecycleOutcome: AccountRegistrationLifecycleOutcome = AccountRegistrationLifecycleOutcome.INSERTED_CONFIRMED
+        lifecycleOutcome: AccountRegistrationLifecycleOutcome
     ): List<KnownFinancialAccount> {
         val ambiguousBatchSuffixes = identities
             .filter { !it.institutionId.isNullOrBlank() }
@@ -153,7 +154,7 @@ class HistoricalSmsAccountRegistrySynchronizer(
 
         val results = mutableListOf<KnownFinancialAccount>()
         for (identity in identities) {
-            val synced = synchronize(identity, ambiguousBatchSuffixes, lifecycleOutcome)
+            val synced = synchronize(identity, lifecycleOutcome, ambiguousBatchSuffixes)
             if (synced != null) {
                 results.add(synced)
             }
@@ -161,37 +162,8 @@ class HistoricalSmsAccountRegistrySynchronizer(
         return results
     }
 
-    /**
-     * Reconciles a pre-existing provisional "unknown" record (e.g. "unknown_bank_account_9020")
-     * into a definitively identified known account (e.g. "hdfc_bank_account_9020").
-     *
-     * Safe Ambiguity Rule:
-     * Reconciliation is ONLY performed if there are NO OTHER known institutions in the registry
-     * sharing this account suffix. If multiple known institutions exist with this suffix,
-     * merging the unknown record would be ambiguous and is intentionally NOT performed.
-     */
-    private suspend fun reconcileUnknownIfApplicable(
-        repo: KnownFinancialAccountRepository,
-        incoming: KnownFinancialAccount,
-        suppressedSuffixes: Set<String> = emptySet()
-    ) {
-        if (suppressedSuffixes.contains(incoming.accountSuffix)) {
-            return
-        }
-
-        val unknownId = KnownFinancialAccount.generateId(null, incoming.instrumentType, incoming.accountSuffix)
-        repo.getById(unknownId) ?: return
-
-        val existingWithSuffix = repo.findBySuffix(incoming.accountSuffix)
-        val competingKnownInstitutions = existingWithSuffix.filter {
-            it.institutionId != null && !it.institutionId.equals(incoming.institutionId, ignoreCase = true)
-        }
-
-        if (competingKnownInstitutions.isNotEmpty()) {
-            return
-        }
-
-        expenseDao?.reassignAccountId(unknownId, incoming.id)
-        repo.deleteById(unknownId)
+    companion object {
+        // RCS-004: Process-wide mutex shared across all synchronizer instances.
+        private val PROCESS_SYNC_MUTEX = Mutex()
     }
 }
