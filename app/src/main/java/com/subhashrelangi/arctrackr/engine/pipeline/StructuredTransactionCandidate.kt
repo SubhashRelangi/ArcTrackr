@@ -34,6 +34,11 @@ enum class SecondaryAmountType {
     DISCOUNT,
     TOTAL,
     LIMIT,
+    AVAILABLE_CREDIT,
+    CARD_OUTSTANDING,
+    STATEMENT_AMOUNT,
+    MINIMUM_DUE,
+    TOTAL_DUE,
     OTHER
 }
 

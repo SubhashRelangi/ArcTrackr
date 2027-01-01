@@ -57,12 +57,12 @@ object StructuredTransactionExtractor {
     // Universal inline secondary labeled monetary spans (Phase 1.8 EXT-001 / FND-006 / EXT-015).
     // Works with OR without currency markers, with dot/colon/slash punctuation, BEFORE or AFTER the primary transaction!
     private val INLINE_SECONDARY_AMOUNT_PATTERN = Regex(
-        """(?i)\b(available\s+bal(?:ance)?|avl\.?\s*bal(?:ance)?|closing\s+bal(?:ance)?|opening\s+bal(?:ance)?|ledger\s+bal(?:ance)?|remaining\s+bal(?:ance)?|rem\.?\s*bal(?:ance)?|current\s+bal(?:ance)?|clear\s+bal(?:ance)?|a/c\s+bal(?:ance)?|acc(?:ount)?\s+bal(?:ance)?|bal(?:ance)?|available\s+(?:credit\s+)?(?:limit|lmt)|avl\.?\s*(?:limit|lmt)|credit\s+limit|card\s+limit|daily\s+limit|transaction\s+limit|transfer\s+limit|minimum\s+(?:amount\s+)?due|min\.?\s+due|total\s+due|outstanding\s+(?:bill|amount|balance)|convenience\s+fee|processing\s+fee|transaction\s+fee|service\s+charge|surcharge|fee(?:\s+of)?|cgst|sgst|gst|vat|tax|got|earned|you\s+saved|discount)\s*(?:is|of|[:=-])?\s*(?:(?:rs\.?|inr|₹)\s*)?([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?:\s*(lakhs?|lacs?|crores?))?(?:\s+(?:cashback|rewards?|discount|off|fee|charges?|gst|tax))?\b"""
+        """(?i)\b(available\s+cash\s+limit|available\s+bal(?:ance)?|avl\.?\s*bal(?:ance)?|closing\s+bal(?:ance)?|opening\s+bal(?:ance)?|ledger\s+bal(?:ance)?|remaining\s+bal(?:ance)?|rem\.?\s*bal(?:ance)?|current\s+bal(?:ance)?|clear\s+bal(?:ance)?|a/c\s+bal(?:ance)?|acc(?:ount)?\s+bal(?:ance)?|bal(?:ance)?|available\s+credit(?:\s+limit)?|avl\.?\s*credit(?:\s+limit)?|avail\.?\s*credit(?:\s+limit)?|remaining\s+credit|available\s+(?:limit|lmt)|avl\.?\s*(?:limit|lmt)|avail\.?\s*(?:limit|lmt)|total\s+(?:credit\s+)?(?:limit|lmt)|sanctioned\s+limit|credit\s+limit|card\s+limit|daily\s+limit|transaction\s+limit|transfer\s+limit|minimum\s+(?:amount\s+)?due|min\.?\s*(?:amt\.?\s*)?due|total\s+(?:amount\s+)?due|payment\s+due|statement\s+(?:amount|amt)|current\s+outstanding|outstanding\s+(?:bill|amount|balance)|convenience\s+fee|processing\s+fee|transaction\s+fee|service\s+charge|surcharge|fee(?:\s+of)?|cgst|sgst|gst|vat|tax|got|earned|you\s+saved|discount)\s*(?:is|of|[:=-])?\s*(?:(?:rs\.?|inr|₹)\s*)?([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?:\s*(lakhs?|lacs?|crores?))?(?:\s+(?:cashback|rewards?|discount|off|fee|charges?|gst|tax))?\b"""
     )
 
     // Context detection patterns for amount categorization
     private val INLINE_LEDGER_FIELD = Regex(
-        """(?i)\b(?:(?:available|avl\.?|closing|opening|remaining|rem\.?|current|ledger)\s+(?:bal(?:ance)?|limit|lmt)|a/c\s+bal(?:ance)?|bal(?:ance)?|credit\s+limit|minimum\s+(?:amount\s+)?due|min\.?\s+due|total\s+due|outstanding\s+(?:bill|amount|balance)|convenience\s+fee|processing\s+fee|service\s+charge|gst|cgst|sgst|tax|vat)\s*(?:is|of|[:=-])?"""
+        """(?i)\b(?:(?:available|avl\.?|avail\.?|closing|opening|remaining|rem\.?|current|ledger|total|sanctioned)\s+(?:bal(?:ance)?|credit(?:\s+limit)?|limit|lmt)|a/c\s+bal(?:ance)?|bal(?:ance)?|credit\s+limit|minimum\s+(?:amount\s+)?due|min\.?\s*(?:amt\.?\s*)?due|total\s+(?:amount\s+)?due|payment\s+due|statement\s+(?:amount|amt)|current\s+outstanding|outstanding\s+(?:bill|amount|balance)|convenience\s+fee|processing\s+fee|service\s+charge|gst|cgst|sgst|tax|vat)\s*(?:is|of|[:=-])?"""
     )
 
     private val BALANCE_CONTEXT_PATTERN = Regex(
@@ -704,13 +704,20 @@ object StructuredTransactionExtractor {
     private fun classifyInlineLabel(label: String): SecondaryAmountType {
         val l = label.lowercase()
         return when {
+            l.contains("cash") && l.contains("limit") -> SecondaryAmountType.OTHER
             l.contains("bal") -> SecondaryAmountType.BALANCE
+            (l.contains("avl") || l.contains("avail") || l.contains("remaining")) &&
+                (l.contains("limit") || l.contains("lmt") || l.contains("credit")) -> SecondaryAmountType.AVAILABLE_CREDIT
             l.contains("limit") || l.contains("lmt") -> SecondaryAmountType.LIMIT
+            l.contains("min") && l.contains("due") -> SecondaryAmountType.MINIMUM_DUE
+            (l.contains("total") || l.contains("payment")) && l.contains("due") -> SecondaryAmountType.TOTAL_DUE
+            l.contains("statement") -> SecondaryAmountType.STATEMENT_AMOUNT
+            l.contains("outstanding") -> SecondaryAmountType.CARD_OUTSTANDING
             l.contains("fee") || l.contains("charge") || l.contains("surcharge") -> SecondaryAmountType.FEE
             l.contains("gst") || l.contains("tax") || l.contains("vat") -> SecondaryAmountType.TAX_OR_GST
             l.contains("discount") -> SecondaryAmountType.DISCOUNT
             l.contains("cashback") || l.contains("got") || l.contains("earned") || l.contains("saved") -> SecondaryAmountType.CASHBACK
-            else -> SecondaryAmountType.OTHER // due / outstanding amounts (EXT-015)
+            else -> SecondaryAmountType.OTHER
         }
     }
 

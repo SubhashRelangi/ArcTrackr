@@ -40,7 +40,12 @@ object AccountBalanceObservationRecorder {
                 SecondaryAmountType.BALANCE ->
                     if (isCreditCard) BalanceObservationType.AVAILABLE_CREDIT
                     else BalanceObservationType.AVAILABLE_BALANCE
+                SecondaryAmountType.AVAILABLE_CREDIT -> BalanceObservationType.AVAILABLE_CREDIT
                 SecondaryAmountType.LIMIT -> BalanceObservationType.CREDIT_LIMIT
+                SecondaryAmountType.CARD_OUTSTANDING -> BalanceObservationType.CARD_OUTSTANDING
+                SecondaryAmountType.STATEMENT_AMOUNT -> BalanceObservationType.STATEMENT_AMOUNT
+                SecondaryAmountType.MINIMUM_DUE -> BalanceObservationType.MINIMUM_DUE
+                SecondaryAmountType.TOTAL_DUE -> BalanceObservationType.TOTAL_DUE
                 else -> continue
             }
             val amountMinor = try {
