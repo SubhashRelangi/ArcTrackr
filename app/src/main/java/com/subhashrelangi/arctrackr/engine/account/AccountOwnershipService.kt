@@ -24,8 +24,12 @@ import com.subhashrelangi.arctrackr.engine.finance.StartupBalanceRecoveryCheckpo
 import com.subhashrelangi.arctrackr.engine.finance.AccountBalanceObservationRecorder
 import com.subhashrelangi.arctrackr.engine.pipeline.TransactionDirection
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 /**
@@ -47,7 +51,8 @@ class AccountOwnershipService(
     private val accountRepository: KnownFinancialAccountRepository,
     private val reconciliationManager: AccountReconciliationManager,
     private val accountBalanceDao: AccountBalanceDao? = null,
-    private val database: AppDatabase? = null
+    private val database: AppDatabase? = null,
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) {
 
     private val effectiveBalanceDao: AccountBalanceDao?
@@ -83,7 +88,7 @@ class AccountOwnershipService(
         expenseDao.getAllExpenses()
     ) { accounts, rejected, expenses ->
         detectConflicts(accounts, rejected, expenses)
-    }
+    }.flowOn(computeDispatcher).conflate()
 
     fun observeUnresolvedTransactions(): Flow<List<TransactionReconciliationItem>> = combine(
         expenseDao.getAllExpenses(),
@@ -91,7 +96,7 @@ class AccountOwnershipService(
         accountRepository.getAllRejectedFlow()
     ) { expenses, accounts, rejected ->
         classifyReconciliationItems(expenses, accounts, rejected)
-    }
+    }.flowOn(computeDispatcher).conflate()
 
     fun observeAccountSummaries(
         periodBounds: DateBounds? = null,
@@ -118,7 +123,7 @@ class AccountOwnershipService(
                 periodBounds = periodBounds,
                 nowMillis = nowMillis
             )
-        }
+        }.flowOn(computeDispatcher).conflate()
     }
 
     fun observeAccountSummary(
@@ -128,7 +133,7 @@ class AccountOwnershipService(
     ): Flow<AccountOwnershipSummary?> =
         observeAccountSummaries(periodBounds, nowMillis).map { list ->
             list.firstOrNull { it.account.id == accountId }
-        }
+        }.flowOn(computeDispatcher).conflate()
 
     // --- A. Confirm Ownership (Idempotent) ---
 
@@ -214,22 +219,20 @@ class AccountOwnershipService(
 
     suspend fun rejectAccountWithPreview(
         accountId: String,
-        expectedPreview: AccountRejectionImpactPreview? = null,
+        expectedPreview: AccountRejectionImpactPreview,
         confirmManualDataRemoval: Boolean = false,
         reason: String = RejectedFinancialAccount.REASON_USER_REJECTED
     ): Result<Int> {
         val txResult = runResultTransaction {
-            // F103-005: Authoritative revalidation & mutation inside ONE Room transaction!
+            // F103-005 & UI-SAFE-002: Authoritative mandatory preview revalidation & mutation inside ONE Room transaction!
             val currentPreview = buildRejectionPreviewLocked(accountId)
-            if (expectedPreview != null) {
-                val snapMatches = expectedPreview.snapshot != null &&
-                    expectedPreview.snapshot == currentPreview.snapshot
-                if (!snapMatches || currentPreview.previewFingerprint != expectedPreview.previewFingerprint) {
-                    throw AccountManagementException(
-                        AccountManagementErrorCode.STALE_PREVIEW,
-                        "Account state changed since preview was generated; please review updated impact"
-                    )
-                }
+            val snapMatches = expectedPreview.snapshot != null &&
+                expectedPreview.snapshot == currentPreview.snapshot
+            if (!snapMatches || currentPreview.previewFingerprint != expectedPreview.previewFingerprint) {
+                throw AccountManagementException(
+                    AccountManagementErrorCode.STALE_PREVIEW,
+                    "Account state changed since preview was generated; please review updated impact"
+                )
             }
             if (currentPreview.requiresManualDataConfirmation && !confirmManualDataRemoval) {
                 throw AccountManagementException(
@@ -405,20 +408,18 @@ class AccountOwnershipService(
         newInstrumentType: InstrumentType,
         newAccountSuffix: String,
         confirmManualDataImpact: Boolean = false,
-        expectedPreview: AccountIdentityCorrectionPreview? = null
+        expectedPreview: AccountIdentityCorrectionPreview
     ): Result<KnownFinancialAccount> {
         val txResult = runResultTransaction {
-            // F103-005 & F103-006: Revalidate preview & canonical collisions INSIDE the Room transaction!
+            // F103-005, F103-006 & UI-SAFE-002: Revalidate mandatory preview & canonical collisions INSIDE Room transaction!
             val preview = buildIdentityCorrectionPreviewLocked(
                 sourceAccountId, newInstitutionId, newInstitutionName, newInstrumentType, newAccountSuffix
             )
-            if (expectedPreview != null) {
-                if (expectedPreview.snapshot == null || expectedPreview.snapshot != preview.snapshot) {
-                    throw AccountManagementException(
-                        AccountManagementErrorCode.STALE_PREVIEW,
-                        "Account state changed since identity correction preview was generated"
-                    )
-                }
+            if (expectedPreview.snapshot == null || expectedPreview.snapshot != preview.snapshot) {
+                throw AccountManagementException(
+                    AccountManagementErrorCode.STALE_PREVIEW,
+                    "Account state changed since identity correction preview was generated"
+                )
             }
             if (preview.isBlocked) {
                 throw AccountManagementException(
@@ -530,7 +531,8 @@ class AccountOwnershipService(
     private suspend fun buildBulkReassignmentPreviewLocked(
         expenseIds: List<Int>,
         destinationAccountId: String,
-        allowEvidenceConflictOverride: Boolean = false
+        allowEvidenceConflictOverride: Boolean = false,
+        eligibleOnly: Boolean = false
     ): BulkReassignmentPreview {
         val uniqueIds = expenseIds.distinct().sorted()
         val dest = accountRepository.getById(destinationAccountId)
@@ -597,12 +599,31 @@ class AccountOwnershipService(
                 }
             }
         }
-        val fp = computeBulkFingerprint(uniqueIds, destinationAccountId, byId, obsChanges)
+        val fp = computeBulkFingerprint(
+            uniqueIds = uniqueIds,
+            destId = destinationAccountId,
+            byId = byId,
+            obsChanges = obsChanges,
+            allowEvidenceConflictOverride = allowEvidenceConflictOverride,
+            eligibleOnly = eligibleOnly,
+            eligibleIds = eligibleIds,
+            blockedIds = blockedIds,
+            conflictIds = conflictIds,
+            relImpactIds = relImpactIds
+        )
         val snapshot = BulkReassignmentPreviewSnapshot(
             destinationAccount = dest,
             isDestinationRejected = destRejected,
             selectedExpenses = expenses.map { it.toSnapshot() },
-            nonManualObservationIds = nonManualObsIds
+            nonManualObservationIds = nonManualObsIds,
+            destinationAccountId = destinationAccountId,
+            selectedExpenseIds = uniqueIds,
+            eligibleExpenseIds = eligibleIds.toList(),
+            blockedExpenseIds = blockedIds.toList(),
+            conflictingExpenseIds = conflictIds.toList(),
+            relationshipImpactIds = relImpactIds.toList(),
+            allowEvidenceConflictOverride = allowEvidenceConflictOverride,
+            eligibleOnly = eligibleOnly
         )
         return BulkReassignmentPreview(
             selectedExpenseIds = uniqueIds,
@@ -627,9 +648,17 @@ class AccountOwnershipService(
     suspend fun previewBulkReassignment(
         expenseIds: List<Int>,
         destinationAccountId: String,
-        allowEvidenceConflictOverride: Boolean = false
+        allowEvidenceConflictOverride: Boolean = false,
+        eligibleOnly: Boolean = false
     ): Result<BulkReassignmentPreview> = try {
-        Result.success(buildBulkReassignmentPreviewLocked(expenseIds, destinationAccountId, allowEvidenceConflictOverride))
+        Result.success(
+            buildBulkReassignmentPreviewLocked(
+                expenseIds = expenseIds,
+                destinationAccountId = destinationAccountId,
+                allowEvidenceConflictOverride = allowEvidenceConflictOverride,
+                eligibleOnly = eligibleOnly
+            )
+        )
     } catch (ce: CancellationException) {
         throw ce
     } catch (e: Exception) {
@@ -649,7 +678,7 @@ class AccountOwnershipService(
     suspend fun bulkReassignTransactions(
         expenseIds: List<Int>,
         destinationAccountId: String,
-        expectedPreview: BulkReassignmentPreview? = null,
+        expectedPreview: BulkReassignmentPreview,
         eligibleOnly: Boolean = false,
         allowEvidenceConflictOverride: Boolean = false
     ): Result<Int> {
@@ -659,17 +688,22 @@ class AccountOwnershipService(
         var targetIdsForRecovery: List<Int> = emptyList()
         var committedDest: KnownFinancialAccount? = null
         val txResult = runResultTransaction {
-            // F103-004 & F103-005: Shared policy + exact structural preview revalidation INSIDE ONE Room transaction!
+            // F103-004, F103-005, UI-SAFE-001 & UI-SAFE-002:
+            // Shared policy + mandatory exact structural snapshot & execution-policy revalidation INSIDE ONE Room transaction!
             val currentPreview = buildBulkReassignmentPreviewLocked(
-                uniqueIds, destinationAccountId, allowEvidenceConflictOverride
+                expenseIds = uniqueIds,
+                destinationAccountId = destinationAccountId,
+                allowEvidenceConflictOverride = allowEvidenceConflictOverride,
+                eligibleOnly = eligibleOnly
             )
-            if (expectedPreview != null) {
-                if (expectedPreview.snapshot == null || expectedPreview.snapshot != currentPreview.snapshot) {
-                    throw AccountManagementException(
-                        AccountManagementErrorCode.STALE_PREVIEW,
-                        "Selected transactions or destination changed since preview was generated"
-                    )
-                }
+            if (expectedPreview.snapshot == null ||
+                expectedPreview.snapshot != currentPreview.snapshot ||
+                expectedPreview.previewFingerprint != currentPreview.previewFingerprint
+            ) {
+                throw AccountManagementException(
+                    AccountManagementErrorCode.STALE_PREVIEW,
+                    "Selected transactions, destination, or execution policy changed since preview was generated"
+                )
             }
             val dest = currentPreview.snapshot!!.destinationAccount
                 ?: throw AccountManagementException(AccountManagementErrorCode.ACCOUNT_NOT_FOUND, "Destination account not found")
@@ -807,10 +841,22 @@ class AccountOwnershipService(
             uniqueIds: List<Int>,
             destId: String,
             byId: Map<Int, Expense>,
-            obsChanges: Int
+            obsChanges: Int,
+            allowEvidenceConflictOverride: Boolean,
+            eligibleOnly: Boolean,
+            eligibleIds: List<Int>,
+            blockedIds: List<Int>,
+            conflictIds: List<Int>,
+            relImpactIds: List<Int>
         ): Int {
             var h = destId.hashCode()
             h = 31 * h + obsChanges
+            h = 31 * h + if (allowEvidenceConflictOverride) 1 else 0
+            h = 31 * h + if (eligibleOnly) 1 else 0
+            h = 31 * h + eligibleIds.hashCode()
+            h = 31 * h + blockedIds.hashCode()
+            h = 31 * h + conflictIds.hashCode()
+            h = 31 * h + relImpactIds.hashCode()
             for (id in uniqueIds) {
                 val e = byId[id]
                 h = 31 * h + id
@@ -1162,7 +1208,18 @@ class AccountOwnershipService(
                     unresolvedTransactionCount = unresolvedCount,
                     requiresReconciliation = unresolvedCount > 0 || ownershipState == AccountOwnershipState.CONFLICTED ||
                         ownershipState == AccountOwnershipState.DETECTED_UNCONFIRMED,
-                    periodBounds = periodBounds
+                    periodBounds = periodBounds,
+                    allTimeLinkedTransactionCount = acctExpenses.size,
+                    refundsPaise = finSummary.refundsPaise,
+                    internalInPaise = finSummary.internalInPaise,
+                    internalOutPaise = finSummary.internalOutPaise,
+                    isCreditCard = bal.isCreditCard,
+                    anchorObservationType = bal.anchorObservation?.balanceType,
+                    discrepancyPaise = bal.discrepancyPaise,
+                    creditLimitPaise = bal.creditLimitPaise,
+                    availableCreditPaise = bal.availableCreditPaise,
+                    statementAmountPaise = bal.statementAmountPaise,
+                    minimumDuePaise = bal.minimumDuePaise
                 )
             }
         }

@@ -107,13 +107,22 @@ data class IdentityCorrectionPreviewSnapshot(
 
 /**
  * Exact immutable snapshot captured during [AccountOwnershipService.previewBulkReassignment]
- * and structurally revalidated inside Room `withTransaction` before execution (F103-004, F103-005).
+ * and structurally revalidated inside Room `withTransaction` before execution
+ * (F103-004, F103-005, UI-SAFE-001).
  */
 data class BulkReassignmentPreviewSnapshot(
     val destinationAccount: KnownFinancialAccount?,
     val isDestinationRejected: Boolean,
     val selectedExpenses: List<ExpenseSnapshot>,
-    val nonManualObservationIds: List<String>
+    val nonManualObservationIds: List<String>,
+    val destinationAccountId: String = destinationAccount?.id ?: "",
+    val selectedExpenseIds: List<Int> = emptyList(),
+    val eligibleExpenseIds: List<Int> = emptyList(),
+    val blockedExpenseIds: List<Int> = emptyList(),
+    val conflictingExpenseIds: List<Int> = emptyList(),
+    val relationshipImpactIds: List<Int> = emptyList(),
+    val allowEvidenceConflictOverride: Boolean = false,
+    val eligibleOnly: Boolean = false
 )
 
 data class ExpenseSnapshot(
@@ -287,7 +296,18 @@ data class AccountOwnershipSummary(
     val hasConflictingBalance: Boolean,
     val unresolvedTransactionCount: Int,
     val requiresReconciliation: Boolean,
-    val periodBounds: DateBounds? = null
+    val periodBounds: DateBounds? = null,
+    val allTimeLinkedTransactionCount: Int = linkedTransactionCount,
+    val refundsPaise: Long = 0L,
+    val internalInPaise: Long = 0L,
+    val internalOutPaise: Long = 0L,
+    val isCreditCard: Boolean = false,
+    val anchorObservationType: String? = null,
+    val discrepancyPaise: Long? = null,
+    val creditLimitPaise: Long? = null,
+    val availableCreditPaise: Long? = null,
+    val statementAmountPaise: Long? = null,
+    val minimumDuePaise: Long? = null
 ) {
     val hasZeroLinkedTransactions: Boolean get() = linkedTransactionCount == 0
     val isConfirmedZeroBalance: Boolean get() = isBalanceKnown && latestBalancePaise == 0L
