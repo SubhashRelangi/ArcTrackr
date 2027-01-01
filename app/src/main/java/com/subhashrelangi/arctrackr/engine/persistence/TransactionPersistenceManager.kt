@@ -311,7 +311,8 @@ object TransactionPersistenceManager {
                     userRules = activeRules,
                     merchantAliases = activeAliases,
                     availableCategoryIds = activeCategoryIds,
-                    mayPersist = mayPersist
+                    mayPersist = mayPersist,
+                    accountRepositoryOverride = effectiveMatcher?.repository
                 )
                 results.add(res)
             }
@@ -443,6 +444,7 @@ object TransactionPersistenceManager {
         bankNoteName: String? = null,
         accountSynchronizer: com.subhashrelangi.arctrackr.engine.ingestion.HistoricalSmsAccountRegistrySynchronizer? = null,
         candidateAccountIdentity: FinancialAccountIdentity? = null,
+        accountRepositoryOverride: com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository? = null,
         onCommitted: (suspend (ExpensePersistenceResult) -> Unit)? = null
     ): ExpensePersistenceResult {
         if (validated.isRejected) {
@@ -521,7 +523,10 @@ object TransactionPersistenceManager {
                     matchedId = decision.matchedRecordId
                     val original = if (candidate.returnType != null && !decision.needsReview)
                         PaymentReturnLinker.original(candidate, expenses, records) else null
-                    val rawOutcome = applyDecision(decision, dao, expenses, rules, aliases, activeCategoryIds, original, accountSynchronizer?.repository ?: matcher?.repository)
+                    val rawOutcome = applyDecision(
+                        decision, dao, expenses, rules, aliases, activeCategoryIds, original,
+                        accountRepository = accountRepositoryOverride ?: accountSynchronizer?.repository ?: matcher?.repository
+                    )
                     val noteOutcome = if (!bankNoteName.isNullOrBlank()) {
                         attachBankNoteIfMissing(rawOutcome, bankNoteName, dao)
                     } else rawOutcome
@@ -742,6 +747,19 @@ object TransactionPersistenceManager {
         return processValidatedCandidate(validated, database.expenseDao())
     }
 
+    /**
+     * Fail-closed account existence verification (RCS-003).
+     * Never permits persisting an accountId when the repository is unavailable or the account
+     * no longer exists in the registry.
+     */
+    private fun verifyExistingAccountId(
+        rawAccountId: String?,
+        accountRepository: com.subhashrelangi.arctrackr.data.KnownFinancialAccountRepository?
+    ): String? {
+        if (rawAccountId.isNullOrBlank() || accountRepository == null) return null
+        return if (accountRepository.getById(rawAccountId) != null) rawAccountId else null
+    }
+
     private suspend fun applyDecision(
         result: TransactionDeduplicationResult,
         dao: ExpenseDao,
@@ -769,14 +787,14 @@ object TransactionPersistenceManager {
         } else key
         val rawCandidateAccountId = candidate.accountEnrichment?.accountId
             ?: (candidate.accountMatchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.id
-        // Dangling-account guard: never persist an accountId that does not exist in the known registry.
-        val candidateAccountId = if (rawCandidateAccountId != null && accountRepository != null) {
-            if (accountRepository.getById(rawCandidateAccountId) != null) rawCandidateAccountId else null
-        } else {
-            rawCandidateAccountId
-        }
+        // RCS-003: Fail-closed dangling-account guard — strip BOTH accountEnrichment and stale
+        // accountMatchResult whenever repository is unavailable or referenced account does not exist.
+        val candidateAccountId = verifyExistingAccountId(rawCandidateAccountId, accountRepository)
         val safeCandidate = if (rawCandidateAccountId != null && candidateAccountId == null) {
-            candidate.copy(accountEnrichment = null)
+            candidate.copy(
+                accountEnrichment = null,
+                accountMatchResult = KnownFinancialAccountMatchResult.Unmatched
+            )
         } else {
             candidate
         }
@@ -1041,9 +1059,17 @@ object TransactionPersistenceManager {
                     }
                 }
                 val matchResult = matcher?.match(candidate) ?: candidate.accountMatchResult
-                val enriched = if (matchResult is KnownFinancialAccountMatchResult.Matched) {
+                val rawMatchedId = (matchResult as? KnownFinancialAccountMatchResult.Matched)?.account?.id
+                    ?: candidate.accountEnrichment?.accountId
+                val verifiedId = verifyExistingAccountId(rawMatchedId, matcher?.repository ?: this@TransactionPersistenceManager.matcher?.repository)
+                val enriched = if (matchResult is KnownFinancialAccountMatchResult.Matched && verifiedId != null) {
                     candidate.copy(accountEnrichment = matchResult.enrichment, accountMatchResult = matchResult)
-                } else candidate
+                } else {
+                    candidate.copy(
+                        accountEnrichment = null,
+                        accountMatchResult = KnownFinancialAccountMatchResult.Unmatched
+                    )
+                }
                 val reason = if (enriched.status == TransactionStatus.REVERSED) {
                     "Reversal lacks a confirmed direction — choose Debit or Credit"
                 } else {
@@ -1055,7 +1081,7 @@ object TransactionPersistenceManager {
                     baseExpense.copy(note = if (baseExpense.note.isNullOrBlank()) token else "$token | ${baseExpense.note}")
                 } else baseExpense
                 val saved = dao.insertCaptured(finalExpense, com.subhashrelangi.arctrackr.data.TransactionEvidence.from(enriched))
-                val res = ExpensePersistenceResult.ReviewPending(saved, reason, matchResult = matchResult)
+                val res = ExpensePersistenceResult.ReviewPending(saved, reason, matchResult = enriched.accountMatchResult)
                 onCommitted?.invoke(res)
                 res
             }

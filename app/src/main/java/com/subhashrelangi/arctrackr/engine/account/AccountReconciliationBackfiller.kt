@@ -168,6 +168,13 @@ class AccountReconciliationBackfiller(
         return when {
             finalCandidates.size == 1 -> {
                 val matched = finalCandidates.first()
+                // RCS-003: Re-verify account still exists immediately before linking.
+                if (accountRepository.getById(matched.id) == null) {
+                    if (expense.accountSuffix == null) {
+                        expenseDao.updateAccountMetadata(expense.id, null, safeSuffix)
+                    }
+                    return Outcome.UNMATCHED
+                }
                 expenseDao.updateAccountMetadata(expense.id, matched.id, safeSuffix)
                 // Phase 1.9.7: Recover any previously skipped balance observations now that the account is linked.
                 accountBalanceDao?.let { balDao ->
