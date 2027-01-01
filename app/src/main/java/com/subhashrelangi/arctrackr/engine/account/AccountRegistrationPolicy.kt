@@ -520,6 +520,24 @@ object AccountRegistrationPolicy {
             return ExistingAccountMatchDecision.Conflict
         }
 
+        // RCS-011: Detect competing legacy/canonical rows sharing the same canonical identity
+        // BEFORE short-circuiting on an exact candidateAccountId match.
+        if (normalizedInstId != null &&
+            (effectiveInstrument == InstrumentType.BANK_ACCOUNT || effectiveInstrument == InstrumentType.CARD) &&
+            !safeSuffix.isNullOrBlank()
+        ) {
+            val canonicalMatches = existingAccounts.filter { acct ->
+                acct.instrumentType == effectiveInstrument &&
+                    acct.accountSuffix == safeSuffix &&
+                    (CanonicalInstitutionRegistry.canonicalStorageId(acct.institutionId, acct.instrumentType)
+                        ?: acct.institutionId?.trim()?.lowercase())
+                        .equals(normalizedInstId, ignoreCase = true)
+            }
+            if (canonicalMatches.size > 1) {
+                return ExistingAccountMatchDecision.Conflict
+            }
+        }
+
         if (candidateAccountId != null) {
             val exact = existingAccounts.firstOrNull { it.id == candidateAccountId }
             if (exact != null) {
@@ -577,6 +595,9 @@ object AccountRegistrationPolicy {
         return when {
             filtered.isEmpty() -> ExistingAccountMatchDecision.None
             filtered.size == 1 -> ExistingAccountMatchDecision.Matched(filtered.first())
+            // RCS-011: Multiple competing legacy/canonical rows sharing the same canonical identity
+            // must be surfaced as a Conflict so callers preserve existing records without guessing.
+            normalizedInstId != null -> ExistingAccountMatchDecision.Conflict
             else -> ExistingAccountMatchDecision.Ambiguous
         }
     }

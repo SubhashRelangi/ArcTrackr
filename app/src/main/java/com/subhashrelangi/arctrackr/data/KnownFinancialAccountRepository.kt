@@ -17,6 +17,15 @@ class AccountRejectedException(
 ) : IllegalStateException(message)
 
 /**
+ * Thrown when multiple competing legacy/canonical financial account rows share the same
+ * canonical identity and cannot be automatically merged without risking ownership loss
+ * (Phase 1.10.2 Batch 3 / RCS-011).
+ */
+class AccountIdentityConflictException(
+    message: String
+) : IllegalStateException(message)
+
+/**
  * Repository providing persistent management and deterministic merging
  * for known financial accounts (Milestone 2 / Phase 1.10.2 Batch 1.1 / Batch 2.1).
  */
@@ -56,6 +65,28 @@ class KnownFinancialAccountRepository(
         }
         val existing = dao.getById(incoming.id)
         if (existing == null) {
+            // RCS-011: Check for pre-existing legacy noncanonical rows sharing the same canonical identity.
+            // If exactly one exists, reuse its stable persisted ID instead of creating a duplicate!
+            // If multiple competing rows already exist, fail recoverably rather than blindly merging.
+            val equivalents = findCanonicalEquivalentsLocked(
+                institutionId = incoming.institutionId,
+                instrumentType = incoming.instrumentType,
+                accountSuffix = incoming.accountSuffix
+            )
+            if (equivalents.size > 1) {
+                throw AccountIdentityConflictException(
+                    "Multiple conflicting account records share this canonical identity"
+                )
+            }
+            if (equivalents.size == 1) {
+                val legacy = equivalents.single()
+                if (legacy.source == AccountSource.USER_CONFIRMED && incoming.source != AccountSource.USER_CONFIRMED) {
+                    return legacy
+                }
+                val merged = mergeAccounts(legacy, incoming)
+                dao.update(merged)
+                return merged
+            }
             return try {
                 dao.insert(incoming)
                 incoming
@@ -162,7 +193,37 @@ class KnownFinancialAccountRepository(
     ): KnownFinancialAccount? {
         val safe = AccountIdentityExtractor.safeSuffix(suffix) ?: suffix.filter { it.isDigit() }
         val id = KnownFinancialAccount.generateId(institutionId, instrumentType, safe)
-        return dao.getById(id)
+        dao.getById(id)?.let { return it }
+        // RCS-011: Fall back to a unique canonical-equivalent legacy row when exact ID is absent.
+        val equivalents = findCanonicalEquivalentsLocked(institutionId, instrumentType, safe)
+        return equivalents.singleOrNull()
+    }
+
+    internal fun findCanonicalEquivalents(
+        institutionId: String?,
+        instrumentType: InstrumentType,
+        accountSuffix: String
+    ): List<KnownFinancialAccount> = synchronized(PROCESS_WRITE_LOCK) {
+        findCanonicalEquivalentsLocked(institutionId, instrumentType, accountSuffix)
+    }
+
+    internal fun findCanonicalEquivalentsLocked(
+        institutionId: String?,
+        instrumentType: InstrumentType,
+        accountSuffix: String
+    ): List<KnownFinancialAccount> {
+        val targetKey = canonicalIdentityKey(institutionId, instrumentType, accountSuffix)
+        if (targetKey.first.isBlank()) return emptyList()
+        val candidates = when (instrumentType) {
+            InstrumentType.CASH, InstrumentType.WALLET -> dao.findByInstrumentType(instrumentType)
+            else -> {
+                val safe = AccountIdentityExtractor.safeSuffix(accountSuffix) ?: accountSuffix.filter { it.isDigit() }
+                if (safe.isBlank()) emptyList() else dao.findBySuffix(safe)
+            }
+        }
+        return candidates.filter { acct ->
+            canonicalIdentityKey(acct.institutionId, acct.instrumentType, acct.accountSuffix) == targetKey
+        }
     }
 
     fun findBySuffix(suffix: String): List<KnownFinancialAccount> {
